@@ -244,3 +244,25 @@ html.dive-mode::-webkit-scrollbar {
     scroll-behavior: auto !important;
   }
 }
+
+/* Get started: wipe out from the button, then the welcome page reveals and rises in. */
+@keyframes wipe-out {
+  from { clip-path: circle(0 at var(--wx) var(--wy)); }
+  to { clip-path: circle(150vmax at var(--wx) var(--wy)); }
+}
+@keyframes wipe-in {
+  from { opacity: 1; }
+  to { opacity: 0; visibility: hidden; }
+}
+@keyframes welcome-rise {
+  from { opacity: 0; transform: translate3d(0, 28px, 0) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+.wipe-out { animation: wipe-out 520ms cubic-bezier(0.7, 0, 0.2, 1) forwards; }
+.wipe-in { animation: wipe-in 500ms 80ms ease-out forwards; }
+.welcome-fade { animation: welcome-rise 600ms 150ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.welcome-rise { animation: welcome-rise 700ms 280ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .wipe-in, .welcome-fade, .welcome-rise { animation: none; }
+  .wipe-in { display: none; }
+}

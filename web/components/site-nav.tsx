@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
+import { GetStartedLink } from "@/components/get-started-link";
 import { DiveLink } from "@/components/dive/dive-link";
 
 const LINKS = [
@@ -55,12 +55,9 @@ export function SiteNav() {
           <span className="hidden border border-line px-2.5 py-1 font-mono text-[0.7rem] text-ink-soft sm:inline-block">
             Testnet
           </span>
-          <Link
-            href="/welcome"
-            className="bg-ink px-5 py-2.5 text-sm font-medium text-paper transition-colors hover:bg-authority focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-          >
+          <GetStartedLink className="bg-ink px-5 py-2.5 text-sm font-medium text-paper transition-colors hover:bg-authority focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">
             Get started
-          </Link>
+          </GetStartedLink>
           <button
             type="button"
             aria-label={open ? "Close menu" : "Open menu"}
