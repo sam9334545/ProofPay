@@ -266,3 +266,41 @@ html.dive-mode::-webkit-scrollbar {
   .wipe-in, .welcome-fade, .welcome-rise { animation: none; }
   .wipe-in { display: none; }
 }
+
+/* Guardian mascot on the welcome stage. */
+@keyframes bot-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-12px); } }
+@keyframes bot-shadow { 0%, 100% { transform: scaleX(1); opacity: 0.13; } 50% { transform: scaleX(0.86); opacity: 0.08; } }
+@keyframes bot-blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.08); } }
+@keyframes bot-wave { 0%, 55%, 100% { transform: rotate(0); } 62% { transform: rotate(-24deg); } 70% { transform: rotate(8deg); } 78% { transform: rotate(-22deg); } 86% { transform: rotate(0); } }
+@keyframes bot-pulse { 0% { transform: scale(1); opacity: 0.55; } 100% { transform: scale(2.6); opacity: 0; } }
+@keyframes bot-spark { 0%, 100% { opacity: 0.25; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1.15); } }
+.bot-float { animation: bot-float 4.2s ease-in-out infinite; }
+.bot-shadow { transform-box: fill-box; transform-origin: center; animation: bot-shadow 4.2s ease-in-out infinite; }
+.bot-eyes { transform-box: fill-box; transform-origin: center; animation: bot-blink 5s infinite; }
+.bot-coin { animation: bot-float 5.2s ease-in-out -1.6s infinite; }
+.bot-wave { transform-box: view-box; transform-origin: 376px 470px; animation: bot-wave 6s ease-in-out infinite; }
+.bot-pulse { transform-box: fill-box; transform-origin: center; animation: bot-pulse 2s ease-out infinite; }
+.bot-spark { transform-box: fill-box; transform-origin: center; animation: bot-spark 3s ease-in-out infinite; }
+.bot-stage { animation: welcome-rise 800ms 450ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .bot-float, .bot-shadow, .bot-eyes, .bot-coin, .bot-wave, .bot-pulse, .bot-spark, .bot-stage { animation: none; }
+}
+
+/* Login card drawn to match the mascot: ink outline, uneven hand-cut corners, a hard green offset shadow, a strip of tape. */
+.sketch-card {
+  border: 3px solid var(--ink);
+  border-radius: 7px 13px 8px 12px / 12px 7px 13px 8px;
+  box-shadow: 9px 9px 0 0 var(--verified);
+}
+.sketch-tape {
+  position: absolute;
+  top: -15px;
+  left: 50%;
+  width: 96px;
+  height: 28px;
+  transform: translateX(-50%) rotate(-3deg);
+  background: rgba(15, 169, 104, 0.22);
+  border: 2px solid var(--ink);
+  border-radius: 2px;
+  clip-path: polygon(0 8%, 4% 0, 8% 10%, 12% 0, 88% 0, 92% 10%, 96% 0, 100% 8%, 100% 92%, 96% 100%, 92% 90%, 88% 100%, 12% 100%, 8% 90%, 4% 100%, 0 92%);
+}

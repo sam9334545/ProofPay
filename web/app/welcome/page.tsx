@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { DoodleField } from "@/components/doodle-field";
+import { GuardianBot } from "@/components/guardian-bot";
 import { WelcomeWizard } from "@/components/welcome-wizard";
 
 export const metadata: Metadata = {
@@ -20,8 +22,10 @@ export default function Welcome() {
           TESTNET · Base Sepolia · DemoUSD has no value
         </span>
       </header>
-      <main className="welcome-rise flex min-h-[calc(100svh-5rem)] items-center justify-center px-6 pb-16">
+      <main className="welcome-rise flex min-h-[calc(100svh-5rem)] items-center justify-center px-6 pb-16 lg:justify-start lg:pl-[6vw]">
         <WelcomeWizard />
+        <GuardianBot />
+        <DoodleField />
       </main>
     </>
   );

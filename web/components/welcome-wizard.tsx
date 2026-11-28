@@ -214,7 +214,8 @@ export function WelcomeWizard() {
         ))}
       </ol>
 
-      <div className="border border-line bg-paper-raised p-7 shadow-[0_20px_40px_-28px_rgba(17,19,24,0.35)] sm:p-9">
+      <div className="sketch-card relative bg-paper-raised p-7 sm:p-9">
+        <span aria-hidden="true" className="sketch-tape" />
         {step === 0 && (
           <>
             <h1 className="font-display text-3xl leading-tight font-semibold tracking-[-0.035em] text-ink">

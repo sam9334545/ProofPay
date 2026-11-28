@@ -1,5 +1,7 @@
 "use client";
 
+import { GuardianBot } from "@/components/guardian-bot";
+import { DoodleStrip } from "@/components/doodle-strip";
 import { useEffect, useRef } from "react";
 import gsap from "gsap";
 import { SplitText } from "gsap/SplitText";
@@ -108,7 +110,9 @@ export function HeroRoom() {
         </div>
       </div>
 
-      <div data-hero-visual>
+      <div data-hero-visual className="relative">
+        <GuardianBot className="pointer-events-none absolute right-4 bottom-full z-10 -mb-3 hidden h-[17vh] min-h-[120px] xl:block" />
+        <DoodleStrip className="pointer-events-none absolute top-full right-0 left-0 mt-3 hidden h-[15vh] max-h-[170px] [@media(min-height:900px)]:xl:block" />
         {/* Own wrapper so the slow CSS breath never fights the GSAP entrance on the parent. */}
         <div className="motion-safe:animate-[breathe_7s_ease-in-out_infinite]">
           <GuardianTree />
