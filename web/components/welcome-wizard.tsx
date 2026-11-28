@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 
 type Step = 0 | 1 | 2;
+type Mode = "signup" | "login";
 
 const STEPS = ["Connect", "About you", "Ready"];
 
@@ -71,12 +73,6 @@ async function switchToBaseSepolia(eth: Eip1193) {
 const toHex = (text: string) =>
   "0x" + Array.from(new TextEncoder().encode(text), (b) => b.toString(16).padStart(2, "0")).join("");
 
-/** A throwaway address for the demo path. No wallet, no signing, nothing stored. */
-function demoAddress() {
-  const bytes = crypto.getRandomValues(new Uint8Array(20));
-  return "0x" + Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 /** Plain name chips with a monogram. Deliberately not the brands' own logos: nothing here is live or partnered. */
@@ -104,6 +100,9 @@ function Chips({ title, items, soon = false }: { title: string; items: string[];
 }
 
 export function WelcomeWizard() {
+  const router = useRouter();
+  const [mode, setMode] = useState<Mode>("signup");
+  const [signedIn, setSignedIn] = useState("");
   const [step, setStep] = useState<Step>(0);
   const [address, setAddress] = useState("");
   const [org, setOrg] = useState("");
@@ -114,12 +113,16 @@ export function WelcomeWizard() {
   const [demo, setDemo] = useState(false);
   const [error, setError] = useState("");
 
-  // Already signed in on this browser: skip straight past the wallet step.
+  // Already signed in on this browser. Sign-up skips past the wallet step; log-in offers to continue.
   useEffect(() => {
+    const wantsLogin = new URLSearchParams(window.location.search).get("mode") === "login";
+    if (wantsLogin) setMode("login");
     fetch("/api/auth/session")
       .then((r) => r.json())
       .then((d: { address: string | null }) => {
-        if (d.address) {
+        if (!d.address) return;
+        setSignedIn(d.address);
+        if (!wantsLogin) {
           setAddress(d.address);
           setStep(1);
         }
@@ -127,11 +130,34 @@ export function WelcomeWizard() {
       .catch(() => {});
   }, []);
 
-  const useDemoWallet = () => {
+  const switchMode = (next: Mode) => {
+    setMode(next);
     setError("");
-    setDemo(true);
-    setAddress(demoAddress());
-    setStep(1);
+    window.history.replaceState(null, "", next === "login" ? "/welcome?mode=login" : "/welcome");
+  };
+
+  const signOut = async () => {
+    await fetch("/api/auth/session", { method: "DELETE" }).catch(() => {});
+    setSignedIn("");
+  };
+
+  const useDemoWallet = async () => {
+    setError("");
+    setBusy(true);
+    try {
+      // A real signed session for a throwaway address, so the dashboard and voice routes stay behind a login.
+      const r = await fetch("/api/auth/demo", { method: "POST" });
+      if (!r.ok) throw new Error("demo");
+      const { address: demoAddr } = (await r.json()) as { address: string };
+      setDemo(true);
+      setAddress(demoAddr);
+      if (mode === "login") return router.push("/dashboard");
+      setStep(1);
+    } catch {
+      setError("Could not start the demo wallet. Please try again in a moment.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const connect = async () => {
@@ -177,6 +203,10 @@ export function WelcomeWizard() {
       if (!verified.ok) throw new Error("verify");
       const { address: signedIn } = (await verified.json()) as { address: string };
       setAddress(signedIn);
+      if (mode === "login") {
+        router.push("/dashboard");
+        return;
+      }
       setStep(1);
       // Signed in. Moving the wallet to the testnet is a courtesy, so a refusal here doesn't undo the login.
       switchToBaseSepolia(eth).catch(() => {});
@@ -203,6 +233,7 @@ export function WelcomeWizard() {
 
   return (
     <div className="w-full max-w-lg">
+      {mode === "signup" && (
       <ol className="mb-8 flex items-center gap-3 font-mono text-[0.72rem] text-ink-soft" aria-label="Progress">
         {STEPS.map((label, i) => (
           <li key={label} aria-current={i === step ? "step" : undefined} className="flex flex-1 flex-col gap-2">
@@ -213,19 +244,47 @@ export function WelcomeWizard() {
           </li>
         ))}
       </ol>
+      )}
 
       <div className="sketch-card relative bg-paper-raised p-7 sm:p-9">
         <span aria-hidden="true" className="sketch-tape" />
         {step === 0 && (
           <>
+            <div role="tablist" aria-label="Sign up or log in" className="mb-6 grid grid-cols-2 border-2 border-ink text-sm font-medium">
+              {(["signup", "login"] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === m}
+                  onClick={() => switchMode(m)}
+                  className={`px-4 py-2.5 transition-colors ${mode === m ? "bg-ink text-paper" : "bg-paper-raised text-ink hover:bg-paper"}`}
+                >
+                  {m === "signup" ? "Sign up" : "Log in"}
+                </button>
+              ))}
+            </div>
             <h1 className="font-display text-3xl leading-tight font-semibold tracking-[-0.035em] text-ink">
-              Welcome to ProofPay
+              {mode === "login" ? "Welcome back" : "Welcome to ProofPay"}
             </h1>
             <p className="mt-3 text-ink-soft">
-              Sign in with MetaMask. Your wallet is your identity here, so there is no password to make.
+              {mode === "login"
+                ? "Log in with the same wallet you signed up with. There is no password."
+                : "Sign in with MetaMask. Your wallet is your identity here, so there is no password to make."}
             </p>
+            {mode === "login" && signedIn && (
+              <div className="mt-6 border-2 border-ink bg-[#e3f4ec] p-4">
+                <p className="font-mono text-[0.72rem] text-ink-soft">You are already logged in as {short(signedIn)}</p>
+                <Link href="/dashboard" className={`${primary} mt-3 block text-center`}>
+                  Go to your dashboard
+                </Link>
+                <button type="button" onClick={signOut} className="mt-3 w-full text-center text-sm text-ink-soft underline">
+                  Not you? Log out
+                </button>
+              </div>
+            )}
             <button type="button" onClick={connect} disabled={busy} className={`${primary} mt-7 w-full`}>
-              {busy ? "Waiting for MetaMask…" : "Connect MetaMask"}
+              {busy ? "Waiting for MetaMask…" : mode === "login" ? "Log in with MetaMask" : "Connect MetaMask"}
             </button>
             {error && (
               <p role="alert" className="mt-3 text-sm text-blocked">
@@ -244,6 +303,9 @@ export function WelcomeWizard() {
             >
               No MetaMask? Use a demo wallet
             </button>
+            {mode === "login" && (
+              <p className="mt-2 text-xs text-ink-soft">A demo wallet is new each time, so earlier demo agents will not be there.</p>
+            )}
             <p className="mt-4 font-mono text-[0.7rem] text-ink-soft">
               Base Sepolia testnet · signing in costs nothing and moves no funds · DemoUSD has no value
             </p>
@@ -260,6 +322,9 @@ export function WelcomeWizard() {
 
         {step === 1 && (
           <form onSubmit={submit}>
+            <button type="button" onClick={() => setStep(0)} className="mb-5 text-sm text-ink-soft underline">
+              ← Back
+            </button>
             <h1 className="font-display text-3xl leading-tight font-semibold tracking-[-0.035em] text-ink">
               Tell us who you are
             </h1>
@@ -311,6 +376,9 @@ export function WelcomeWizard() {
 
         {step === 2 && (
           <>
+            <button type="button" onClick={() => setStep(1)} className="mb-5 text-sm text-ink-soft underline">
+              ← Back
+            </button>
             <h1 className="font-display text-3xl leading-tight font-semibold tracking-[-0.035em] text-ink">
               You&apos;re in, {name.trim().split(" ")[0]}
             </h1>
@@ -334,9 +402,12 @@ export function WelcomeWizard() {
               )}
             </dl>
             <p className="mt-5 text-ink-soft">
-              Agents and spending limits come next, once they are built. No funds move at any step.
+              Next you create agents and set what each one may spend. No funds move at any step.
             </p>
-            <Link href="/" className={`${primary} mt-7 block text-center`}>
+            <Link href="/dashboard" className={`${primary} mt-7 block text-center`}>
+              Open your dashboard
+            </Link>
+            <Link href="/" className="mt-4 block text-center text-sm text-ink-soft underline">
               Back to the site
             </Link>
           </>

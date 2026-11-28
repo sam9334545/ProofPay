@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { GetStartedLink } from "@/components/get-started-link";
 import { DiveLink } from "@/components/dive/dive-link";
@@ -16,6 +17,15 @@ const LINKS = [
 export function SiteNav() {
   const [solid, setSolid] = useState(false);
   const [open, setOpen] = useState(false);
+  const [signedIn, setSignedIn] = useState(false);
+
+  // Signed-in owners get a direct way back to their dashboard.
+  useEffect(() => {
+    fetch("/api/auth/session")
+      .then((r) => r.json())
+      .then((d: { address: string | null }) => setSignedIn(!!d.address))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     const onScroll = () => setSolid(window.scrollY > 80);
@@ -55,9 +65,23 @@ export function SiteNav() {
           <span className="hidden border border-line px-2.5 py-1 font-mono text-[0.7rem] text-ink-soft sm:inline-block">
             Testnet
           </span>
-          <GetStartedLink className="bg-ink px-5 py-2.5 text-sm font-medium text-paper transition-colors hover:bg-authority focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">
-            Get started
-          </GetStartedLink>
+          {signedIn ? (
+            <Link
+              href="/dashboard"
+              className="bg-ink px-5 py-2.5 text-sm font-medium text-paper transition-colors hover:bg-authority focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+            >
+              Owner dashboard
+            </Link>
+          ) : (
+            <>
+              <Link href="/welcome?mode=login" className="px-2 py-2.5 text-sm font-medium text-ink transition-colors hover:text-authority">
+                Log in
+              </Link>
+              <GetStartedLink className="bg-ink px-5 py-2.5 text-sm font-medium text-paper transition-colors hover:bg-authority focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">
+                Sign up
+              </GetStartedLink>
+            </>
+          )}
           <button
             type="button"
             aria-label={open ? "Close menu" : "Open menu"}

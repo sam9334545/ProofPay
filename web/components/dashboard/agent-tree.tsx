@@ -1,0 +1,150 @@
+"use client";
+
+import { useState } from "react";
+import {
+  CURRENCY,
+  allocated,
+  categoryLabel,
+  childrenOf,
+  isExpired,
+  money,
+  remaining,
+  type Agent,
+} from "@/lib/agents";
+
+function timeLeft(ms: number) {
+  if (ms <= 0) return "Expired";
+  const m = Math.floor(ms / 60_000);
+  if (m < 60) return `Ends in ${Math.max(1, m)} min`;
+  const h = Math.floor(m / 60);
+  return h < 48 ? `Ends in ${h}h ${m % 60}m` : `Ends in ${Math.floor(h / 24)} days`;
+}
+
+function Pill({ agent, now }: { agent: Agent; now: number }) {
+  const [label, cls] =
+    agent.status === "revoked"
+      ? ["Revoked", "border-blocked text-blocked"]
+      : isExpired(agent, now)
+        ? ["Expired", "border-review text-review"]
+        : ["Active", "border-verified text-verified"];
+  return <span className={`border px-2 py-0.5 font-mono text-[0.68rem] uppercase ${cls}`}>{label}</span>;
+}
+
+function Node({
+  agent,
+  agents,
+  now,
+  onHelper,
+  onRevoke,
+}: {
+  agent: Agent;
+  agents: Agent[];
+  now: number;
+  onHelper: (id: string) => void;
+  onRevoke: (id: string) => void;
+}) {
+  const [sure, setSure] = useState(false);
+  const live = agent.status === "active" && !isExpired(agent, now);
+  const given = allocated(agents, agent.id);
+  const free = remaining(agents, agent);
+  const pct = Math.min(100, (given / agent.budget) * 100);
+  const kids = childrenOf(agents, agent.id);
+
+  return (
+    <li>
+      <div className={`sketch-card sketch-card-sm bg-paper-raised p-4 sm:p-5 ${live ? "" : "opacity-60"}`}>
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="font-display text-lg font-semibold tracking-[-0.02em] text-ink">{agent.name}</h3>
+          <Pill agent={agent} now={now} />
+          <span className="font-mono text-[0.68rem] text-ink-soft uppercase">
+            {agent.parentId ? "Helper" : "Main"} · {agent.via === "voice" ? "Voice" : "Manual"}
+          </span>
+        </div>
+        <p className="mt-2 text-sm text-ink">{agent.task}</p>
+        <p className="mt-1 font-mono text-[0.72rem] text-ink-soft">{categoryLabel(agent.category)}</p>
+
+        <div className="mt-4" aria-label={`${money(given)} of ${money(agent.budget)} given to helpers`}>
+          <div className="h-2.5 w-full border-2 border-ink bg-paper">
+            <div className="h-full bg-ink" style={{ width: `${pct}%` }} />
+          </div>
+          <p className="mt-2 flex flex-wrap justify-between gap-x-4 font-mono text-[0.72rem] text-ink-soft">
+            <span className="text-ink">
+              {money(agent.budget)} {CURRENCY}
+            </span>
+            <span>
+              {money(given)} to helpers · {money(free)} free
+            </span>
+          </p>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <span className="font-mono text-[0.72rem] text-ink-soft">
+            {agent.status === "revoked" ? "Stopped by you" : timeLeft(agent.expiresAt - now)}
+          </span>
+          {live && (
+            <div className="ml-auto flex gap-2">
+              <button
+                type="button"
+                onClick={() => onHelper(agent.id)}
+                className="border-2 border-ink bg-paper-raised px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-ink hover:text-paper"
+              >
+                + Add helper
+              </button>
+              {sure ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSure(false);
+                    onRevoke(agent.id);
+                  }}
+                  onBlur={() => setSure(false)}
+                  autoFocus
+                  className="border-2 border-blocked bg-blocked px-3 py-1.5 text-xs font-medium text-paper"
+                >
+                  Sure? Stops helpers too
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setSure(true)}
+                  className="border-2 border-line-strong px-3 py-1.5 text-xs font-medium text-ink-soft transition-colors hover:border-blocked hover:text-blocked"
+                >
+                  Revoke
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {kids.length > 0 && (
+        <ul className="mt-4 ml-5 space-y-4 border-l-[3px] border-ink pl-5 sm:ml-7 sm:pl-6">
+          {kids.map((k) => (
+            <Node key={k.id} agent={k} agents={agents} now={now} onHelper={onHelper} onRevoke={onRevoke} />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+export function AgentTree({
+  agents,
+  now,
+  onHelper,
+  onRevoke,
+}: {
+  agents: Agent[];
+  now: number;
+  onHelper: (id: string) => void;
+  onRevoke: (id: string) => void;
+}) {
+  const roots = agents.filter((a) => !a.parentId);
+  return (
+    <ul className="space-y-5">
+      {roots.map((a) => (
+        <Node key={a.id} agent={a} agents={agents} now={now} onHelper={onHelper} onRevoke={onRevoke} />
+      ))}
+    </ul>
+  );
+}

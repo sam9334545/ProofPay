@@ -101,3 +101,19 @@ export async function readSession(req: NextRequest): Promise<string | null> {
 export function endSession(res: NextResponse) {
   res.cookies.delete(SESSION_COOKIE);
 }
+
+/**
+ * Demo sign-in: a throwaway address with a real signed session cookie, so the API
+ * routes (including the voice ones that spend OpenAI credit) are always behind a session.
+ * Callers must rate limit; the address owns nothing and signs nothing.
+ */
+export async function issueDemoSession(res: NextResponse) {
+  const bytes = crypto.getRandomValues(new Uint8Array(20));
+  const address = "0x" + Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  const token = await new SignJWT({ address, demo: true })
+    .setProtectedHeader({ alg: "HS256" })
+    .setExpirationTime(`${SESSION_TTL}s`)
+    .sign(key());
+  setCookie(res, SESSION_COOKIE, token, SESSION_TTL);
+  return address;
+}

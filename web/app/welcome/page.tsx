@@ -15,9 +15,14 @@ export default function Welcome() {
       <div aria-hidden="true" className="grid-bg pointer-events-none fixed inset-0 -z-10" />
       <div aria-hidden="true" className="wipe-in pointer-events-none fixed inset-0 z-[100] bg-ink" />
       <header className="welcome-fade flex items-center justify-between px-6 py-5 sm:px-10">
-        <Link href="/" className="font-display text-2xl leading-none font-semibold tracking-[-0.035em] text-ink">
-          ProofPay
-        </Link>
+        <div className="flex items-center gap-5">
+          <Link href="/" className="font-display text-2xl leading-none font-semibold tracking-[-0.035em] text-ink">
+            ProofPay
+          </Link>
+          <Link href="/" className="text-sm text-ink-soft underline">
+            ← Back to site
+          </Link>
+        </div>
         <span className="border border-line px-2.5 py-1 font-mono text-[0.7rem] text-ink-soft">
           TESTNET · Base Sepolia · DemoUSD has no value
         </span>
