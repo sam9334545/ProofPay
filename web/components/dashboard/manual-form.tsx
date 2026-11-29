@@ -28,7 +28,7 @@ export function ManualForm({
 }: {
   agents: Agent[];
   parentId: string | null;
-  onCreate: (draft: Draft) => Result;
+  onCreate: (draft: Draft) => Promise<Result>;
   onClose: () => void;
 }) {
   const [parentId, setParentId] = useState<string | null>(initialParent);
@@ -36,20 +36,28 @@ export function ManualForm({
   const [category, setCategory] = useState<Category>("GENERAL");
   const [budget, setBudget] = useState("");
   const [ttlHours, setTtlHours] = useState(24);
+  const [capText, setCapText] = useState("");
+  const [reviewText, setReviewText] = useState("");
+  const [vendorText, setVendorText] = useState("");
   const [error, setError] = useState("");
 
   const parents = agents.filter((a) => isLive(a));
   const parent = find(agents, parentId);
   const left = parent ? remaining(agents, parent) : null;
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const res = onCreate({
+    const res = await onCreate({
       task,
       category: parent ? parent.category : category,
       budget: Number(budget),
       parentId,
       ttlHours,
+      policy: {
+        perTxCap: capText ? Number(capText) : undefined,
+        reviewAbove: reviewText ? Number(reviewText) : undefined,
+        vendors: vendorText.split(/[\s,]+/).filter(Boolean),
+      },
     });
     if (res.ok) onClose();
     else setError(res.error);
@@ -148,6 +156,25 @@ export function ManualForm({
           ))}
         </select>
       </label>
+
+      <details className="mt-4 border-2 border-line px-3 py-2">
+        <summary className="cursor-pointer text-sm font-medium text-ink">Spending rules (optional)</summary>
+        <p className="mt-2 text-xs text-ink-soft">These are signed with the agent. Helpers can only make them stricter.</p>
+        <div className="mt-3 grid gap-4 sm:grid-cols-2">
+          <label className="block text-sm font-medium text-ink">
+            Biggest single purchase ({CURRENCY})
+            <input className={field} type="number" min={1} step="any" value={capText} onChange={(e) => setCapText(e.target.value)} placeholder="No limit" />
+          </label>
+          <label className="block text-sm font-medium text-ink">
+            Ask me above ({CURRENCY})
+            <input className={field} type="number" min={1} step="any" value={reviewText} onChange={(e) => setReviewText(e.target.value)} placeholder="Never ask" />
+          </label>
+        </div>
+        <label className="mt-3 block text-sm font-medium text-ink">
+          Only pay these vendor wallets
+          <textarea className={`${field} font-mono text-xs`} rows={2} value={vendorText} onChange={(e) => setVendorText(e.target.value)} placeholder="0x… one per line. Leave empty for any vendor." />
+        </label>
+      </details>
 
       {error && (
         <p role="alert" className="mt-4 border-2 border-blocked px-3 py-2 text-sm text-blocked">

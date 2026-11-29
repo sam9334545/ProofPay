@@ -174,7 +174,7 @@ function Flat({ rooms, reduced }: { rooms: Room[]; reduced: boolean }) {
             room.mode === "scroll" ? "py-6" : "flex min-h-svh items-center py-24"
           }`}
         >
-          <div className="mx-auto w-full max-w-[88rem]">{room.node}</div>
+          <div className="mx-auto w-full max-w-none">{room.node}</div>
         </section>
       ))}
     </div>
@@ -413,7 +413,7 @@ function Dive({ rooms }: { rooms: Room[] }) {
               style={{ visibility: "hidden" }}
               className="absolute inset-x-0 top-0 will-change-transform"
             >
-              <div className="relative mx-auto w-full max-w-[88rem] px-6 sm:px-10 lg:px-24">{room.node}</div>
+              <div className="relative mx-auto w-full max-w-none px-6 sm:px-10 lg:px-24">{room.node}</div>
             </div>
           ) : (
             <div
@@ -434,7 +434,7 @@ function Dive({ rooms }: { rooms: Room[] }) {
                   innerEls.current[i] = el;
                 }}
                 style={{ transform: "scale(var(--fit, 1))" }}
-                className="w-full max-w-[88rem]"
+                className="w-full max-w-none"
               >
                 {room.node}
               </div>

@@ -67,7 +67,7 @@ export function ConsoleRoom() {
           <p className="text-sm font-semibold text-ink">
             Guardian <span className="font-normal text-ink-soft">· Acme Analytics · mission #10</span>
           </p>
-          <span className="border border-line px-2 py-0.5 font-mono text-[0.65rem] text-ink-soft">testnet</span>
+          <span className="border border-line px-2 py-0.5 font-mono text-[0.65rem] text-ink-soft">ILLUSTRATION · example data, not your account</span>
         </div>
 
         <div className="grid grid-cols-[minmax(0,1fr)] md:grid-cols-[13rem_minmax(0,1fr)] xl:grid-cols-[13rem_minmax(0,1fr)_17rem]">

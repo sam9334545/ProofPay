@@ -311,3 +311,15 @@ html.dive-mode::-webkit-scrollbar {
 .mic-ring { animation: mic-ring 1.4s ease-out infinite; }
 .mic-bar { transform-origin: center; animation: mic-bars 0.9s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .mic-ring, .mic-bar { animation: none; } }
+
+/* Round profile badge in the top-right: a tiny Guardian that blinks, glows and breathes. */
+@keyframes avatar-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.5px); } }
+@keyframes avatar-glow { 0%, 100% { opacity: 0.55; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1.25); } }
+@keyframes avatar-ring { 0% { transform: scale(0.96); opacity: 0.7; } 70%, 100% { transform: scale(1.22); opacity: 0; } }
+.avatar-bob { animation: avatar-bob 3.4s ease-in-out infinite; }
+.avatar-eyes { transform-box: fill-box; transform-origin: center; animation: bot-blink 4.6s infinite; }
+.avatar-glow { transform-box: fill-box; transform-origin: center; animation: avatar-glow 2s ease-in-out infinite; }
+.avatar-ring { animation: avatar-ring 3.2s ease-out infinite; }
+.avatar-pupil { transition: transform 160ms ease-out; }
+.group:hover .avatar-pupil { transform: translate(0.9px, 0.4px); }
+@media (prefers-reduced-motion: reduce) { .avatar-bob, .avatar-eyes, .avatar-glow, .avatar-ring { animation: none; } }

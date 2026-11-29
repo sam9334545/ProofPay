@@ -132,7 +132,8 @@ export function GuardianTree() {
         <span>base-sepolia</span>
       </div>
 
-      <svg viewBox="0 0 560 420" className="mt-3 w-full" role="img" aria-label="Agents A and B send payment intents through the Guardian checkpoint to vendors. Each intent is approved, sent for review, or blocked.">
+      <p className="font-mono text-[0.65rem] text-ink-soft uppercase">Illustration · example agents and vendors</p>
+      <svg viewBox="0 0 560 420" className="mt-3 h-[48vh] max-h-[460px] w-full" role="img" aria-label="Agents A and B send payment intents through the Guardian checkpoint to vendors. Each intent is approved, sent for review, or blocked.">
         {/* Guardian checkpoint */}
         <line x1={GATE_X} y1="44" x2={GATE_X} y2="392" stroke="var(--ink)" strokeOpacity="0.35" strokeDasharray="3 6" />
         <text x={GATE_X} y="30" textAnchor="middle" className="fill-ink font-mono text-[14px]">Guardian</text>

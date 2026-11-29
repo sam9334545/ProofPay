@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { GuardianBot } from "@/components/guardian-bot";
 import {
   CURRENCY,
@@ -17,7 +17,7 @@ import {
   type Draft,
 } from "@/lib/agents";
 import { guessCategory } from "@/lib/voice-parse";
-import { interpret, micSupported, say, startRecording, stopSpeaking, transcribe } from "@/lib/voice";
+import { createSpeaker, interpretStream, micSupported, say, startRecording, stopSpeaking, transcribe } from "@/lib/voice";
 
 type Result = { ok: true; agent: Agent } | { ok: false; error: string };
 type Pending = { kind: "root" | "helper"; task?: string; category?: Category; budget?: number; parentName?: string; ttlHours?: number };
@@ -43,7 +43,7 @@ export function VoiceAgent({
   onCreate,
 }: {
   agents: Agent[];
-  onCreate: (draft: Draft, via: Agent["via"]) => Result;
+  onCreate: (draft: Draft, via: Agent["via"]) => Promise<Result>;
 }) {
   const [status, setStatus] = useState<Status>("idle");
   const [log, setLog] = useState<Line[]>([]);
@@ -61,6 +61,15 @@ export function VoiceAgent({
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
 
+  // Respect the sound preference chosen on the profile page.
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("pp_sound") === "off") setMuted(true);
+    } catch {
+      /* storage blocked: stay on the default */
+    }
+  }, []);
+
   const setProposal = (p: Proposal | null) => {
     proposalRef.current = p;
     setProposalState(p);
@@ -77,10 +86,10 @@ export function VoiceAgent({
   const confirm = async () => {
     const p = proposalRef.current;
     if (!p) return speak("There is nothing to confirm yet. Tell me the job and the budget.");
-    const res = onCreate(p.draft, "voice");
+    const res = await onCreate(p.draft, "voice");
     setProposal(null);
     if (!res.ok) return speak(res.error);
-    await speak(`Done. ${res.agent.name} is ready with ${money(res.agent.budget)} ${CURRENCY}.`);
+    await speak(`Created ${res.agent.name} with ${money(res.agent.budget)} ${CURRENCY}. Please sign its limits with your wallet so it can spend.`);
   };
 
   const confirmByButton = async () => {
@@ -108,16 +117,38 @@ export function VoiceAgent({
     setStatus("thinking");
     try {
       const live = agentsRef.current.filter((a) => isLive(a));
-      const ack = mutedRef.current ? Promise.resolve() : say("Okay, let me see.");
-      const it = await interpret(text, {
-        agents: live.map((a) => ({ name: a.name, left: remaining(agentsRef.current, a), category: a.category })),
-        pending: pendingRef.current,
-      });
-      await ack;
+      // Speak the reply as it is written. Only plain answers are spoken live; setting up an agent is
+      // announced by the app itself, so those words are never spoken twice.
+      const sp = mutedRef.current ? null : createSpeaker();
+      let streaming = false;
+      let ackTimer: number | undefined;
+      if (sp) ackTimer = window.setTimeout(() => !streaming && !sp.started() && sp.push("Okay, let me see. "), 900);
+      const it = await interpretStream(
+        text,
+        {
+          agents: live.map((a) => ({ name: a.name, left: remaining(agentsRef.current, a), category: a.category })),
+          pending: pendingRef.current,
+        },
+        {
+          onIntent: (i) => {
+            window.clearTimeout(ackTimer);
+            streaming = i === "chat" || i === "need_info";
+            if (streaming) setStatus("speaking");
+          },
+          onReply: (d) => {
+            if (streaming) sp?.push(d);
+          },
+        }
+      );
+      window.clearTimeout(ackTimer);
 
       if (it.intent === "confirm") return await confirm();
       if (it.intent === "cancel") return await cancel();
       if (it.intent === "need_info" || it.intent === "chat") {
+        if (streaming && sp && it.reply) {
+          add("guardian", it.reply);
+          return await sp.finish();
+        }
         return await speak(it.reply || "Tell me the job and the budget. For example: I need data cleaning, budget 5000.");
       }
 
@@ -326,7 +357,20 @@ export function VoiceAgent({
 
       <div className="mt-4 flex items-center justify-between gap-3 text-xs text-ink-soft">
         <p>Your voice is sent to speech services (Gnani, OpenAI) to be understood. Nothing is signed or paid yet.</p>
-        <button type="button" onClick={() => { setMuted((m) => !m); stopSpeaking(); }} className="shrink-0 underline">
+        <button
+          type="button"
+          onClick={() => {
+            const next = !muted;
+            setMuted(next);
+            stopSpeaking();
+            try {
+              localStorage.setItem("pp_sound", next ? "off" : "on");
+            } catch {
+              /* preference just will not persist */
+            }
+          }}
+          className="shrink-0 underline"
+        >
           {muted ? "Sound off" : "Sound on"}
         </button>
       </div>

@@ -2,25 +2,25 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityFeed } from "@/components/activity-feed";
 import { AgentTree } from "@/components/dashboard/agent-tree";
 import { ManualForm } from "@/components/dashboard/manual-form";
+import { SignCapsule } from "@/components/dashboard/sign-capsule";
+import { Marketplace } from "@/components/dashboard/marketplace";
+import { LineageMap } from "@/components/dashboard/lineage-map";
+import { OrdersPanel } from "@/components/dashboard/orders-panel";
+import { SpendReview } from "@/components/dashboard/spend-review";
 import { VoiceAgent } from "@/components/dashboard/voice-agent";
 import { GuardianBot } from "@/components/guardian-bot";
-import {
-  CURRENCY,
-  allocated,
-  createAgent,
-  isLive,
-  loadAgents,
-  money,
-  revokeCascade,
-  saveAgents,
-  type Agent,
-  type Draft,
-} from "@/lib/agents";
+import { ProfileMenu } from "@/components/profile-menu";
+import { RoleSwitch } from "@/components/role-switch";
+import { CURRENCY, allocated, clearSavedAgents, isLive, loadAgents, money, remaining, type Agent, type Draft } from "@/lib/agents";
+import { api } from "@/lib/market-client";
+import { isFinal, STATUS_LABEL, type Account, type Order, type Service } from "@/lib/market";
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+type Tab = "agents" | "market" | "orders" | "review" | "activity";
 
 function Stat({ label, value, tone = "text-ink" }: { label: string; value: string; tone?: string }) {
   return (
@@ -34,63 +34,132 @@ function Stat({ label, value, tone = "text-ink" }: { label: string; value: strin
 
 export function Dashboard() {
   const router = useRouter();
+  const [account, setAccount] = useState<Account | null>(null);
   const [address, setAddress] = useState<string | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
-  const [ready, setReady] = useState(false);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [services, setServices] = useState<Service[]>([]);
+  const [tab, setTab] = useState<Tab>("agents");
+  const [view, setView] = useState<"list" | "map">("list");
+  const [openOrder, setOpenOrder] = useState<string | null>(null);
   const [now, setNow] = useState(0); // set after mount: the clock must not be read while prerendering
+  const [toast, setToast] = useState("");
+  const [notice, setNotice] = useState("");
+  const [tick, setTick] = useState(0);
+  const [signing, setSigning] = useState<Agent | null>(null);
   const [form, setForm] = useState<{ open: boolean; parentId: string | null }>({ open: false, parentId: null });
-  const agentsRef = useRef<Agent[]>([]);
+  const statuses = useRef<Map<string, string> | null>(null);
 
-  useEffect(() => {
-    fetch("/api/auth/session")
-      .then((r) => r.json())
-      .then((d: { address: string | null }) => {
-        if (!d.address) return router.replace("/welcome");
-        const saved = loadAgents(d.address);
-        agentsRef.current = saved;
-        setAgents(saved);
-        setAddress(d.address);
-        setNow(Date.now());
-        setReady(true);
-      })
-      .catch(() => router.replace("/welcome"));
-  }, [router]);
-
-  useEffect(() => {
-    const t = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(t);
+  const refresh = useCallback(async () => {
+    const [a, o, s] = await Promise.all([
+      api<{ agents: Agent[] }>("/api/market/agents"),
+      api<{ orders: Order[] }>("/api/market/orders"),
+      api<{ services: Service[] }>("/api/market/services"),
+    ]);
+    setNow(Date.now());
+    setTick((t) => t + 1);
+    if (a.ok) setAgents(a.data.agents);
+    if (s.ok) setServices(s.data.services);
+    if (o.ok) {
+      setOrders(o.data.orders);
+      const prev = statuses.current;
+      if (prev) {
+        const changed = o.data.orders.find((x) => prev.has(x.id) && prev.get(x.id) !== x.status && ["ACCEPTED", "SUBMITTED", "DECLINED", "EXPIRED"].includes(x.status));
+        if (changed) setToast(`${changed.vendorName}: ${STATUS_LABEL[changed.status]} · ${changed.serviceTitle}`);
+      }
+      statuses.current = new Map(o.data.orders.map((x) => [x.id, x.status]));
+    }
   }, []);
 
-  const commit = (next: Agent[]) => {
-    agentsRef.current = next;
-    setAgents(next);
-    if (address) saveAgents(address, next);
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      const me = await api<{ account: Account | null; role: string; address: string }>("/api/market/account");
+      if (!live) return;
+      if (!me.ok) return router.replace("/welcome?mode=login");
+      if (me.data.role === "vendor") return router.replace("/vendor");
+      if (!me.data.account) return router.replace("/welcome?mode=login");
+      setAccount(me.data.account);
+      setAddress(me.data.address);
+      // Agents saved in this browser before the server kept them move over once.
+      const first = await api<{ agents: Agent[] }>("/api/market/agents");
+      if (first.ok && first.data.agents.length === 0) {
+        const saved = loadAgents(me.data.address);
+        if (saved.length) {
+          await api("/api/market/agents", { method: "PUT", body: { agents: saved } });
+          clearSavedAgents(me.data.address);
+        }
+      }
+      await refresh();
+    })();
+    return () => {
+      live = false;
+    };
+  }, [router, refresh]);
+
+  // Live updates: vendors answer in the background, so check again every 5 seconds.
+  useEffect(() => {
+    if (!account) return;
+    const t = window.setInterval(() => void refresh(), 5000);
+    return () => window.clearInterval(t);
+  }, [account, refresh]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(""), 6000);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  const create = async (draft: Draft, via: Agent["via"]) => {
+    const r = await api<Agent>("/api/market/agents", { body: { draft, via } });
+    if (!r.ok) return { ok: false as const, error: r.error };
+    setAgents((list) => [...list, r.data]);
+    setSigning(r.data); // a new agent cannot spend until its owner signs its limits
+    return { ok: true as const, agent: r.data };
   };
 
-  const create = (draft: Draft, via: Agent["via"]) => {
-    const res = createAgent(agentsRef.current, draft, via);
-    if ("error" in res) return { ok: false as const, error: res.error };
-    commit(res.agents);
-    return { ok: true as const, agent: res.agent };
+  const revoke = async (id: string) => {
+    const r = await api<{ agents: Agent[] }>("/api/market/agents", { method: "PATCH", body: { id } });
+    if (r.ok) setAgents(r.data.agents);
+    else setNotice(r.error);
   };
 
-  const signOut = async () => {
-    await fetch("/api/auth/session", { method: "DELETE" }).catch(() => {});
-    router.push("/welcome");
+  const reset = async () => {
+    const r = await api<{ agents: Agent[] }>("/api/market/agents", { method: "DELETE" });
+    if (r.ok) setAgents([]);
+    else setNotice(r.error);
   };
 
-  if (!ready || !address) {
+  const upsertOrder = (o: Order) => {
+    setOrders((list) => (list.some((x) => x.id === o.id) ? list.map((x) => (x.id === o.id ? o : x)) : [o, ...list]));
+    void refresh();
+  };
+
+  if (!account || !address) {
     return <p className="px-6 py-24 text-center font-mono text-sm text-ink-soft">Opening your dashboard…</p>;
   }
 
   const roots = agents.filter((a) => !a.parentId && isLive(a, now));
   const total = roots.reduce((s, a) => s + a.budget, 0);
   const given = roots.reduce((s, a) => s + allocated(agents, a.id), 0);
+  const spent = agents.filter((a) => a.status === "active").reduce((s, a) => s + (a.spent ?? 0), 0);
+  const free = roots.reduce((s, a) => s + remaining(agents, a), 0);
+  const openCount = orders.filter((o) => !isFinal(o.status)).length;
+  const unsigned = agents.filter((a) => a.status === "active" && !a.capsule);
+  const waitingOnYou = orders.filter((o) => o.status === "SUBMITTED" || o.status === "PROPOSED").length;
+
+  const TABS: { id: Tab; label: string; n: number }[] = [
+    { id: "agents", label: "My agents", n: agents.length },
+    { id: "market", label: "Marketplace", n: services.length },
+    { id: "orders", label: "Orders", n: openCount },
+    { id: "review", label: "Spend review", n: 0 },
+    { id: "activity", label: "Activity", n: 0 },
+  ];
 
   return (
     <>
       <div aria-hidden="true" className="grid-bg pointer-events-none fixed inset-0 -z-10" />
-      <header className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-3 px-6 py-5 sm:px-10">
+      <header className="flex w-full flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-8">
         <div className="flex items-center gap-5">
           <Link href="/" className="flex items-center gap-2.5 font-display text-2xl leading-none font-semibold tracking-[-0.035em] text-ink">
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -102,78 +171,184 @@ export function Dashboard() {
           </Link>
         </div>
         <div className="flex flex-wrap items-center gap-3 font-mono text-[0.7rem] text-ink-soft">
+          <span className="border border-ink px-2.5 py-1 text-ink">OWNER</span>
+          <RoleSwitch role="owner" />
           <span className="border border-line px-2.5 py-1">TESTNET · DemoUSD has no value</span>
           <span className="border border-line px-2.5 py-1 text-ink">{short(address)}</span>
-          <button type="button" onClick={signOut} className="underline">
-            Sign out
-          </button>
+          <ProfileMenu role="owner" />
         </div>
       </header>
 
-      <main className="mx-auto grid max-w-[1240px] gap-8 px-6 pb-20 sm:px-10 lg:grid-cols-[minmax(0,430px)_minmax(0,1fr)]">
+      {signing && (
+        <SignCapsule
+          key={signing.id}
+          agent={signing}
+          address={address}
+          onClose={() => setSigning(null)}
+          onSigned={(a) => {
+            setAgents((list) => list.map((x) => (x.id === a.id ? a : x)));
+            setSigning(null);
+            setToast(`${a.name} is signed. It can spend inside its limits now.`);
+          }}
+        />
+      )}
+
+      {toast && (
+        <div role="status" className="fixed top-4 left-1/2 z-50 -translate-x-1/2 border-[3px] border-ink bg-verified px-5 py-3 text-sm font-medium text-paper shadow-[5px_5px_0_0_var(--ink)]">
+          {toast}{" "}
+          <button type="button" onClick={() => { setTab("orders"); setToast(""); }} className="ml-2 underline">
+            View
+          </button>
+        </div>
+      )}
+
+      <main className="mx-auto grid w-full max-w-[1640px] gap-8 px-6 pb-20 sm:px-10 lg:grid-cols-[minmax(0,430px)_minmax(0,1fr)]">
         <div className="lg:sticky lg:top-6 lg:self-start">
           <VoiceAgent agents={agents} onCreate={create} />
         </div>
 
-        <section aria-label="Your agents" className="space-y-6">
+        <section aria-label="Your workspace" className="min-w-0 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h1 className="font-display text-3xl leading-tight font-semibold tracking-[-0.04em] text-ink">Your agents</h1>
-              <p className="mt-1 text-sm text-ink-soft">Each agent can only spend what you give it, on the job you set.</p>
+              <h1 className="font-display text-3xl leading-tight font-semibold tracking-[-0.04em] text-ink">{account.org}</h1>
+              <p className="mt-1 text-sm text-ink-soft">Create agents, give each a budget, and let them buy from vendors. You approve every payment.</p>
+              <p className="mt-2 inline-block border border-line-strong px-2 py-1 font-mono text-[0.68rem] text-ink-soft"><strong className="text-ink">SIMULATED:</strong> money and escrow are DemoUSD, nothing real moves. <strong className="text-ink">REAL:</strong> wallet signatures, the Guardian rules, the hash-chained record and on-chain anchors.</p>
             </div>
-            <button
-              type="button"
-              onClick={() => setForm({ open: true, parentId: null })}
-              className="border-2 border-ink bg-ink px-4 py-2.5 text-sm font-medium text-paper transition-colors hover:bg-authority"
-            >
+            <button type="button" onClick={() => { setTab("agents"); setForm({ open: true, parentId: null }); }} className="border-2 border-ink bg-ink px-4 py-2.5 text-sm font-medium text-paper transition-colors hover:bg-authority">
               + New agent
             </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat label="Total budget" value={money(total)} />
             <Stat label="Given to helpers" value={money(given)} />
-            <Stat label="Still free" value={money(total - given)} tone="text-verified" />
+            <Stat label="Spent on orders" value={money(spent)} />
+            <Stat label="Still free" value={money(free)} tone="text-verified" />
           </div>
 
-          {form.open && (
-            <ManualForm
-              key={form.parentId ?? "root"}
-              agents={agents}
-              parentId={form.parentId}
-              onCreate={(draft) => {
-                const r = create(draft, "manual");
-                return r.ok ? { ok: true } : r;
-              }}
-              onClose={() => setForm({ open: false, parentId: null })}
-            />
+          {unsigned.length > 0 && (
+            <button type="button" onClick={() => { setTab("agents"); setSigning(unsigned[0]); }} className="w-full border-2 border-review bg-paper-raised px-4 py-3 text-left text-sm text-ink">
+              <strong>{unsigned.length}</strong> agent{unsigned.length > 1 ? "s need" : " needs"} your signature before {unsigned.length > 1 ? "they" : "it"} can spend. Tap to sign.
+            </button>
           )}
-
-          {agents.length === 0 ? (
-            <div className="flex flex-col items-center gap-4 border-2 border-dashed border-line-strong px-6 py-12 text-center">
-              <GuardianBot className="pointer-events-none aspect-[560/720] h-32" />
-              <p className="font-display text-xl font-semibold tracking-[-0.03em] text-ink">No agents yet</p>
-              <p className="max-w-sm text-sm text-ink-soft">
-                Tap the mic and say what you need and how much it can spend. Or press “+ New agent” to fill it in yourself.
-              </p>
-            </div>
-          ) : (
-            <AgentTree
-              agents={agents}
-              now={now}
-              onHelper={(id) => setForm({ open: true, parentId: id })}
-              onRevoke={(id) => commit(revokeCascade(agentsRef.current, id))}
-            />
+          {waitingOnYou > 0 && (
+            <button type="button" onClick={() => setTab("orders")} className="w-full border-2 border-review bg-paper-raised px-4 py-3 text-left text-sm text-ink">
+              <strong>{waitingOnYou}</strong> order{waitingOnYou > 1 ? "s are" : " is"} waiting for you. Tap to review.
+            </button>
           )}
+          {notice && <p role="alert" className="border-2 border-blocked px-3 py-2 text-sm text-blocked">{notice}</p>}
 
-          {agents.length > 0 && (
-            <p className="text-xs text-ink-soft">
-              These are drafts kept in this browser. Nothing is signed or paid yet.{" "}
-              <button type="button" onClick={() => commit([])} className="underline">
-                Reset demo data
+          <div role="tablist" aria-label="Workspace" className="flex flex-wrap gap-2 border-b-2 border-ink pb-3">
+            {TABS.map((t) => (
+              <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)} className={`border-2 border-ink px-4 py-2 text-sm font-medium ${tab === t.id ? "bg-ink text-paper" : "bg-paper-raised text-ink hover:bg-paper"}`}>
+                {t.label} {t.id !== "activity" && <span className="ml-1 font-mono text-xs opacity-70">{t.n}</span>}
               </button>
-            </p>
+            ))}
+          </div>
+
+          {tab === "agents" && (
+            <div className="space-y-6">
+              {(agents.length === 0 || orders.length === 0) && (
+                <section aria-label="Getting started" className="sketch-card sketch-card-sm bg-paper-raised p-5">
+                  <h2 className="font-display text-lg font-semibold tracking-[-0.02em] text-ink">Get going in three steps</h2>
+                  <ol className="mt-3 space-y-2 text-sm">
+                    {[
+                      { done: agents.length > 0, text: "Create an agent and give it a budget", go: () => setForm({ open: true, parentId: null }), label: "Create agent" },
+                      { done: orders.length > 0, text: "Let it buy a service from a vendor", go: () => setTab("market"), label: "Open marketplace" },
+                      { done: orders.some((o) => o.status === "RELEASED"), text: "Check the delivery and release the payment", go: () => setTab("orders"), label: "See orders" },
+                    ].map((st, i) => (
+                      <li key={st.text} className="flex flex-wrap items-center justify-between gap-3">
+                        <span className="flex items-center gap-3 text-ink">
+                          <span aria-hidden="true" className={`grid h-6 w-6 place-items-center border-2 border-ink font-mono text-xs ${st.done ? "bg-verified text-paper" : "bg-paper"}`}>
+                            {st.done ? "✓" : i + 1}
+                          </span>
+                          <span className={st.done ? "text-ink-soft line-through" : ""}>{st.text}</span>
+                        </span>
+                        {!st.done && (
+                          <button type="button" onClick={st.go} className="border-2 border-ink bg-paper-raised px-3 py-1.5 text-xs font-medium text-ink hover:bg-ink hover:text-paper">
+                            {st.label}
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+              )}
+              {form.open && (
+                <ManualForm
+                  key={form.parentId ?? "root"}
+                  agents={agents}
+                  parentId={form.parentId}
+                  onCreate={async (draft) => {
+                    const r = await create(draft, "manual");
+                    return r.ok ? { ok: true as const } : r;
+                  }}
+                  onClose={() => setForm({ open: false, parentId: null })}
+                />
+              )}
+              {agents.length === 0 ? (
+                <div className="flex flex-col items-center gap-4 border-2 border-dashed border-line-strong px-6 py-12 text-center">
+                  <GuardianBot className="pointer-events-none aspect-[560/720] h-32" />
+                  <p className="font-display text-xl font-semibold tracking-[-0.03em] text-ink">No agents yet</p>
+                  <p className="max-w-sm text-sm text-ink-soft">Tap the mic and say what you need and how much it can spend. Or press “+ New agent” to fill it in yourself.</p>
+                </div>
+              ) : (
+                <div role="group" aria-label="How to show your agents" className="flex w-fit border-2 border-ink text-sm">
+                  {(["list", "map"] as const).map((v) => (
+                    <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={`px-4 py-1.5 font-medium ${view === v ? "bg-ink text-paper" : "bg-paper-raised text-ink"}`}>
+                      {v === "list" ? "List" : "Map"}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {agents.length > 0 && view === "map" && (
+                <LineageMap agents={agents} orders={orders} now={now} onRevoke={(id) => void revoke(id)} onHelper={(id) => setForm({ open: true, parentId: id })} onSign={(id) => setSigning(agents.find((a) => a.id === id) ?? null)} />
+              )}
+              {agents.length > 0 && view === "list" && (
+                <AgentTree agents={agents} now={now} onHelper={(id) => setForm({ open: true, parentId: id })} onRevoke={(id) => void revoke(id)} onSign={(id) => setSigning(agents.find((a) => a.id === id) ?? null)} />
+              )}
+              {orders.length > 0 && (
+                <section aria-label="Recent activity" className="sketch-card sketch-card-sm bg-paper-raised p-5">
+                  <div className="mb-4 flex items-center justify-between gap-3">
+                    <h2 className="font-display text-lg font-semibold tracking-[-0.02em] text-ink">Recent activity</h2>
+                    <button type="button" onClick={() => setTab("activity")} className="text-sm text-ink-soft underline">
+                      See all
+                    </button>
+                  </div>
+                  <ActivityFeed role="owner" now={now} limit={5} refreshKey={tick} onOpen={(id) => { setOpenOrder(id); setTab("orders"); }} />
+                </section>
+              )}
+              {agents.length > 0 && (
+                <p className="text-xs text-ink-soft">
+                  Agents and orders are saved on the server for this demo. DemoUSD has no value. Signatures are real; writing a record to the public test chain is optional.{" "}
+                  <button type="button" onClick={() => void reset()} className="underline">Reset my agents</button>
+                </p>
+              )}
+            </div>
           )}
+
+          {tab === "market" && (
+            <Marketplace
+              agents={agents}
+              onOrder={upsertOrder}
+              onSent={(o) => {
+                upsertOrder(o);
+                setTab("orders");
+                setOpenOrder(o.id);
+              }}
+            />
+          )}
+
+          {tab === "activity" && (
+            <section aria-label="Activity">
+              <p className="mb-4 max-w-xl text-sm text-ink-soft">Every check, payment and delivery across your orders, newest first. Tap an item to open that order.</p>
+              <ActivityFeed role="owner" now={now} refreshKey={tick} onOpen={(id) => { setOpenOrder(id); setTab("orders"); }} />
+            </section>
+          )}
+
+          {tab === "review" && <SpendReview now={now} refreshKey={tick} />}
+
+          {tab === "orders" && <OrdersPanel orders={orders} now={now} openId={openOrder} onOpen={setOpenOrder} onChange={upsertOrder} />}
         </section>
       </main>
     </>

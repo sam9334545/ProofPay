@@ -3,9 +3,12 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
+import { CATEGORIES, type Category } from "@/lib/agents";
+import { demoAccount, findMetaMask, switchToBaseSepolia } from "@/lib/wallet-client";
 
 type Step = 0 | 1 | 2;
 type Mode = "signup" | "login";
+type Role = "owner" | "vendor";
 
 const STEPS = ["Connect", "About you", "Ready"];
 
@@ -13,62 +16,6 @@ const field =
   "mt-2 w-full border border-line-strong bg-paper-raised px-4 py-3 text-base text-ink placeholder:text-ink-soft/60 focus-visible:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink";
 const primary =
   "bg-ink px-6 py-3.5 text-sm font-medium text-paper transition-colors hover:bg-authority focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:cursor-not-allowed disabled:opacity-40";
-
-type Eip1193 = {
-  request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
-  isMetaMask?: boolean;
-  providers?: Eip1193[];
-};
-declare global {
-  interface Window {
-    ethereum?: Eip1193;
-  }
-}
-
-/**
- * Finds MetaMask by its reverse-DNS id (EIP-6963), which lookalike wallets can't claim.
- * Falls back to window.ethereum when the wallet doesn't announce itself.
- */
-function findMetaMask(): Promise<Eip1193 | undefined> {
-  return new Promise((resolve) => {
-    let found: Eip1193 | undefined;
-    const onAnnounce = (e: Event) => {
-      const { info, provider } = (e as CustomEvent<{ info: { rdns: string }; provider: Eip1193 }>).detail;
-      if (info.rdns === "io.metamask" || info.rdns === "io.metamask.flask") found = provider;
-    };
-    window.addEventListener("eip6963:announceProvider", onAnnounce);
-    window.dispatchEvent(new Event("eip6963:requestProvider"));
-    setTimeout(() => {
-      window.removeEventListener("eip6963:announceProvider", onAnnounce);
-      const legacy = window.ethereum;
-      resolve(found ?? legacy?.providers?.find((p) => p.isMetaMask) ?? legacy);
-    }, 250);
-  });
-}
-
-const BASE_SEPOLIA = "0x14a34"; // chain 84532, the testnet ProofPay is limited to
-
-async function switchToBaseSepolia(eth: Eip1193) {
-  try {
-    await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: BASE_SEPOLIA }] });
-  } catch (err) {
-    // 4902: the wallet doesn't know the network yet, so offer to add it. MetaMask often nests that code.
-    const e = err as { code?: number; data?: { originalError?: { code?: number } } };
-    if (e.code !== 4902 && e.data?.originalError?.code !== 4902 && e.code !== -32603) throw err;
-    await eth.request({
-      method: "wallet_addEthereumChain",
-      params: [
-        {
-          chainId: BASE_SEPOLIA,
-          chainName: "Base Sepolia",
-          nativeCurrency: { name: "Sepolia Ether", symbol: "ETH", decimals: 18 },
-          rpcUrls: ["https://sepolia.base.org"],
-          blockExplorerUrls: ["https://sepolia.basescan.org"],
-        },
-      ],
-    });
-  }
-}
 
 const toHex = (text: string) =>
   "0x" + Array.from(new TextEncoder().encode(text), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -102,7 +49,10 @@ function Chips({ title, items, soon = false }: { title: string; items: string[];
 export function WelcomeWizard() {
   const router = useRouter();
   const [mode, setMode] = useState<Mode>("signup");
-  const [signedIn, setSignedIn] = useState("");
+  const [role, setRole] = useState<Role>("owner");
+  const [notice, setNotice] = useState("");
+  const [category, setCategory] = useState<Category>("DATA_PROCESSING");
+  const [signedIn, setSignedIn] = useState<{ address: string; role: Role } | null>(null);
   const [step, setStep] = useState<Step>(0);
   const [address, setAddress] = useState("");
   const [org, setOrg] = useState("");
@@ -113,46 +63,84 @@ export function WelcomeWizard() {
   const [demo, setDemo] = useState(false);
   const [error, setError] = useState("");
 
+  const home = role === "vendor" ? "/vendor" : "/dashboard";
+
   // Already signed in on this browser. Sign-up skips past the wallet step; log-in offers to continue.
   useEffect(() => {
-    const wantsLogin = new URLSearchParams(window.location.search).get("mode") === "login";
+    const q = new URLSearchParams(window.location.search);
+    const wantsLogin = q.get("mode") === "login";
+    const wantedRole: Role = q.get("role") === "vendor" ? "vendor" : "owner";
+    setRole(wantedRole);
     if (wantsLogin) setMode("login");
     fetch("/api/auth/session")
       .then((r) => r.json())
-      .then((d: { address: string | null }) => {
-        if (!d.address) return;
-        setSignedIn(d.address);
-        if (!wantsLogin) {
-          setAddress(d.address);
-          setStep(1);
-        }
+      .then(async (d: { address: string | null; role: Role | null }) => {
+        if (!d.address || !d.role) return;
+        const acc = await fetch("/api/market/account").then((x) => x.json()).catch(() => null);
+        // Only offer "continue" when this session really has an account for its role.
+        if (acc?.account) setSignedIn({ address: d.address, role: d.role });
+        if (wantsLogin || d.role !== wantedRole) return;
+        if (acc?.account) return router.replace(wantedRole === "vendor" ? "/vendor" : "/dashboard");
+        setAddress(d.address);
+        setStep(1);
       })
       .catch(() => {});
-  }, []);
+  }, [router]);
+
+  const urlFor = (m: Mode, r: Role) => {
+    const q = new URLSearchParams();
+    if (r === "vendor") q.set("role", "vendor");
+    if (m === "login") q.set("mode", "login");
+    return `/welcome${q.size ? `?${q}` : ""}`;
+  };
 
   const switchMode = (next: Mode) => {
     setMode(next);
     setError("");
-    window.history.replaceState(null, "", next === "login" ? "/welcome?mode=login" : "/welcome");
+    setNotice("");
+    window.history.replaceState(null, "", urlFor(next, role));
+  };
+
+  const switchRole = (next: Role) => {
+    setRole(next);
+    setError("");
+    setNotice("");
+    window.history.replaceState(null, "", urlFor(mode, next));
   };
 
   const signOut = async () => {
     await fetch("/api/auth/session", { method: "DELETE" }).catch(() => {});
-    setSignedIn("");
+    setSignedIn(null);
+  };
+
+  // After any successful sign-in: carry on to the dashboard if this wallet already has an account for the role.
+  const afterSignIn = async (walletAddr: string) => {
+    setAddress(walletAddr);
+    const r = await fetch("/api/market/account").then((x) => x.json()).catch(() => null);
+    if (r?.account) return router.push(home);
+    if (mode === "login") {
+      setMode("signup");
+      setNotice(`We could not find a ${role} account for this wallet, so let's create one.`);
+    }
+    setStep(1);
   };
 
   const useDemoWallet = async () => {
     setError("");
     setBusy(true);
     try {
-      // A real signed session for a throwaway address, so the dashboard and voice routes stay behind a login.
-      const r = await fetch("/api/auth/demo", { method: "POST" });
-      if (!r.ok) throw new Error("demo");
-      const { address: demoAddr } = (await r.json()) as { address: string };
+      // A test-only wallet kept in this browser. It signs in exactly like MetaMask does, so the server cannot tell the difference.
+      const acct = demoAccount(true);
+      if (!acct) throw new Error("no key");
+      const challenge = await fetch("/api/auth/challenge", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address: acct.address }) });
+      if (!challenge.ok) throw new Error("challenge");
+      const { message } = (await challenge.json()) as { message: string };
+      const signature = await acct.signMessage({ message });
+      const verified = await fetch("/api/auth/verify", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ signature, role }) });
+      if (!verified.ok) throw new Error("verify");
+      const { address: walletAddr } = (await verified.json()) as { address: string };
       setDemo(true);
-      setAddress(demoAddr);
-      if (mode === "login") return router.push("/dashboard");
-      setStep(1);
+      await afterSignIn(walletAddr);
     } catch {
       setError("Could not start the demo wallet. Please try again in a moment.");
     } finally {
@@ -198,16 +186,11 @@ export function WelcomeWizard() {
       const verified = await fetch("/api/auth/verify", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ signature }),
+        body: JSON.stringify({ signature, role }),
       });
       if (!verified.ok) throw new Error("verify");
-      const { address: signedIn } = (await verified.json()) as { address: string };
-      setAddress(signedIn);
-      if (mode === "login") {
-        router.push("/dashboard");
-        return;
-      }
-      setStep(1);
+      const { address: walletAddr } = (await verified.json()) as { address: string };
+      await afterSignIn(walletAddr);
       // Signed in. Moving the wallet to the testnet is a courtesy, so a refusal here doesn't undo the login.
       switchToBaseSepolia(eth).catch(() => {});
     } catch (err) {
@@ -226,9 +209,26 @@ export function WelcomeWizard() {
       setBusy(false);
     }
   };
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (org.trim() && name.trim()) setStep(2);
+    if (!org.trim() || !name.trim() || busy) return;
+    setError("");
+    setBusy(true);
+    try {
+      const r = await fetch("/api/market/account", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ org, contact: name, gst, category: role === "vendor" ? category : "" }),
+      });
+      const d = (await r.json().catch(() => ({}))) as { error?: string };
+      // 409: this wallet already has the account, so just carry on.
+      if (!r.ok && r.status !== 409) throw new Error(d.error || "Could not create your account.");
+      setStep(2);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create your account.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -250,6 +250,24 @@ export function WelcomeWizard() {
         <span aria-hidden="true" className="sketch-tape" />
         {step === 0 && (
           <>
+            <div role="radiogroup" aria-label="I am a" className="mb-4 grid grid-cols-2 gap-2 text-sm">
+              {([
+                ["owner", "I buy with agents", "Owner"],
+                ["vendor", "I sell services", "Vendor"],
+              ] as const).map(([r, line, name]) => (
+                <button
+                  key={r}
+                  type="button"
+                  role="radio"
+                  aria-checked={role === r}
+                  onClick={() => switchRole(r)}
+                  className={`border-2 border-ink px-3 py-2.5 text-left transition-colors ${role === r ? "bg-verified text-paper" : "bg-paper-raised text-ink hover:bg-paper"}`}
+                >
+                  <span className="block font-mono text-[0.68rem] uppercase opacity-80">{name}</span>
+                  <span className="block font-medium">{line}</span>
+                </button>
+              ))}
+            </div>
             <div role="tablist" aria-label="Sign up or log in" className="mb-6 grid grid-cols-2 border-2 border-ink text-sm font-medium">
               {(["signup", "login"] as const).map((m) => (
                 <button
@@ -265,18 +283,21 @@ export function WelcomeWizard() {
               ))}
             </div>
             <h1 className="font-display text-3xl leading-tight font-semibold tracking-[-0.035em] text-ink">
-              {mode === "login" ? "Welcome back" : "Welcome to ProofPay"}
+              {mode === "login" ? (role === "vendor" ? "Vendor log in" : "Welcome back") : role === "vendor" ? "Sell on ProofPay" : "Welcome to ProofPay"}
             </h1>
             <p className="mt-3 text-ink-soft">
               {mode === "login"
                 ? "Log in with the same wallet you signed up with. There is no password."
-                : "Sign in with MetaMask. Your wallet is your identity here, so there is no password to make."}
+                : role === "vendor"
+                  ? "Get paid by AI agents that are proven to be authorized. Sign in with MetaMask: your wallet is your identity, there is no password."
+                  : "Sign in with MetaMask. Your wallet is your identity here, so there is no password to make."}
             </p>
-            {mode === "login" && signedIn && (
+            {notice && <p role="status" className="mt-4 border-2 border-ink bg-[#e3f4ec] px-3 py-2 text-sm text-ink">{notice}</p>}
+            {mode === "login" && signedIn && signedIn.role === role && (
               <div className="mt-6 border-2 border-ink bg-[#e3f4ec] p-4">
-                <p className="font-mono text-[0.72rem] text-ink-soft">You are already logged in as {short(signedIn)}</p>
-                <Link href="/dashboard" className={`${primary} mt-3 block text-center`}>
-                  Go to your dashboard
+                <p className="font-mono text-[0.72rem] text-ink-soft">You are already logged in as {short(signedIn.address)}</p>
+                <Link href={home} className={`${primary} mt-3 block text-center`}>
+                  {role === "vendor" ? "Go to your vendor dashboard" : "Go to your dashboard"}
                 </Link>
                 <button type="button" onClick={signOut} className="mt-3 w-full text-center text-sm text-ink-soft underline">
                   Not you? Log out
@@ -303,8 +324,9 @@ export function WelcomeWizard() {
             >
               No MetaMask? Use a demo wallet
             </button>
+            <p className="mt-2 text-xs text-ink-soft">A demo wallet is a test-only key kept in this browser. Never send real money to it.</p>
             {mode === "login" && (
-              <p className="mt-2 text-xs text-ink-soft">A demo wallet is new each time, so earlier demo agents will not be there.</p>
+              <p className="mt-2 text-xs text-ink-soft">Your demo wallet stays in this browser, so you can log back in to the same account.</p>
             )}
             <p className="mt-4 font-mono text-[0.7rem] text-ink-soft">
               Base Sepolia testnet · signing in costs nothing and moves no funds · DemoUSD has no value
@@ -326,19 +348,19 @@ export function WelcomeWizard() {
               ← Back
             </button>
             <h1 className="font-display text-3xl leading-tight font-semibold tracking-[-0.035em] text-ink">
-              Tell us who you are
+              {role === "vendor" ? "Tell us about your business" : "Tell us who you are"}
             </h1>
             <p className="mt-3 font-mono text-[0.72rem] text-ink-soft">
               Wallet {short(address)} {demo ? "· SIMULATED demo wallet" : "connected"}
             </p>
 
             <label className="mt-6 block text-sm font-medium text-ink">
-              Organisation name
+              {role === "vendor" ? "Business name" : "Organisation name"}
               <input
                 className={field}
                 value={org}
                 onChange={(e) => setOrg(e.target.value)}
-                placeholder="Acme Pvt Ltd"
+                placeholder={role === "vendor" ? "CleanCo Data Services" : "Acme Pvt Ltd"}
                 autoComplete="organization"
                 required
                 autoFocus
@@ -355,6 +377,18 @@ export function WelcomeWizard() {
                 required
               />
             </label>
+            {role === "vendor" && (
+              <label className="mt-5 block text-sm font-medium text-ink">
+                What do you mainly sell?
+                <select className={field} value={category} onChange={(e) => setCategory(e.target.value as Category)}>
+                  {CATEGORIES.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label className="mt-5 block text-sm font-medium text-ink">
               GST number <span className="font-normal text-ink-soft">(optional)</span>
               <input
@@ -368,8 +402,13 @@ export function WelcomeWizard() {
             </label>
             <p className="mt-2 text-xs text-ink-soft">Demo only. Not checked and not stored.</p>
 
-            <button type="submit" disabled={!org.trim() || !name.trim()} className={`${primary} mt-7 w-full`}>
-              Continue
+            {error && (
+              <p role="alert" className="mt-4 text-sm text-blocked">
+                {error}
+              </p>
+            )}
+            <button type="submit" disabled={!org.trim() || !name.trim() || busy} className={`${primary} mt-7 w-full`}>
+              {busy ? "Creating your account…" : "Continue"}
             </button>
           </form>
         )}
@@ -384,7 +423,7 @@ export function WelcomeWizard() {
             </h1>
             <dl className="mt-6 divide-y divide-line border-y border-line text-sm">
               <div className="flex justify-between py-3">
-                <dt className="text-ink-soft">Organisation</dt>
+                <dt className="text-ink-soft">{role === "vendor" ? "Business" : "Organisation"}</dt>
                 <dd className="text-ink">{org}</dd>
               </div>
               <div className="flex justify-between py-3">
@@ -402,10 +441,12 @@ export function WelcomeWizard() {
               )}
             </dl>
             <p className="mt-5 text-ink-soft">
-              Next you create agents and set what each one may spend. No funds move at any step.
+              {role === "vendor"
+                ? "Next you list what you sell and answer requests from agents. No funds move at any step."
+                : "Next you create agents and set what each one may spend. No funds move at any step."}
             </p>
-            <Link href="/dashboard" className={`${primary} mt-7 block text-center`}>
-              Open your dashboard
+            <Link href={home} className={`${primary} mt-7 block text-center`}>
+              {role === "vendor" ? "Open your vendor dashboard" : "Open your dashboard"}
             </Link>
             <Link href="/" className="mt-4 block text-center text-sm text-ink-soft underline">
               Back to the site

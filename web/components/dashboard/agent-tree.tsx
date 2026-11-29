@@ -36,12 +36,14 @@ function Node({
   now,
   onHelper,
   onRevoke,
+  onSign,
 }: {
   agent: Agent;
   agents: Agent[];
   now: number;
   onHelper: (id: string) => void;
   onRevoke: (id: string) => void;
+  onSign: (id: string) => void;
 }) {
   const [sure, setSure] = useState(false);
   const live = agent.status === "active" && !isExpired(agent, now);
@@ -56,6 +58,11 @@ function Node({
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="font-display text-lg font-semibold tracking-[-0.02em] text-ink">{agent.name}</h3>
           <Pill agent={agent} now={now} />
+          {live && (
+            <span className={`border px-2 py-0.5 font-mono text-[0.68rem] uppercase ${agent.capsule ? "border-verified text-verified" : "border-review text-review"}`} title={agent.capsule ? `Signed by ${agent.capsule.signer}` : "The owner has not signed this agent's limits"}>
+              {agent.capsule ? "Signed ✓" : "Needs signature"}
+            </span>
+          )}
           <span className="font-mono text-[0.68rem] text-ink-soft uppercase">
             {agent.parentId ? "Helper" : "Main"} · {agent.via === "voice" ? "Voice" : "Manual"}
           </span>
@@ -82,7 +89,12 @@ function Node({
             {agent.status === "revoked" ? "Stopped by you" : timeLeft(agent.expiresAt - now)}
           </span>
           {live && (
-            <div className="ml-auto flex gap-2">
+            <div className="ml-auto flex flex-wrap gap-2">
+              {!agent.capsule && (
+                <button type="button" onClick={() => onSign(agent.id)} className="border-2 border-ink bg-verified px-3 py-1.5 text-xs font-medium text-paper hover:brightness-95">
+                  Sign limits
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onHelper(agent.id)}
@@ -120,7 +132,7 @@ function Node({
       {kids.length > 0 && (
         <ul className="mt-4 ml-5 space-y-4 border-l-[3px] border-ink pl-5 sm:ml-7 sm:pl-6">
           {kids.map((k) => (
-            <Node key={k.id} agent={k} agents={agents} now={now} onHelper={onHelper} onRevoke={onRevoke} />
+            <Node key={k.id} agent={k} agents={agents} now={now} onHelper={onHelper} onRevoke={onRevoke} onSign={onSign} />
           ))}
         </ul>
       )}
@@ -133,17 +145,19 @@ export function AgentTree({
   now,
   onHelper,
   onRevoke,
+  onSign,
 }: {
   agents: Agent[];
   now: number;
   onHelper: (id: string) => void;
   onRevoke: (id: string) => void;
+  onSign: (id: string) => void;
 }) {
   const roots = agents.filter((a) => !a.parentId);
   return (
     <ul className="space-y-5">
       {roots.map((a) => (
-        <Node key={a.id} agent={a} agents={agents} now={now} onHelper={onHelper} onRevoke={onRevoke} />
+        <Node key={a.id} agent={a} agents={agents} now={now} onHelper={onHelper} onRevoke={onRevoke} onSign={onSign} />
       ))}
     </ul>
   );

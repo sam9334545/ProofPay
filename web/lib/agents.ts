@@ -15,6 +15,7 @@ export const CATEGORIES = [
   { id: "MARKETING", label: "Marketing" },
   { id: "ENGINEERING", label: "Engineering" },
   { id: "LANGUAGE", label: "Language and writing" },
+  { id: "ENTERTAINMENT", label: "Entertainment" },
   { id: "GENERAL", label: "General" },
 ] as const;
 
@@ -29,6 +30,21 @@ export const TTL_OPTIONS = [
 ] as const;
 export const ttlLabel = (h: number) => TTL_OPTIONS.find((t) => t.hours === h)?.label ?? `${h} hours`;
 
+import type { StoredCapsule } from "@/lib/capsule";
+
+/** Extra limits the owner signs with the agent. Helpers can only tighten them. */
+export type Policy = {
+  /** No single purchase may be larger than this. */
+  perTxCap?: number;
+  /** Purchases above this need the owner's explicit approval (Guardian answers REVIEW). */
+  reviewAbove?: number;
+  /** Only these vendor wallets may be paid. Empty or missing means any vendor. */
+  vendors?: string[];
+};
+/** Deepest chain of helpers: root agent is depth 0. */
+export const MAX_DEPTH = 3;
+export const MAX_VENDORS = 10;
+
 export type Agent = {
   id: string;
   name: string;
@@ -36,10 +52,18 @@ export type Agent = {
   task: string;
   category: Category;
   budget: number;
+  /** Locked in escrow or paid out to vendors. Refunds give it back. */
+  spent: number;
   expiresAt: number;
   status: "active" | "revoked";
   via: "voice" | "manual";
   createdAt: number;
+  /** The owner's signed statement of this agent's limits. Without it the agent cannot spend. */
+  capsule?: StoredCapsule;
+  /** Signed spending rules beyond category, budget and expiry. */
+  policy?: Policy;
+  /** Nonce handed out for the signature that is being collected right now. */
+  pendingNonce?: string;
 };
 
 export type Draft = {
@@ -49,10 +73,58 @@ export type Draft = {
   budget: number;
   parentId: string | null;
   ttlHours: number;
+  policy?: Policy;
+};
+
+/** Cleans untrusted policy input into a stable shape, or undefined when nothing is set. */
+export function cleanPolicy(raw: unknown): Policy | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Partial<Record<keyof Policy, unknown>>;
+  const num = (v: unknown) => {
+    const n = Number(v);
+    return v !== undefined && v !== null && v !== "" && Number.isFinite(n) && n > 0 ? Math.min(MAX_BUDGET, Math.round(n * 100) / 100) : undefined;
+  };
+  const perTxCap = num(r.perTxCap);
+  const reviewAbove = num(r.reviewAbove);
+  const vendors = Array.isArray(r.vendors)
+    ? [...new Set(r.vendors.map((v) => String(v).toLowerCase().trim()).filter((v) => /^0x[0-9a-f]{40}$/.test(v)))].sort().slice(0, MAX_VENDORS)
+    : [];
+  const out: Policy = {};
+  if (perTxCap !== undefined) out.perTxCap = perTxCap;
+  if (reviewAbove !== undefined) out.reviewAbove = reviewAbove;
+  if (vendors.length) out.vendors = vendors;
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** A helper starts from its parent's rules and may only make them stricter. */
+export function attenuate(parent: Policy | undefined, child: Policy | undefined): Policy | undefined {
+  if (!parent) return child;
+  const out: Policy = {};
+  const min = (a?: number, b?: number) => (a === undefined ? b : b === undefined ? a : Math.min(a, b));
+  const perTxCap = min(parent.perTxCap, child?.perTxCap);
+  const reviewAbove = min(parent.reviewAbove, child?.reviewAbove);
+  if (perTxCap !== undefined) out.perTxCap = perTxCap;
+  if (reviewAbove !== undefined) out.reviewAbove = reviewAbove;
+  if (parent.vendors?.length) {
+    const kept = child?.vendors?.length ? child.vendors.filter((v) => parent.vendors!.includes(v)) : parent.vendors;
+    out.vendors = kept.length ? kept : parent.vendors;
+  } else if (child?.vendors?.length) out.vendors = child.vendors;
+  return Object.keys(out).length ? out : undefined;
+}
+
+export const depthOf = (agents: Agent[], id: string | null): number => {
+  let d = 0;
+  let cur = find(agents, id);
+  while (cur?.parentId) {
+    d += 1;
+    cur = find(agents, cur.parentId);
+  }
+  return cur ? d : 0;
 };
 
 export const money = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 
+export const isSigned = (a: Agent) => !!a.capsule;
 export const isExpired = (a: Agent, now = Date.now()) => a.expiresAt <= now;
 export const isLive = (a: Agent, now = Date.now()) => a.status === "active" && !isExpired(a, now);
 export const find = (agents: Agent[], id: string | null) => agents.find((a) => a.id === id);
@@ -64,7 +136,8 @@ export const allocated = (agents: Agent[], id: string) =>
     .filter((c) => c.status === "active")
     .reduce((sum, c) => sum + c.budget, 0);
 
-export const remaining = (agents: Agent[], a: Agent) => Math.max(0, a.budget - allocated(agents, a.id));
+/** What the agent can still spend or hand to helpers. */
+export const remaining = (agents: Agent[], a: Agent) => Math.max(0, a.budget - allocated(agents, a.id) - (a.spent ?? 0));
 
 export function descendantIds(agents: Agent[], id: string): string[] {
   const out: string[] = [];
@@ -93,6 +166,9 @@ export function validateDraft(agents: Agent[], draft: Draft, now = Date.now()): 
   if (!Number.isFinite(draft.budget) || draft.budget <= 0) return "The budget must be more than zero.";
   if (draft.budget > MAX_BUDGET) return `The most I can set is ${money(MAX_BUDGET)} ${CURRENCY}.`;
   if (!Number.isFinite(draft.ttlHours) || draft.ttlHours < 1 || draft.ttlHours > 168) return "Pick how long it lasts.";
+  const pol = cleanPolicy(draft.policy);
+  if (pol?.perTxCap !== undefined && pol.perTxCap > draft.budget) return "The per-purchase cap cannot be bigger than the agent's budget.";
+  if (pol?.perTxCap !== undefined && pol.reviewAbove !== undefined && pol.reviewAbove > pol.perTxCap) return "Asking for approval above the cap makes no sense. Lower the approval amount.";
 
   if (draft.parentId) {
     const parent = find(agents, draft.parentId);
@@ -101,6 +177,7 @@ export function validateDraft(agents: Agent[], draft: Draft, now = Date.now()): 
     const left = remaining(agents, parent);
     if (draft.budget > left) return `${parent.name} only has ${money(left)} ${CURRENCY} left to give. A helper can never get more than that.`;
     if (draft.category !== parent.category) return `A helper must stay in its parent's category (${categoryLabel(parent.category)}).`;
+    if (depthOf(agents, parent.id) + 1 > MAX_DEPTH) return `Helpers can only go ${MAX_DEPTH} levels deep. ${parent.name} cannot have more helpers.`;
   }
   return null;
 }
@@ -109,6 +186,8 @@ export function nextName(agents: Agent[]) {
   const n = agents.length;
   return n < 26 ? `Agent ${String.fromCharCode(65 + n)}` : `Agent ${n + 1}`;
 }
+
+const policyField = (p: Policy | undefined) => (p ? { policy: p } : {});
 
 export function createAgent(
   agents: Agent[],
@@ -128,7 +207,9 @@ export function createAgent(
     task: cleanText(draft.task, 120),
     category: parent ? parent.category : draft.category,
     budget: Math.round(draft.budget * 100) / 100,
+    spent: 0,
     expiresAt: parent ? Math.min(own, parent.expiresAt) : own,
+    ...policyField(attenuate(parent?.policy, cleanPolicy(draft.policy))),
     status: "active",
     via,
     createdAt: now,
@@ -149,6 +230,7 @@ export function loadAgents(address: string): Agent[] {
     const raw = JSON.parse(localStorage.getItem(key(address)) ?? "[]");
     if (!Array.isArray(raw)) return [];
     return raw
+      .map((a) => (a && typeof a === "object" && typeof a.spent !== "number" ? { ...a, spent: 0 } : a))
       .filter(
         (a): a is Agent =>
           a &&
@@ -171,5 +253,13 @@ export function saveAgents(address: string, agents: Agent[]) {
     localStorage.setItem(key(address), JSON.stringify(agents));
   } catch {
     /* storage blocked: the dashboard still works for this visit */
+  }
+}
+
+export function clearSavedAgents(address: string) {
+  try {
+    localStorage.removeItem(key(address));
+  } catch {
+    /* nothing to clear */
   }
 }

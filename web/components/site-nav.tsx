@@ -17,13 +17,13 @@ const LINKS = [
 export function SiteNav() {
   const [solid, setSolid] = useState(false);
   const [open, setOpen] = useState(false);
-  const [signedIn, setSignedIn] = useState(false);
+  const [signedIn, setSignedIn] = useState<"owner" | "vendor" | null>(null);
 
   // Signed-in owners get a direct way back to their dashboard.
   useEffect(() => {
     fetch("/api/auth/session")
       .then((r) => r.json())
-      .then((d: { address: string | null }) => setSignedIn(!!d.address))
+      .then((d: { address: string | null; role: "owner" | "vendor" | null }) => setSignedIn(d.address ? (d.role ?? "owner") : null))
       .catch(() => {});
   }, []);
 
@@ -67,20 +67,15 @@ export function SiteNav() {
           </span>
           {signedIn ? (
             <Link
-              href="/dashboard"
+              href={signedIn === "vendor" ? "/vendor" : "/dashboard"}
               className="bg-ink px-5 py-2.5 text-sm font-medium text-paper transition-colors hover:bg-authority focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
             >
-              Owner dashboard
+              {signedIn === "vendor" ? "Vendor dashboard" : "Owner dashboard"}
             </Link>
           ) : (
-            <>
-              <Link href="/welcome?mode=login" className="px-2 py-2.5 text-sm font-medium text-ink transition-colors hover:text-authority">
-                Log in
-              </Link>
-              <GetStartedLink className="bg-ink px-5 py-2.5 text-sm font-medium text-paper transition-colors hover:bg-authority focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">
-                Sign up
-              </GetStartedLink>
-            </>
+            <GetStartedLink className="border-2 border-ink bg-ink px-6 py-2.5 text-sm font-semibold text-paper shadow-[4px_4px_0_0_var(--verified)] transition-all hover:-translate-x-px hover:-translate-y-px hover:bg-verified hover:shadow-[5px_5px_0_0_var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-verified">
+              Get started
+            </GetStartedLink>
           )}
           <button
             type="button"

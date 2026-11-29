@@ -9,6 +9,11 @@ import type { NextRequest, NextResponse } from "next/server";
  */
 
 export const CHAIN_ID = 84532;
+
+/** Owners buy with agents; vendors sell services. Each login is its own session, even for the same wallet. */
+export type Role = "owner" | "vendor";
+export const isRole = (v: unknown): v is Role => v === "owner" || v === "vendor";
+export type Session = { address: string; role: Role };
 const CHALLENGE_COOKIE = "pp_challenge";
 const SESSION_COOKIE = "pp_session";
 const CHALLENGE_TTL = 5 * 60;
@@ -65,7 +70,7 @@ export async function issueChallenge(res: NextResponse, req: NextRequest, addres
 }
 
 /** Checks the signature against the challenge this browser was given, then starts a session. */
-export async function completeSignIn(req: NextRequest, res: NextResponse, signature: string) {
+export async function completeSignIn(req: NextRequest, res: NextResponse, signature: string, role: Role = "owner") {
   const challenge = req.cookies.get(CHALLENGE_COOKIE)?.value;
   if (!challenge || !/^0x[0-9a-fA-F]+$/.test(signature)) return null;
   try {
@@ -74,7 +79,7 @@ export async function completeSignIn(req: NextRequest, res: NextResponse, signat
     const message = payload.message as string;
     const ok = await verifyMessage({ address: address as Address, message, signature: signature as `0x${string}` });
     if (!ok) return null;
-    const token = await new SignJWT({ address })
+    const token = await new SignJWT({ address, role })
       .setProtectedHeader({ alg: "HS256" })
       .setExpirationTime(`${SESSION_TTL}s`)
       .sign(key());
@@ -87,12 +92,14 @@ export async function completeSignIn(req: NextRequest, res: NextResponse, signat
   }
 }
 
-export async function readSession(req: NextRequest): Promise<string | null> {
+export async function readSession(req: NextRequest): Promise<Session | null> {
   const token = req.cookies.get(SESSION_COOKIE)?.value;
   if (!token) return null;
   try {
     const { payload } = await jwtVerify(token, key(), { algorithms: ["HS256"] });
-    return typeof payload.address === "string" ? payload.address : null;
+    if (typeof payload.address !== "string") return null;
+    // Sessions issued before roles existed were owner sessions.
+    return { address: payload.address, role: isRole(payload.role) ? payload.role : "owner" };
   } catch {
     return null;
   }
@@ -102,18 +109,14 @@ export function endSession(res: NextResponse) {
   res.cookies.delete(SESSION_COOKIE);
 }
 
-/**
- * Demo sign-in: a throwaway address with a real signed session cookie, so the API
- * routes (including the voice ones that spend OpenAI credit) are always behind a session.
- * Callers must rate limit; the address owns nothing and signs nothing.
- */
-export async function issueDemoSession(res: NextResponse) {
-  const bytes = crypto.getRandomValues(new Uint8Array(20));
-  const address = "0x" + Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  const token = await new SignJWT({ address, demo: true })
+/** Same wallet, other side of the marketplace: re-issues the session with a different role. No new sign-in needed. */
+export async function switchRole(req: NextRequest, res: NextResponse, role: Role): Promise<string | null> {
+  const current = await readSession(req);
+  if (!current) return null;
+  const token = await new SignJWT({ address: current.address, role })
     .setProtectedHeader({ alg: "HS256" })
     .setExpirationTime(`${SESSION_TTL}s`)
     .sign(key());
   setCookie(res, SESSION_COOKIE, token, SESSION_TTL);
-  return address;
+  return current.address;
 }

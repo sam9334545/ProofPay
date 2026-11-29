@@ -7,8 +7,9 @@ export async function guard(
   req: NextRequest,
   need: "openai" | "any" = "any"
 ): Promise<{ address: string } | NextResponse> {
-  const address = await readSession(req);
-  if (!address) return NextResponse.json({ error: "Sign in first." }, { status: 401 });
+  const session = await readSession(req);
+  if (!session) return NextResponse.json({ error: "Sign in first." }, { status: 401 });
+  const address = session.address;
   if (!allow(`voice:${address}`, 40, 10 * 60_000) || !allow("voice:global", 600, 24 * 3_600_000)) {
     return NextResponse.json({ error: "Voice limit reached for now. Try again later." }, { status: 429 });
   }

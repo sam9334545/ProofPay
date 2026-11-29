@@ -1,4 +1,4 @@
-import { isCategory, type Category } from "@/lib/agents";
+import { cleanText, isCategory, type Category } from "@/lib/agents";
 
 /** What a spoken or typed sentence means. Produced by OpenAI when a key is set, or by parseLocal when it is not. */
 export type Interpretation = {
@@ -131,3 +131,21 @@ export function parseLocal(input: string): Interpretation {
 }
 
 export { isCategory };
+
+export const INTENTS = ["create_agent", "add_helper", "confirm", "cancel", "need_info", "chat"] as const;
+
+/** Never trust the shape an AI model returns: re-check every field before it reaches the app. */
+export function sanitizeInterpretation(raw: Record<string, unknown>): Interpretation {
+  const intent = INTENTS.find((i) => i === raw.intent) ?? "chat";
+  const budget = typeof raw.budget === "number" && Number.isFinite(raw.budget) && raw.budget > 0 ? raw.budget : null;
+  const ttl = typeof raw.ttl_hours === "number" ? raw.ttl_hours : null;
+  return {
+    intent,
+    task: typeof raw.task === "string" && raw.task.trim() ? cleanText(raw.task, 120) : null,
+    category: isCategory(raw.category) ? raw.category : null,
+    budget,
+    parentName: typeof raw.parent_name === "string" ? cleanText(raw.parent_name, 30) : null,
+    ttlHours: ttl === 1 || ttl === 24 || ttl === 168 ? ttl : null,
+    reply: cleanText(typeof raw.reply === "string" ? raw.reply : "", 200),
+  };
+}
