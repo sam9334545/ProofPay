@@ -97,7 +97,12 @@ function Card({ order, now, open, onToggle, onChange }: { order: Order; now: num
     <li className={`sketch-card sketch-card-sm bg-paper-raised ${order.status === "SUBMITTED" ? "ring-2 ring-verified/50" : ""}`}>
       <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full flex-wrap items-center justify-between gap-x-4 gap-y-2 p-4 text-left sm:p-5">
         <span>
-          <span className="block font-display text-lg font-semibold tracking-[-0.02em] text-ink">{order.serviceTitle}</span>
+          <span className="flex flex-wrap items-center gap-2 font-display text-lg font-semibold tracking-[-0.02em] text-ink">
+            {order.serviceTitle}
+            {order.demo && (
+              <span className="border border-ink bg-paper px-1.5 py-0.5 font-mono text-[0.62rem] uppercase text-ink-soft">DEMO</span>
+            )}
+          </span>
           <span className="block text-sm text-ink-soft">
             {order.agentName} → {order.vendorName} · {ago(order.createdAt, now)}
           </span>
@@ -269,23 +274,45 @@ function Card({ order, now, open, onToggle, onChange }: { order: Order; now: num
                 </p>
               )}
               {order.status === "DISPUTED" ? (
-                <div className="space-y-2 border-t border-line pt-3">
-                  <label className="block text-xs font-medium text-ink">
-                    Final settlement split: <strong>{splitPct}%</strong> ({amountText(Math.round(((order.amount * splitPct) / 100) * 100) / 100)} vendor / {amountText(Math.round((order.amount - (order.amount * splitPct) / 100) * 100) / 100)} refund)
-                    <input type="range" min={0} max={100} step={5} value={splitPct} onChange={(e) => setSplitPct(Number(e.target.value))} className="mt-1 w-full" />
-                  </label>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void act("dispute_resolve", { vendorPct: splitPct, resolvedBy: "arbitrator" })}
-                    className="border-2 border-ink bg-verified px-4 py-2 text-xs font-medium text-paper hover:brightness-95 disabled:opacity-50"
-                  >
-                    Settle split payout ({splitPct}% vendor / {100 - splitPct}% refund)
-                  </button>
-                </div>
+                (() => {
+                  const deadline = order.dispute.responseDeadline ?? order.dispute.openedAt + 48 * 3_600_000;
+                  const canSettle = order.dispute.stage === "SELLER_RESPONDED" || now >= deadline;
+                  const isMutual =
+                    order.dispute.stage === "SELLER_RESPONDED" &&
+                    order.dispute.sellerProposedVendorPct !== undefined &&
+                    order.dispute.proposedVendorPct === order.dispute.sellerProposedVendorPct;
+                  const settlePct = isMutual ? order.dispute.proposedVendorPct : order.dispute.ruleEvaluation.suggestedVendorPct;
+                  const authority = isMutual ? "mutual" : "rule";
+                  return (
+                    <div className="space-y-2 border-t border-line pt-3">
+                      {!canSettle ? (
+                        <p className="border border-review bg-paper-raised px-3 py-2 text-xs text-ink">
+                          Waiting for vendor response in Negotiation Court (or response window expiry at {new Date(deadline).toISOString().slice(0, 16).replace("T", " ")} UTC). Buyer cannot settle unilaterally before then.
+                        </p>
+                      ) : (
+                        <>
+                          <p className="text-xs text-ink">
+                            <strong>Settlement authority:</strong>{" "}
+                            {isMutual
+                              ? `Mutual agreement — both sides proposed ${settlePct}% vendor payout.`
+                              : `Deterministic rule evaluation — proposals did not match (or window elapsed), settling at ${settlePct}% vendor / ${100 - settlePct}% refund.`}
+                          </p>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void act("dispute_resolve", {})}
+                            className="border-2 border-ink bg-verified px-4 py-2 text-xs font-medium text-paper hover:brightness-95 disabled:opacity-50"
+                          >
+                            Settle via {authority} ({settlePct}% vendor / {100 - settlePct}% refund)
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  );
+                })()
               ) : (
                 <p className="font-mono text-xs text-verified">
-                  Settled ({order.dispute.vendorBps ? order.dispute.vendorBps / 100 : 0}%): {amountText(order.dispute.vendorPayout ?? 0)} paid · {amountText(order.dispute.ownerRefund ?? 0)} refunded.
+                  Settled via {order.dispute.resolvedBy ?? "rule"} ({order.dispute.vendorBps ? order.dispute.vendorBps / 100 : 0}%): {amountText(order.dispute.vendorPayout ?? 0)} paid · {amountText(order.dispute.ownerRefund ?? 0)} refunded.
                 </p>
               )}
             </section>

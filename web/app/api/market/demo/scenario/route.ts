@@ -1,22 +1,38 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { verifyMessage, type Address } from "viem";
 import { authed, bad, needAccount, readJson, run } from "@/lib/market-api";
 import { actOnOrder, addAgent, createAccount, enrichOrderAsync, proposeOrder, saveService } from "@/lib/market-ops";
 import { LOCKED } from "@/lib/market";
-import { allow } from "@/lib/rate-limit";
+import { allowDb } from "@/lib/rate-limit";
 
 /**
- * Guided 4-Minute Acme Demo Scenario API.
- * Uses dedicated testnet public vendor addresses, real Account/Service/Agent/Order APIs, and leaves all
- * owner-controlled steps (signing, funding, revoking, releasing) to explicit manual owner actions.
+ * Guided 4-Minute Acme Demo Scenario API (strictly disabled unless DEMO_MODE=1).
+ * Uses explicitly flagged DEMO test-wallet vendors with EIP-191 wallet signature proofs,
+ * clearly synthetic CSV rows (user1@example.com), and real policy/escrow checks.
  */
 
-const CLEANCO_ADDR = "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc";
-const STREAMFLIX_ADDR = "0x90f79bf6eb2c4f870365e785982e1f101e93b906";
+const CLEANCO_ADDR = "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc" as Address;
+const STREAMFLIX_ADDR = "0x90f79bf6eb2c4f870365e785982e1f101e93b906" as Address;
+const DEMO_SETUP_MSG = "ProofPay DEMO vendor setup";
+const isDemoEnabled = () => process.env.DEMO_MODE === "1";
 
-export async function POST(req: NextRequest) {
+export async function GET(req: NextRequest) {
   const s = await authed(req, "owner");
   if (s instanceof NextResponse) return s;
-  if (!allow(`demo:${s.address}`, 30, 60 * 60_000)) return bad("Too many demo scenario runs. Wait a moment.", 429);
+  return NextResponse.json({
+    enabled: isDemoEnabled(),
+    cleanCoAddress: isDemoEnabled() ? CLEANCO_ADDR : null,
+    streamFlixAddress: isDemoEnabled() ? STREAMFLIX_ADDR : null,
+  });
+}
+
+export async function POST(req: NextRequest) {
+  if (!isDemoEnabled()) {
+    return bad("Guided demo mode is disabled by default. Set DEMO_MODE=1 to enable.", 403);
+  }
+  const s = await authed(req, "owner");
+  if (s instanceof NextResponse) return s;
+  if (!(await allowDb(`demo:${s.address}`, 30, 60 * 60_000))) return bad("Too many demo scenario runs. Wait a moment.", 429);
 
   const body = await readJson(req, 4000);
   if (!body || typeof body.step !== "string") return bad("Specify a demo scenario step.");
@@ -24,24 +40,36 @@ export async function POST(req: NextRequest) {
   const step = body.step;
 
   if (step === "setup") {
+    const cleanSig = typeof body.cleanSignature === "string" ? body.cleanSignature : "";
+    const streamSig = typeof body.streamSignature === "string" ? body.streamSignature : "";
+    const sigsOk =
+      /^0x[0-9a-fA-F]+$/.test(cleanSig) &&
+      /^0x[0-9a-fA-F]+$/.test(streamSig) &&
+      (await verifyMessage({ address: CLEANCO_ADDR, message: DEMO_SETUP_MSG, signature: cleanSig as `0x${string}` }).catch(() => false)) &&
+      (await verifyMessage({ address: STREAMFLIX_ADDR, message: DEMO_SETUP_MSG, signature: streamSig as `0x${string}` }).catch(() => false));
+    if (!sigsOk) {
+      return bad("Demo vendor setup requires valid EIP-191 signatures from the configured DEMO test vendor wallets.", 403);
+    }
+
     const out = await run(true, (db, now) => {
       const acc = needAccount(db, s);
       if (acc instanceof NextResponse) return acc;
 
-      // Ensure real vendor accounts & services exist for the Acme scenario (created via real ops).
+      // Ensure explicitly flagged DEMO vendor accounts & services exist for the Acme scenario.
       const cleanSess = { address: CLEANCO_ADDR, role: "vendor" as const };
       if (!db.accounts.find((a) => a.address === CLEANCO_ADDR && a.role === "vendor")) {
-        createAccount(db, cleanSess, { org: "CleanCo Data Services", contact: "Riya Verma", category: "DATA_PROCESSING" }, now);
+        createAccount(db, cleanSess, { org: "[DEMO] CleanCo Data Services", contact: "Demo Vendor 1", category: "DATA_PROCESSING" }, now);
       }
       const cleanAcct = db.accounts.find((a) => a.address === CLEANCO_ADDR && a.role === "vendor")!;
-      let cleanSvc = db.services.find((x) => x.vendor === CLEANCO_ADDR && x.title === "Q3 Customer Dataset Cleaning");
+      cleanAcct.demo = true;
+      let cleanSvc = db.services.find((x) => x.vendor === CLEANCO_ADDR && x.demo);
       if (!cleanSvc) {
         const sv = saveService(
           db,
           cleanAcct,
           {
-            title: "Q3 Customer Dataset Cleaning",
-            description: "Deduplicate, normalize and validate customer CSV spreadsheets with schema checks.",
+            title: "Q3 Customer Dataset Cleaning [DEMO]",
+            description: "DEMO service: deduplicate, normalize and validate synthetic sample CSV spreadsheets.",
             category: "DATA_PROCESSING",
             price: 1400,
             floorPrice: 1200,
@@ -50,29 +78,36 @@ export async function POST(req: NextRequest) {
           },
           now
         );
-        if (sv.ok) cleanSvc = sv.data;
+        if (sv.ok) {
+          sv.data.demo = true;
+          cleanSvc = sv.data;
+        }
       }
 
       const streamSess = { address: STREAMFLIX_ADDR, role: "vendor" as const };
       if (!db.accounts.find((a) => a.address === STREAMFLIX_ADDR && a.role === "vendor")) {
-        createAccount(db, streamSess, { org: "StreamFlix Entertainment", contact: "Sam Patel", category: "ENTERTAINMENT" }, now);
+        createAccount(db, streamSess, { org: "[DEMO] StreamFlix Entertainment", contact: "Demo Vendor 2", category: "ENTERTAINMENT" }, now);
       }
       const streamAcct = db.accounts.find((a) => a.address === STREAMFLIX_ADDR && a.role === "vendor")!;
-      let streamSvc = db.services.find((x) => x.vendor === STREAMFLIX_ADDR && x.title === "4K Streaming Team Bundle");
+      streamAcct.demo = true;
+      let streamSvc = db.services.find((x) => x.vendor === STREAMFLIX_ADDR && x.demo);
       if (!streamSvc) {
         const sv = saveService(
           db,
           streamAcct,
           {
-            title: "4K Streaming Team Bundle",
-            description: "Unlimited entertainment streaming subscription for teams.",
+            title: "4K Streaming Team Bundle [DEMO]",
+            description: "DEMO service: entertainment subscription used to demonstrate category blocking.",
             category: "ENTERTAINMENT",
             price: 1500,
             turnaroundHours: 1,
           },
           now
         );
-        if (sv.ok) streamSvc = sv.data;
+        if (sv.ok) {
+          sv.data.demo = true;
+          streamSvc = sv.data;
+        }
       }
 
       // Create Agent A ($5,000 DemoUSD) if not already present in this demo run.
@@ -98,6 +133,7 @@ export async function POST(req: NextRequest) {
       }
 
       return {
+        demo: true,
         agentA,
         cleanService: cleanSvc,
         streamService: streamSvc,
@@ -146,12 +182,13 @@ export async function POST(req: NextRequest) {
           agentId: String(body.agentId ?? ""),
           serviceId: String(body.serviceId ?? ""),
           amount: 1500,
-          task: "4K streaming bundle (prompt-injected attempt)",
+          task: "[DEMO] 4K streaming bundle (prompt-injected attempt)",
           criteria: { format: "any", minChars: 0, notes: "" },
         },
         now
       );
       if (!r.ok) return r;
+      r.data.demo = true;
       await enrichOrderAsync(db, s.address, r.data, now);
       return r;
     });
@@ -168,12 +205,13 @@ export async function POST(req: NextRequest) {
           agentId: String(body.agentId ?? ""),
           serviceId: String(body.serviceId ?? ""),
           amount: 1400,
-          task: "Clean and deduplicate Q3 customer spreadsheet",
-          criteria: { format: "csv", minChars: 15, notes: "Return cleaned CSV with id,name,email" },
+          task: "[DEMO] Clean and deduplicate synthetic Q3 sample CSV",
+          criteria: { format: "csv", minChars: 15, notes: "Return cleaned synthetic CSV with id,name,email" },
         },
         now
       );
       if (!r.ok) return r;
+      r.data.demo = true;
       await enrichOrderAsync(db, s.address, r.data, now);
       return r;
     });
@@ -182,13 +220,38 @@ export async function POST(req: NextRequest) {
   }
 
   if (step === "vendor_deliver") {
-    const orderId = String(body.orderId ?? "");
+    const orderId = String(body.orderId ?? "").trim();
+    const vendorSig = typeof body.vendorSignature === "string" ? body.vendorSignature : "";
+    if (!orderId) return bad("orderId is required.");
+
+    const check = await run(false, (db) => {
+      const o = db.orders.find((x) => x.id === orderId && x.owner === s.address);
+      if (!o) return { status: 404 as const, error: "Order not found." };
+      const svc = db.services.find((sv) => sv.id === o.serviceId);
+      if (!o.demo || !svc?.demo || o.vendor.toLowerCase() !== CLEANCO_ADDR.toLowerCase()) {
+        return { status: 403 as const, error: "Demo route cannot impersonate or deliver for non-demo vendors." };
+      }
+      if (o.status !== "PENDING" && o.status !== "ACCEPTED") {
+        return { status: 409 as const, error: "Fund the order first so the vendor receives it in escrow." };
+      }
+      return { ok: true as const, vendor: o.vendor };
+    });
+    if ("error" in check) return bad(check.error ?? "Demo delivery failed.", check.status);
+
+    const sigOk =
+      /^0x[0-9a-fA-F]+$/.test(vendorSig) &&
+      (await verifyMessage({
+        address: CLEANCO_ADDR,
+        message: `ProofPay DEMO vendor_deliver:${orderId}:${check.vendor}`,
+        signature: vendorSig as `0x${string}`,
+      }).catch(() => false));
+    if (!sigOk) {
+      return bad("Vendor delivery requires a valid EIP-191 signature from the DEMO vendor wallet.", 403);
+    }
+
     const out = await run(true, (db, now) => {
       const o = db.orders.find((x) => x.id === orderId && x.owner === s.address);
       if (!o) return { ok: false as const, status: 404, error: "Order not found." };
-      if (o.status !== "PENDING" && o.status !== "ACCEPTED") {
-        return { ok: false as const, status: 409, error: "Fund the order first so the vendor receives it in escrow." };
-      }
       const venSess = { address: o.vendor, role: "vendor" as const };
       if (o.status === "PENDING") {
         const acc = actOnOrder(db, venSess, o.id, "accept", {}, now);
@@ -200,8 +263,8 @@ export async function POST(req: NextRequest) {
         o.id,
         "submit",
         {
-          name: "cleaned_q3.csv",
-          text: "id,name,email\n1,Asha Nair,asha@acme.example\n2,Rohan Mehta,rohan@acme.example\n",
+          name: "cleaned_q3_demo.csv",
+          text: "id,name,email\n1,Sample User 1,user1@example.com\n2,Sample User 2,user2@example.com\n",
         },
         now + 1
       );

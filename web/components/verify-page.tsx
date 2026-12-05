@@ -8,6 +8,16 @@ import type { Anchor } from "@/lib/anchor";
 import type { WireTypedData } from "@/lib/capsule";
 import { GENESIS, eventBody, sha256Hex, verifyEvents, type ChainEvent, type Check } from "@/lib/hashchain";
 
+type GuardianInfo = {
+  publicAddress: string | null;
+  configured: boolean;
+  error?: string | null;
+  attestationSigner?: string | null;
+  onChainAddress?: string | null;
+  matchesOnChain?: boolean | null;
+  mismatchReason?: string | null;
+};
+
 type Receipt = {
   orderId: string;
   status: string;
@@ -18,6 +28,7 @@ type Receipt = {
   deliverableSha256: string | null;
   anchors: Anchor[];
   capsule: { signer: string; signature: string; typedData: WireTypedData } | null;
+  guardian?: GuardianInfo;
   events: ChainEvent[];
 };
 
@@ -185,6 +196,7 @@ export function VerifyPage() {
               orderId={receipt.orderId}
               anchors={receipt.anchors ?? []}
               capsule={receipt.capsule}
+              guardian={receipt.guardian ?? null}
               liveHead={shown.at(-1)?.hash ?? null}
               liveCount={shown.length}
               tampered={!!tampered}

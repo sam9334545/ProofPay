@@ -111,6 +111,7 @@ function DeliverForm({ order, onDone }: { order: Order; onDone: (o: Order) => vo
 export function OrderCard({ order, now, open, onToggle, onChange }: { order: Order; now: number; open: boolean; onToggle: () => void; onChange: (o: Order) => void }) {
   const [reasonOpen, setReasonOpen] = useState(false);
   const [reason, setReason] = useState("");
+  const [counterPct, setCounterPct] = useState(order.dispute?.ruleEvaluation.suggestedVendorPct ?? 100);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -132,7 +133,12 @@ export function OrderCard({ order, now, open, onToggle, onChange }: { order: Ord
     <li className={`sketch-card sketch-card-sm bg-paper-raised ${order.status === "PENDING" ? "ring-2 ring-review/40" : ""}`}>
       <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full flex-wrap items-center justify-between gap-x-4 gap-y-2 p-4 text-left sm:p-5">
         <span>
-          <span className="block font-display text-lg font-semibold tracking-[-0.02em] text-ink">{order.serviceTitle}</span>
+          <span className="flex flex-wrap items-center gap-2 font-display text-lg font-semibold tracking-[-0.02em] text-ink">
+            {order.serviceTitle}
+            {order.demo && (
+              <span className="border border-ink bg-paper px-1.5 py-0.5 font-mono text-[0.62rem] uppercase text-ink-soft">DEMO</span>
+            )}
+          </span>
           <span className="block text-sm text-ink-soft">
             {order.ownerOrg} · via {order.agentName} · {ago(order.createdAt, now)}
           </span>
@@ -243,13 +249,17 @@ export function OrderCard({ order, now, open, onToggle, onChange }: { order: Ord
                     placeholder="Your evidence / response for the Negotiation Court"
                     maxLength={250}
                   />
+                  <label className="block text-xs text-ink">
+                    Your counter-proposed vendor payout: <strong>{counterPct}%</strong> (proposing the same split as the buyer settles mutually; otherwise rule applies)
+                    <input type="range" min={0} max={100} step={5} value={counterPct} onChange={(e) => setCounterPct(Number(e.target.value))} className="mt-1 w-full" />
+                  </label>
                   <button
                     type="button"
                     disabled={busy || !reason.trim()}
-                    onClick={() => void act("dispute_respond", { text: reason, vendorPct: 100 })}
+                    onClick={() => void act("dispute_respond", { text: reason, vendorPct: counterPct })}
                     className="border-2 border-ink bg-ink px-4 py-2 text-xs font-medium text-paper disabled:opacity-40"
                   >
-                    Submit vendor response (propose 100%)
+                    Submit vendor response (propose {counterPct}%)
                   </button>
                 </div>
               ) : (

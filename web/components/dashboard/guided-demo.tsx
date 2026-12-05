@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { privateKeyToAccount } from "viem/accounts";
 import { api } from "@/lib/market-client";
 import type { Agent } from "@/lib/agents";
 import type { Order, Service } from "@/lib/market";
@@ -16,19 +17,41 @@ type Props = {
   onOpenOrder: (id: string) => void;
 };
 
+// Public Hardhat/Anvil TEST-ONLY keys (never hold real funds; active only when DEMO_MODE=1).
+const DEMO_CLEANCO_KEY = "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a" as const;
+const DEMO_STREAMFLIX_KEY = "0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6" as const;
+const DEMO_SETUP_MSG = "ProofPay DEMO vendor setup";
+
 /**
- * Guided 4-Minute Acme Demo Walkthrough (SKILL §11.3 / HANDOFF §6.5).
- * Every owner control point (signing, revoking, funding, releasing) stays manual!
+ * Guided 4-Minute Acme Demo Walkthrough (active only when DEMO_MODE=1).
+ * Uses clearly flagged [DEMO] test-wallet vendors with EIP-191 signatures,
+ * while every owner control point stays manual!
  */
 export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgent, onRefresh, onOpenOrder }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    void fetch("/api/market/demo/scenario", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : { enabled: false }))
+      .then((d: { enabled?: boolean }) => {
+        if (live) setEnabled(!!d.enabled);
+      })
+      .catch(() => {
+        if (live) setEnabled(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
 
   const agentA = agents.find((a) => a.name === "Agent A (Acme)");
   const helperB = agents.find((a) => a.name === "Helper B");
-  const cleanSvc = services.find((s) => s.title === "Q3 Customer Dataset Cleaning");
-  const streamSvc = services.find((s) => s.title === "4K Streaming Team Bundle");
+  const cleanSvc = services.find((s) => s.demo && s.title.startsWith("Q3 Customer Dataset Cleaning"));
+  const streamSvc = services.find((s) => s.demo && s.title.startsWith("4K Streaming Team Bundle"));
 
   const blockedOrder = orders.find((o) => helperB && o.agentId === helperB.id && o.status === "BLOCKED");
   const legitOrder = orders.find((o) => agentA && o.agentId === agentA.id && cleanSvc && o.serviceId === cleanSvc.id);
@@ -37,7 +60,18 @@ export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgen
     setBusy(true);
     setError("");
     setNote("");
-    const r = await api<T>("/api/market/demo/scenario", { body: { step, ...body } });
+    let payload: Record<string, unknown> = { step, ...body };
+    if (step === "setup") {
+      const cleanSignature = await privateKeyToAccount(DEMO_CLEANCO_KEY).signMessage({ message: DEMO_SETUP_MSG });
+      const streamSignature = await privateKeyToAccount(DEMO_STREAMFLIX_KEY).signMessage({ message: DEMO_SETUP_MSG });
+      payload = { ...payload, cleanSignature, streamSignature };
+    } else if (step === "vendor_deliver" && typeof body.orderId === "string" && legitOrder) {
+      const vendorSignature = await privateKeyToAccount(DEMO_CLEANCO_KEY).signMessage({
+        message: `ProofPay DEMO vendor_deliver:${body.orderId}:${legitOrder.vendor}`,
+      });
+      payload = { ...payload, vendorSignature };
+    }
+    const r = await api<T>("/api/market/demo/scenario", { body: payload });
     setBusy(false);
     if (!r.ok) {
       setError(r.error);
@@ -46,6 +80,18 @@ export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgen
     await onRefresh();
     return r.data;
   };
+
+  if (enabled === false) {
+    return (
+      <section aria-label="Guided 4-minute demo disabled" className="sketch-card sketch-card-sm bg-paper-raised p-5">
+        <p className="font-mono text-[0.68rem] text-ink-soft uppercase">DEMO Mode Disabled</p>
+        <h2 className="mt-1 font-display text-lg font-semibold text-ink">Guided Demo Walkthrough is turned off</h2>
+        <p className="mt-1 text-sm text-ink-soft">
+          Set <code className="font-mono">DEMO_MODE=1</code> in <code className="font-mono">web/.env.local</code> to enable the synthetic Acme DEMO scenario. Real independent vendors and real sign-in remain active.
+        </p>
+      </section>
+    );
+  }
 
   const step1Done = !!agentA?.capsule;
   const step2Done = !!helperB?.capsule;
@@ -84,10 +130,10 @@ export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgen
     <section aria-label="Guided 4-minute demo" className="sketch-card sketch-card-sm bg-paper-raised p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="font-mono text-[0.68rem] text-verified uppercase">Guided 4-minute demo · Acme scenario</p>
-          <h2 className="mt-1 font-display text-xl font-semibold tracking-[-0.03em] text-ink">Walk through ProofPay end to end</h2>
+          <p className="font-mono text-[0.68rem] text-verified uppercase">Guided DEMO · Acme scenario (DEMO_MODE=1)</p>
+          <h2 className="mt-1 font-display text-xl font-semibold tracking-[-0.03em] text-ink">Walk through ProofPay end to end [DEMO]</h2>
           <p className="mt-1 text-sm text-ink-soft">
-            Uses real vendor accounts, real EIP-712 v2 wallet signatures, and manual human approvals at every money-moving step.
+            Uses clearly labelled <strong>[DEMO]</strong> test-wallet vendors with EIP-191 signatures, synthetic sample CSV rows (<code className="font-mono">user1@example.com</code>), and manual human approvals at every money-moving step.
           </p>
         </div>
         <button

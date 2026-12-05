@@ -1,5 +1,10 @@
 from e2e_lib import *
+import e2e_lib
 import time
+
+CLEANCO_KEY = "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a"
+STREAMFLIX_KEY = "0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6"
+CLEAN_ADDR = "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc"
 
 own, ven = C(), C()
 ok(own.login("owner")[0] == 200, "owner login")
@@ -7,9 +12,13 @@ ok(ven.login("vendor")[0] == 200, "vendor login")
 ok(own.req("POST", "/api/market/account", {"org": "Acme Demo", "contact": "Priya"})[0] == 200, "owner account")
 ok(ven.req("POST", "/api/market/account", {"org": "Vendor X", "contact": "Raj", "category": "DATA_PROCESSING"})[0] == 200, "vendor account")
 
-# 1. Guided 4-minute Acme demo: setup -> sign A -> create Helper B -> sign B -> attempt StreamFlix BLOCK -> revoke B -> legit CleanCo -> deliver -> release -> share
-s, d = own.req("POST", "/api/market/demo/scenario", {"step": "setup"})
-ok(s == 200 and d["agentA"]["name"] == "Agent A (Acme)", "demo setup created Agent A + real vendors")
+# 1. Guided 4-minute Acme demo: signed test-wallet vendors -> sign A -> Helper B -> BLOCK -> revoke B -> legit CleanCo -> signed deliver -> release -> share
+s, d = own.req("POST", "/api/market/demo/scenario", {
+    "step": "setup",
+    "cleanSignature": e2e_lib._node("message", CLEANCO_KEY, "ProofPay DEMO vendor setup"),
+    "streamSignature": e2e_lib._node("message", STREAMFLIX_KEY, "ProofPay DEMO vendor setup"),
+})
+ok(s == 200 and d["agentA"]["name"] == "Agent A (Acme)" and d["cleanService"]["demo"] is True, "demo setup created Agent A + [DEMO] vendors")
 A = d["agentA"]["id"]
 CLEAN_SV = d["cleanService"]["id"]
 STREAM_SV = d["streamService"]["id"]
@@ -34,8 +43,9 @@ ok(s == 200 and d["order"]["status"] == "PROPOSED", "Agent A CleanCo purchase AP
 O = d["order"]["id"]
 
 ok(own.req("POST", "/api/market/orders/" + O, {"action": "fund"})[0] == 200, "owner funds escrow")
-s, d = own.req("POST", "/api/market/demo/scenario", {"step": "vendor_deliver", "orderId": O})
-ok(s == 200 and d["order"]["status"] == "SUBMITTED", "CleanCo delivers CSV")
+vendor_sig = e2e_lib._node("message", CLEANCO_KEY, f"ProofPay DEMO vendor_deliver:{O}:{CLEAN_ADDR}")
+s, d = own.req("POST", "/api/market/demo/scenario", {"step": "vendor_deliver", "orderId": O, "vendorSignature": vendor_sig})
+ok(s == 200 and d["order"]["status"] == "SUBMITTED" and "user1@example.com" in d["order"]["deliverable"]["text"], "CleanCo delivers synthetic DEMO CSV")
 ok(own.req("POST", "/api/market/orders/" + O, {"action": "release"})[0] == 200, "owner manually releases payment")
 s, d = own.req("POST", f"/api/market/orders/{O}/share", {"action": "create"})
 ok(s == 200 and len(d["token"]) == 32, "public verification link generated")
@@ -57,15 +67,20 @@ O2 = d["id"]
 ok(own.req("POST", "/api/market/orders/" + O2, {"action": "fund"})[0] == 409, "REVIEW cannot fund without confirm: true")
 ok(own.req("POST", "/api/market/orders/" + O2, {"action": "fund", "confirm": True})[0] == 200, "REVIEW funds when confirm: true is sent")
 
-# 2b. Negotiation Court on O2 + Temporary Suspend/Resume + Contextual Reputation
+# 2b. Negotiation Court fairness on O2 + Temporary Suspend/Resume + Contextual Reputation + Retry security
 ok(ven.req("POST", "/api/market/orders/" + O2, {"action": "accept"})[0] == 200, "vendor accepts O2")
 ok(ven.req("POST", "/api/market/orders/" + O2, {"action": "submit", "name": "part.txt", "text": "Partial dataset"})[0] == 200, "vendor delivers O2")
 s, d = own.req("POST", "/api/market/orders/" + O2, {"action": "dispute", "reason": "Only half rows processed", "vendorPct": 50})
 ok(s == 200 and d["status"] == "DISPUTED", "owner escalates O2 to Negotiation Court")
+ok(own.req("POST", "/api/market/orders/" + O2, {"action": "dispute_resolve"})[0] == 409, "buyer cannot settle before vendor responds")
 s, d = ven.req("POST", "/api/market/orders/" + O2, {"action": "dispute_respond", "text": "Processed clean subset", "vendorPct": 80})
 ok(s == 200 and d["dispute"]["stage"] == "SELLER_RESPONDED", "vendor responds in Negotiation Court")
-s, d = own.req("POST", "/api/market/orders/" + O2, {"action": "dispute_resolve", "vendorPct": 70, "resolvedBy": "arbitrator"})
-ok(s == 200 and d["status"] == "SPLIT_SETTLED" and d["dispute"]["vendorPayout"] == 350 and d["dispute"]["ownerRefund"] == 150, "Court splits O2 70/30 (350 paid / 150 refunded)")
+ok(own.req("POST", "/api/market/orders/" + O2, {"action": "dispute_resolve", "vendorPct": 70, "resolvedBy": "arbitrator"})[0] == 403, "unauthorized arbitrator override blocked")
+# Proposals disagree (50 vs 80), so rule evaluation (100% because format/minChars passed on time) applies!
+s, d = own.req("POST", "/api/market/orders/" + O2, {"action": "dispute_resolve"})
+ok(s == 200 and d["status"] == "SPLIT_SETTLED" and d["dispute"]["resolvedBy"] == "rule" and d["dispute"]["vendorPayout"] == 500, "Court settles disagreeing proposals fairly via rule evaluation")
+ok(ven.req("POST", "/api/market/anchors/retry?orderId=" + O2, {})[0] == 403, "vendor cannot call anchor retry on owner order")
+ok(own.req("POST", "/api/market/anchors/retry", {})[0] == 400, "anchor retry requires explicit orderId")
 
 ok(own.req("PATCH", "/api/market/agents", {"id": ASK_ID, "action": "suspend", "reason": "Temp pause"})[0] == 200, "owner pauses agent temporarily")
 s, d = own.req("POST", "/api/market/orders", {"agentId": ASK_ID, "serviceId": sv2["id"], "amount": 500, "task": "While paused"})
@@ -98,5 +113,12 @@ ok(s == 200 and d["paused"] is True and d["activeAgentsCount"] == 0, "kill switc
 s, d = own.req("POST", "/api/market/orders", {"agentId": A, "serviceId": sv2["id"], "amount": 500, "task": "Post kill switch"})
 ok(s == 200 and d["status"] == "BLOCKED", "post-kill-switch purchase is BLOCKED")
 ok(own.req("POST", "/api/market/kill-switch", {"action": "resume"})[0] == 200, "owner resumes from kill switch")
+
+# Verify unauthorized vendor_deliver without vendor signature is refused even in DEMO_MODE=1
+ok(own.req("POST", "/api/market/demo/scenario", {"step": "vendor_deliver", "orderId": O})[0] in (403, 409), "vendor_deliver without vendor signature refused")
+
+# Verify anchor retry 10/hr rate limit
+retry_codes = [own.req("POST", f"/api/market/anchors/retry?orderId={O2}", {})[0] for _ in range(11)]
+ok(429 in retry_codes, "anchor retry enforces 10/hr wallet rate limit (returns 429 on excess)")
 
 print("ALL DEMO AND NEW FEATURE E2E CHECKS PASSED")

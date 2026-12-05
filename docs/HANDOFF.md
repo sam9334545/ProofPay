@@ -25,9 +25,11 @@ To connect the web app to the local EVM node, set in `web/.env.local`:
 ```env
 CONTRACT_RPC_URL=http://127.0.0.1:8545
 ANCHOR_RPC_URL=http://127.0.0.1:8545
-# Test-only hardhat #3 relayer/guardian key pre-funded by local-rpc.mjs (NEVER use on mainnet/real funds):
+# Test-only hardhat #3 relayer & #5 dedicated guardian keys pre-funded by local-rpc.mjs (NEVER use on mainnet/real funds):
 ANCHOR_PRIVATE_KEY=0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6
-GUARDIAN_PRIVATE_KEY=0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6
+GUARDIAN_PRIVATE_KEY=0x8b3a350cf5c34c9194ca85829a2df0ec3153be0318b5e2d3348e872092edffba
+AGENT_KEY_SECRET=replace-with-a-32-char-random-secret-different-from-auth
+DEMO_MODE=1
 ```
 
 ### Deploy to Base Sepolia (requires a funded Base Sepolia test key)
@@ -46,11 +48,13 @@ This deploys `DemoUSD`, `AgentRegistry`, `MissionRegistry`, `ProofPayEscrow`, `A
 | Variable | Purpose | Notes |
 |---|---|---|
 | `AUTH_SECRET` | Wallet session JWT cookies | Required (32+ chars) |
+| `AGENT_KEY_SECRET` | AES-256-GCM encryption for stored agent keys | Required when using agents (32+ chars / 64 hex; fails closed, no plaintext fallback) |
+| `DEMO_MODE` | Enables `/api/market/demo/scenario` | Off (`0`) by default; set `1` only for demo walkthroughs |
 | `DATABASE_URL` | PostgreSQL URL | Empty = embedded PGlite in `web/.data/pg`. **No Supabase** |
 | `OPENAI_API_KEY`, `OPENAI_*_MODEL` | Voice interpreter + AI scope-drift advisory | Optional; deterministic fallbacks run without it |
 | `GNANI_API_KEY`, `GNANI_*` | Speech-to-text & text-to-speech | **Project rule: voice STT/TTS only** |
 | `ANCHOR_PRIVATE_KEY` | Relayer key for `AnchorLog` / calldata / `createMission` / `registerAgent` | Testnet-only hot key |
-| `GUARDIAN_PRIVATE_KEY` | EIP-712 `GuardianAttestation` signer | Optional; defaults to `ANCHOR_PRIVATE_KEY` or ephemeral key |
+| `GUARDIAN_PRIVATE_KEY` | Dedicated EIP-712 `GuardianAttestation` signer | Required for attestations; must differ from `ANCHOR_PRIVATE_KEY` |
 | `ANCHOR_RPC_URL`, `CONTRACT_RPC_URL` | EVM RPC URL | Defaults to `https://sepolia.base.org` or `contracts/deployments/*.json` |
 | `NEXT_PUBLIC_*_ADDRESS` | Explicit contract address overrides | Optional; overrides `deployments/*.json` |
 
@@ -75,8 +79,8 @@ Status legend:
 | **ProofPay Guardian (Deterministic Rules + REVIEW/BLOCK/APPROVE)** | **DONE AND TESTED** | `web/lib/market.ts` (`guardianCheck`), `web/app/api/market/orders/[id]/route.ts` | 11+ deterministic checks (`KILL_SWITCH_CLEAR`, `AGENT_ACTIVE`, `CAPSULE_SIGNED`, `CAPSULE_UNCHANGED`, `NOT_EXPIRED`, `CATEGORY_ALLOWED`, `LISTING_ACTIVE`, `NOT_SELF_DEAL`, `AMOUNT_VALID`, `PRICE_MET`, `BUDGET_AVAILABLE`, `VENDOR_ALLOWED`, `PER_TX_CAP`) + `reviewAbove` / `ask_owner` |
 | **AI Scope-Drift Advisory** | **DONE AND TESTED** (deterministic fallback) / **IMPLEMENTED, NOT LIVE-VERIFIED** (live OpenAI) | `web/lib/scope-drift-ai.ts`, `web/tests/features.test.mts` | Timeout-safe OpenAI JSON advisory with deterministic fallback. Hard rule verified by tests: AI can escalate `APPROVE -> REVIEW/BLOCK`, never weaken `BLOCK` |
 | **Global Emergency Kill Switch** | **DONE AND TESTED** | `web/lib/advanced-features.ts`, `web/app/api/market/kill-switch/route.ts`, `contracts/src/MissionRegistry.sol` (`activateKillSwitch` / `resumeFromKillSwitch`), `web/components/dashboard/dashboard.tsx` | Confirmation modal, cascading revocation of all active agents, negotiation cancellation, `ownerPaused` enforcement, resume without un-revoking revoked agents |
-| **Guided 4-Minute Acme Demo** | **DONE AND TESTED** | `web/app/api/market/demo/scenario/route.ts`, `web/components/dashboard/guided-demo.tsx`, `web/tests/e2e_demo_and_features.py` | Real vendor accounts, manual owner signing/revocation/funding/release steps, blocked StreamFlix attempt, CleanCo delivery, verify link, and reset |
-| **Automatic Milestone Anchoring** | **DONE AND TESTED** (Queue & Local EVM) / **BLOCKED BY CREDENTIALS** (Base Sepolia) | `web/lib/market-ops.ts` (`queueMilestoneAnchor`, `processAnchorJobs`), `web/lib/anchor*.ts`, `web/app/api/market/anchors/retry/route.ts` | Queues on `ESCROW_FUNDED`, `DELIVERED`, `PAYMENT_RELEASED`, `REFUNDED`, `EXPIRED_REFUNDED`; prevents duplicate `(orderId, headHash)` anchors; supports `AnchorLog.anchor` & 72-byte calldata; non-blocking failures with retry |
+| **Guided 4-Minute Acme Demo** | **DONE AND TESTED** | `web/app/api/market/demo/scenario/route.ts`, `web/components/dashboard/guided-demo.tsx`, `web/tests/e2e_demo_and_features.py` | Gated behind `DEMO_MODE=1` (`403` when off), EIP-191 test-wallet vendor signatures, explicit `[DEMO]` badges, synthetic `user1@example.com` CSV, manual owner controls |
+| **Automatic Milestone Anchoring** | **DONE AND TESTED** (Queue & Local EVM) / **BLOCKED BY CREDENTIALS** (Base Sepolia) | `web/lib/market-ops.ts` (`claimAnchorJobs`, `executeClaimedAnchors`, `commitAnchorResults`), `web/lib/anchor*.ts`, `web/app/api/market/anchors/retry/route.ts` | 3-stage claim/send/commit (zero DB lock held during RPC), idempotent retry requiring explicit owner-owned `orderId` + 10/hr/wallet rate limit |
 | **Time Machine (Historical Replay)** | **DONE AND TESTED** | `web/lib/advanced-features.ts` (`replayTimeMachine`), `web/app/api/market/time-machine/route.ts`, `web/components/dashboard/time-machine.tsx`, `web/tests/features.test.mts` | Reconstructs agent existence, signature timestamp, revocation timestamp, and escrow spend from historical audit events and compares side-by-side with current policy (`SIMULATED HISTORICAL REPLAY`) |
 | **Digital Immune System (SIMULATED)** | **DONE AND TESTED** | `web/lib/advanced-features.ts` (`computeImmuneSystem`), `web/app/api/market/immune/route.ts`, `web/components/dashboard/immune-panel.tsx` | Computes anomaly scores, signals, and blast radius from real blocked/velocity/dispute history; clearly labelled `SIMULATED` |
 | **Dataset-Sharing Permission Flow** | **DONE AND TESTED** | `web/lib/advanced-features.ts`, `web/app/api/market/datasets/route.ts`, `web/components/dashboard/datasets-panel.tsx`, `web/components/vendor/vendor-dashboard.tsx` | Owner authorizes scoped metadata/fields + SHA-256 fingerprint; vendor sees only active shares for their wallet; instant revocation; audit-logged |
@@ -93,17 +97,16 @@ Status legend:
 ## 4. Testing & Verification Commands
 
 ```bash
-# 1. Smart contracts (compile + 11 EVM tests + local JSON-RPC end-to-end across all 5 contracts)
+# 1. Smart contracts (compile + 15 EVM tests + local JSON-RPC end-to-end across all contracts)
 cd contracts
 npm install
 npm test
-node scripts/verify-local-e2e.mjs
+node --import ../web/tests/register.mjs scripts/verify-local-e2e.mjs
 
-# 2. Web unit tests (137 tests), production build, and all 5 Python E2E suites
+# 2. Web TypeScript, ESLint, 147 unit/security tests, production build, and all 5 Python E2E suites
 cd ../web
 npm install
-npm test
-npm run build
+npx tsc --noEmit && npm run lint && npm test && npm run build
 AUTH_SECRET=test-secret-key-at-least-32-characters-long python tests/run_e2e.py
 ```
 
@@ -113,7 +116,6 @@ AUTH_SECRET=test-secret-key-at-least-32-characters-long python tests/run_e2e.py
 
 1. **Testnet-only / Simulated DemoUSD:** Off-chain escrow amounts and `DemoUSD` ERC-20 tokens have zero real monetary value.
 2. **Base Sepolia live deployment:** `contracts/scripts/deploy.mjs` and `web/lib/contract-relay.ts` are ready for Base Sepolia, but require a funded Base Sepolia `DEPLOYER_PRIVATE_KEY` and `ANCHOR_PRIVATE_KEY` to broadcast live transactions to `sepolia.base.org`.
-3. **Agent key custody in prototype:** Each agent's signing key is generated server-side and stored exclusively in `pp_meta` (`agent_keys`) — never returned to browsers or client bundles. In a multi-host production deployment, move agent keys to a dedicated KMS/HSM.
-4. **Rate limiting:** In-memory rate limits reset on server restart (`web/lib/rate-limit.ts`). Replace with Redis/Postgres for multi-instance production.
-5. **Pre-existing lint items:** `eslint` passes cleanly on all modified/newly added files; a few pre-existing components outside this pass (`welcome-wizard.tsx`, `verify-page.tsx`, `profile-page.tsx`, etc.) retain their original lint warnings/errors and were left untouched where unrelated.
-6. **MetaMask browser QA:** Automated tests exercise real `viem` wallet signing (identical EIP-191 / EIP-712 payloads), while physical MetaMask extension click-through requires a browser session.
+3. **Agent key custody in prototype:** Each agent's signing key is encrypted at rest with **AES-256-GCM** using `AGENT_KEY_SECRET` (never returned to browsers, logs, or exports). Long-term production architecture should move key generation/signing into agent-owned wallets or cloud KMS/HSM.
+4. **Database-backed nonces, rate limits & CSP:** Single-use login challenge nonces (`pp_used_nonces`) and API rate limits (`pp_rate_limits`) persist in PostgreSQL/PGlite across restarts, alongside strict `Content-Security-Policy` headers in `web/next.config.ts`.
+5. **MetaMask browser QA:** Automated tests exercise real `viem` wallet signing (identical EIP-191 / EIP-712 payloads), while physical MetaMask extension click-through requires a browser session.

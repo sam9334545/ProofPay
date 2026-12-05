@@ -164,14 +164,20 @@ test("Negotiation Court disputes, vendor responds, and settles split payout upda
   assert.ok(ops.actOnOrder(db, vendor, o.data.id, "accept", {}, T0 + 300).ok);
   assert.ok(ops.actOnOrder(db, vendor, o.data.id, "submit", { name: "out.txt", text: "partial rows delivered" }, T0 + 400).ok);
 
-  const disp = ops.actOnOrder(db, owner, o.data.id, "dispute", { reason: "Only 60% of rows clean", vendorPct: 60 }, T0 + 500);
+  const disp = ops.actOnOrder(db, owner, o.data.id, "dispute", { reason: "Only 70% of rows clean", vendorPct: 70 }, T0 + 500);
   assert.ok(disp.ok && disp.data.status === "DISPUTED" && disp.data.dispute?.stage === "RAISED");
 
-  const resp = ops.actOnOrder(db, vendor, o.data.id, "dispute_respond", { text: "Source CSV had corrupt lines", vendorPct: 80 }, T0 + 600);
+  // Buyer cannot settle before vendor responds or deadline passes
+  const premature = ops.actOnOrder(db, owner, o.data.id, "dispute_resolve", {}, T0 + 550);
+  assert.equal(premature.ok, false);
+
+  // Vendor proposes 70% as well -> mutual agreement
+  const resp = ops.actOnOrder(db, vendor, o.data.id, "dispute_respond", { text: "Source CSV had corrupt lines; agreed 70/30", vendorPct: 70 }, T0 + 600);
   assert.ok(resp.ok && resp.data.dispute?.stage === "SELLER_RESPONDED");
 
-  const settled = ops.actOnOrder(db, owner, o.data.id, "dispute_resolve", { vendorPct: 70, resolvedBy: "arbitrator" }, T0 + 700);
+  const settled = ops.actOnOrder(db, owner, o.data.id, "dispute_resolve", {}, T0 + 700);
   assert.ok(settled.ok && settled.data.status === "SPLIT_SETTLED");
+  assert.equal(settled.data.dispute?.resolvedBy, "mutual");
   assert.equal(settled.data.dispute?.vendorPayout, 350);
   assert.equal(settled.data.dispute?.ownerRefund, 150);
   assert.equal(db.agents.find((a) => a.id === agent.id)?.spent, 350, "refunded 150 DemoUSD returns to agent budget");
