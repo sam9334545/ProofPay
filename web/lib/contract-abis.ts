@@ -787,6 +787,11 @@ export const CONTRACT_ABIS = {
     },
     {
       "inputs": [],
+      "name": "AlreadySuspended",
+      "type": "error"
+    },
+    {
+      "inputs": [],
       "name": "BadBudget",
       "type": "error"
     },
@@ -853,6 +858,17 @@ export const CONTRACT_ABIS = {
       "type": "error"
     },
     {
+      "inputs": [
+        {
+          "internalType": "bytes32",
+          "name": "byAncestor",
+          "type": "bytes32"
+        }
+      ],
+      "name": "MissionSuspended_",
+      "type": "error"
+    },
+    {
       "inputs": [],
       "name": "NonceUsed",
       "type": "error"
@@ -865,6 +881,11 @@ export const CONTRACT_ABIS = {
     {
       "inputs": [],
       "name": "NotSameOwner",
+      "type": "error"
+    },
+    {
+      "inputs": [],
+      "name": "NotSuspended",
       "type": "error"
     },
     {
@@ -1117,7 +1138,45 @@ export const CONTRACT_ABIS = {
           "type": "address"
         }
       ],
+      "name": "MissionResumed",
+      "type": "event"
+    },
+    {
+      "anonymous": false,
+      "inputs": [
+        {
+          "indexed": true,
+          "internalType": "bytes32",
+          "name": "id",
+          "type": "bytes32"
+        },
+        {
+          "indexed": true,
+          "internalType": "address",
+          "name": "owner",
+          "type": "address"
+        }
+      ],
       "name": "MissionRevoked",
+      "type": "event"
+    },
+    {
+      "anonymous": false,
+      "inputs": [
+        {
+          "indexed": true,
+          "internalType": "bytes32",
+          "name": "id",
+          "type": "bytes32"
+        },
+        {
+          "indexed": true,
+          "internalType": "address",
+          "name": "owner",
+          "type": "address"
+        }
+      ],
+      "name": "MissionSuspended",
       "type": "event"
     },
     {
@@ -1550,6 +1609,11 @@ export const CONTRACT_ABIS = {
           "internalType": "bool",
           "name": "hasVendorAllowlist",
           "type": "bool"
+        },
+        {
+          "internalType": "bool",
+          "name": "suspended",
+          "type": "bool"
         }
       ],
       "stateMutability": "view",
@@ -1680,6 +1744,32 @@ export const CONTRACT_ABIS = {
       "outputs": [],
       "stateMutability": "nonpayable",
       "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "bytes32",
+          "name": "id",
+          "type": "bytes32"
+        }
+      ],
+      "name": "suspend",
+      "outputs": [],
+      "stateMutability": "nonpayable",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "bytes32",
+          "name": "id",
+          "type": "bytes32"
+        }
+      ],
+      "name": "unsuspend",
+      "outputs": [],
+      "stateMutability": "nonpayable",
+      "type": "function"
     }
   ],
   "ProofPayEscrow": [
@@ -1746,6 +1836,11 @@ export const CONTRACT_ABIS = {
     },
     {
       "inputs": [],
+      "name": "BadSplitBps",
+      "type": "error"
+    },
+    {
+      "inputs": [],
       "name": "BadVendor",
       "type": "error"
     },
@@ -1782,6 +1877,11 @@ export const CONTRACT_ABIS = {
     {
       "inputs": [],
       "name": "NotOrderOwner",
+      "type": "error"
+    },
+    {
+      "inputs": [],
+      "name": "NotParticipant",
       "type": "error"
     },
     {
@@ -1825,6 +1925,93 @@ export const CONTRACT_ABIS = {
       ],
       "name": "WrongState",
       "type": "error"
+    },
+    {
+      "anonymous": false,
+      "inputs": [
+        {
+          "indexed": true,
+          "internalType": "uint256",
+          "name": "id",
+          "type": "uint256"
+        },
+        {
+          "indexed": true,
+          "internalType": "address",
+          "name": "raisedBy",
+          "type": "address"
+        },
+        {
+          "indexed": false,
+          "internalType": "bytes32",
+          "name": "evidenceHash",
+          "type": "bytes32"
+        }
+      ],
+      "name": "DisputeRaised",
+      "type": "event"
+    },
+    {
+      "anonymous": false,
+      "inputs": [
+        {
+          "indexed": true,
+          "internalType": "uint256",
+          "name": "id",
+          "type": "uint256"
+        },
+        {
+          "indexed": false,
+          "internalType": "uint16",
+          "name": "vendorBps",
+          "type": "uint16"
+        },
+        {
+          "indexed": false,
+          "internalType": "uint256",
+          "name": "vendorCents",
+          "type": "uint256"
+        },
+        {
+          "indexed": false,
+          "internalType": "uint256",
+          "name": "ownerRefundCents",
+          "type": "uint256"
+        },
+        {
+          "indexed": false,
+          "internalType": "bytes32",
+          "name": "rationaleHash",
+          "type": "bytes32"
+        }
+      ],
+      "name": "DisputeResolved",
+      "type": "event"
+    },
+    {
+      "anonymous": false,
+      "inputs": [
+        {
+          "indexed": true,
+          "internalType": "uint256",
+          "name": "id",
+          "type": "uint256"
+        },
+        {
+          "indexed": true,
+          "internalType": "address",
+          "name": "vendor",
+          "type": "address"
+        },
+        {
+          "indexed": false,
+          "internalType": "bytes32",
+          "name": "evidenceHash",
+          "type": "bytes32"
+        }
+      ],
+      "name": "DisputeResponse",
+      "type": "event"
     },
     {
       "anonymous": false,
@@ -2265,6 +2452,60 @@ export const CONTRACT_ABIS = {
           "type": "uint256"
         }
       ],
+      "name": "disputes",
+      "outputs": [
+        {
+          "internalType": "uint8",
+          "name": "stage",
+          "type": "uint8"
+        },
+        {
+          "internalType": "address",
+          "name": "raisedBy",
+          "type": "address"
+        },
+        {
+          "internalType": "uint64",
+          "name": "openedAt",
+          "type": "uint64"
+        },
+        {
+          "internalType": "uint64",
+          "name": "respondedAt",
+          "type": "uint64"
+        },
+        {
+          "internalType": "bytes32",
+          "name": "buyerEvidenceHash",
+          "type": "bytes32"
+        },
+        {
+          "internalType": "bytes32",
+          "name": "sellerEvidenceHash",
+          "type": "bytes32"
+        },
+        {
+          "internalType": "uint16",
+          "name": "vendorBps",
+          "type": "uint16"
+        },
+        {
+          "internalType": "bytes32",
+          "name": "rationaleHash",
+          "type": "bytes32"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "uint256",
+          "name": "",
+          "type": "uint256"
+        }
+      ],
       "name": "guardianNonceUsed",
       "outputs": [
         {
@@ -2396,6 +2637,24 @@ export const CONTRACT_ABIS = {
           "internalType": "uint256",
           "name": "id",
           "type": "uint256"
+        },
+        {
+          "internalType": "bytes32",
+          "name": "evidenceHash",
+          "type": "bytes32"
+        }
+      ],
+      "name": "raiseDispute",
+      "outputs": [],
+      "stateMutability": "nonpayable",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "uint256",
+          "name": "id",
+          "type": "uint256"
         }
       ],
       "name": "refundExpired",
@@ -2450,6 +2709,47 @@ export const CONTRACT_ABIS = {
     {
       "inputs": [
         {
+          "internalType": "uint256",
+          "name": "id",
+          "type": "uint256"
+        },
+        {
+          "internalType": "uint16",
+          "name": "vendorBps",
+          "type": "uint16"
+        },
+        {
+          "internalType": "bytes32",
+          "name": "rationaleHash",
+          "type": "bytes32"
+        }
+      ],
+      "name": "resolveDispute",
+      "outputs": [],
+      "stateMutability": "nonpayable",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "uint256",
+          "name": "id",
+          "type": "uint256"
+        },
+        {
+          "internalType": "bytes32",
+          "name": "sellerEvidenceHash",
+          "type": "bytes32"
+        }
+      ],
+      "name": "respondToDispute",
+      "outputs": [],
+      "stateMutability": "nonpayable",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
           "internalType": "address",
           "name": "signer",
           "type": "address"
@@ -2486,6 +2786,198 @@ export const CONTRACT_ABIS = {
           "internalType": "contract IERC20",
           "name": "",
           "type": "address"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    }
+  ],
+  "ReputationRegistry": [
+    {
+      "inputs": [],
+      "name": "BadSubject",
+      "type": "error"
+    },
+    {
+      "inputs": [],
+      "name": "DuplicateEvidence",
+      "type": "error"
+    },
+    {
+      "anonymous": false,
+      "inputs": [
+        {
+          "indexed": true,
+          "internalType": "address",
+          "name": "subject",
+          "type": "address"
+        },
+        {
+          "indexed": true,
+          "internalType": "bytes32",
+          "name": "category",
+          "type": "bytes32"
+        },
+        {
+          "indexed": false,
+          "internalType": "uint256",
+          "name": "settledCents",
+          "type": "uint256"
+        },
+        {
+          "indexed": false,
+          "internalType": "bool",
+          "name": "positive",
+          "type": "bool"
+        },
+        {
+          "indexed": false,
+          "internalType": "bytes32",
+          "name": "evidenceHash",
+          "type": "bytes32"
+        },
+        {
+          "indexed": true,
+          "internalType": "address",
+          "name": "reporter",
+          "type": "address"
+        }
+      ],
+      "name": "FeedbackRecorded",
+      "type": "event"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "bytes32",
+          "name": "",
+          "type": "bytes32"
+        }
+      ],
+      "name": "evidenceRecorded",
+      "outputs": [
+        {
+          "internalType": "bool",
+          "name": "",
+          "type": "bool"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "address",
+          "name": "subject",
+          "type": "address"
+        },
+        {
+          "internalType": "bytes32",
+          "name": "category",
+          "type": "bytes32"
+        }
+      ],
+      "name": "getStats",
+      "outputs": [
+        {
+          "components": [
+            {
+              "internalType": "uint64",
+              "name": "completed",
+              "type": "uint64"
+            },
+            {
+              "internalType": "uint64",
+              "name": "positive",
+              "type": "uint64"
+            },
+            {
+              "internalType": "uint64",
+              "name": "disputes",
+              "type": "uint64"
+            },
+            {
+              "internalType": "uint128",
+              "name": "settledCents",
+              "type": "uint128"
+            }
+          ],
+          "internalType": "struct ReputationRegistry.Stats",
+          "name": "",
+          "type": "tuple"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "address",
+          "name": "subject",
+          "type": "address"
+        },
+        {
+          "internalType": "bytes32",
+          "name": "category",
+          "type": "bytes32"
+        },
+        {
+          "internalType": "uint256",
+          "name": "settledCents",
+          "type": "uint256"
+        },
+        {
+          "internalType": "bool",
+          "name": "positive",
+          "type": "bool"
+        },
+        {
+          "internalType": "bytes32",
+          "name": "evidenceHash",
+          "type": "bytes32"
+        }
+      ],
+      "name": "recordFeedback",
+      "outputs": [],
+      "stateMutability": "nonpayable",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "address",
+          "name": "",
+          "type": "address"
+        },
+        {
+          "internalType": "bytes32",
+          "name": "",
+          "type": "bytes32"
+        }
+      ],
+      "name": "statsOf",
+      "outputs": [
+        {
+          "internalType": "uint64",
+          "name": "completed",
+          "type": "uint64"
+        },
+        {
+          "internalType": "uint64",
+          "name": "positive",
+          "type": "uint64"
+        },
+        {
+          "internalType": "uint64",
+          "name": "disputes",
+          "type": "uint64"
+        },
+        {
+          "internalType": "uint128",
+          "name": "settledCents",
+          "type": "uint128"
         }
       ],
       "stateMutability": "view",

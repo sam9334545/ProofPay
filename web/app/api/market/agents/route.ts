@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { normalizeCategory, type Draft } from "@/lib/agents";
 import { authed, bad, needAccount, readJson, reply, run } from "@/lib/market-api";
-import { addAgent, importAgents, listAgents, resetAgents, revokeAgent } from "@/lib/market-ops";
+import { addAgent, importAgents, listAgents, resetAgents, revokeAgent, suspendOrResumeAgent } from "@/lib/market-ops";
 
 export async function GET(req: NextRequest) {
   const s = await authed(req, "owner");
@@ -39,9 +39,16 @@ export async function PATCH(req: NextRequest) {
   const s = await authed(req, "owner");
   if (s instanceof NextResponse) return s;
   const body = await readJson(req, 1000);
-  if (!body || typeof body.id !== "string") return bad("Say which agent to revoke.");
+  if (!body || typeof body.id !== "string") return bad("Say which agent to update.");
   const id = body.id;
-  return reply(await run(true, (db, now) => revokeAgent(db, s.address, id, now)), (agents) => ({ agents }));
+  const action = body.action === "suspend" || body.action === "resume" ? body.action : "revoke";
+  const reason = typeof body.reason === "string" ? body.reason : undefined;
+  return reply(
+    await run(true, (db, now) =>
+      action === "revoke" ? revokeAgent(db, s.address, id, now) : suspendOrResumeAgent(db, s.address, id, action, reason, now)
+    ),
+    (agents) => ({ agents })
+  );
 }
 
 /** One-time import of agents that were saved in this browser before the server kept them. */

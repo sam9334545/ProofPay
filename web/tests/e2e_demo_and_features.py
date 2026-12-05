@@ -57,6 +57,26 @@ O2 = d["id"]
 ok(own.req("POST", "/api/market/orders/" + O2, {"action": "fund"})[0] == 409, "REVIEW cannot fund without confirm: true")
 ok(own.req("POST", "/api/market/orders/" + O2, {"action": "fund", "confirm": True})[0] == 200, "REVIEW funds when confirm: true is sent")
 
+# 2b. Negotiation Court on O2 + Temporary Suspend/Resume + Contextual Reputation
+ok(ven.req("POST", "/api/market/orders/" + O2, {"action": "accept"})[0] == 200, "vendor accepts O2")
+ok(ven.req("POST", "/api/market/orders/" + O2, {"action": "submit", "name": "part.txt", "text": "Partial dataset"})[0] == 200, "vendor delivers O2")
+s, d = own.req("POST", "/api/market/orders/" + O2, {"action": "dispute", "reason": "Only half rows processed", "vendorPct": 50})
+ok(s == 200 and d["status"] == "DISPUTED", "owner escalates O2 to Negotiation Court")
+s, d = ven.req("POST", "/api/market/orders/" + O2, {"action": "dispute_respond", "text": "Processed clean subset", "vendorPct": 80})
+ok(s == 200 and d["dispute"]["stage"] == "SELLER_RESPONDED", "vendor responds in Negotiation Court")
+s, d = own.req("POST", "/api/market/orders/" + O2, {"action": "dispute_resolve", "vendorPct": 70, "resolvedBy": "arbitrator"})
+ok(s == 200 and d["status"] == "SPLIT_SETTLED" and d["dispute"]["vendorPayout"] == 350 and d["dispute"]["ownerRefund"] == 150, "Court splits O2 70/30 (350 paid / 150 refunded)")
+
+ok(own.req("PATCH", "/api/market/agents", {"id": ASK_ID, "action": "suspend", "reason": "Temp pause"})[0] == 200, "owner pauses agent temporarily")
+s, d = own.req("POST", "/api/market/orders", {"agentId": ASK_ID, "serviceId": sv2["id"], "amount": 500, "task": "While paused"})
+ok(s == 200 and d["status"] == "BLOCKED", "suspended agent purchase is BLOCKED")
+ok(own.req("PATCH", "/api/market/agents", {"id": ASK_ID, "action": "resume"})[0] == 200, "owner resumes paused agent")
+s, d = own.req("POST", "/api/market/orders", {"agentId": ASK_ID, "serviceId": sv2["id"], "amount": 500, "task": "After resume"})
+ok(s == 200 and d["status"] == "PROPOSED", "resumed agent can propose again")
+
+s, d = own.req("GET", "/api/market/reputation")
+ok(s == 200 and d["derivedFromRealEvents"] is True and len(d["agents"]) >= 3 and len(d["vendors"]) >= 1, "contextual reputation returns real per-category stats")
+
 # 3. Time Machine + Immune System + Dataset Sharing
 s, d = own.req("POST", "/api/market/time-machine", {"atTime": int(time.time() * 1000) - 60000, "agentId": A, "serviceId": sv2["id"], "amount": 500})
 ok(s == 200 and d["simulationOnly"] is True, "Time Machine historical replay succeeded")

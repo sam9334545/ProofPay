@@ -6,6 +6,7 @@ import { capsuleHash, capsuleJson, defaultVerifyingContract, isLegacyCapsule, ne
 import { resolveContracts, signGuardianAttestation } from "@/lib/contract-relay";
 import { decisionCodeOf, purchaseIntentTypedData, registerAgentTypedData } from "@/lib/intents";
 import { applyScopeDriftAdvisory, evaluateScopeDrift } from "@/lib/scope-drift-ai";
+import { createDisputeRecord, splitAmounts } from "@/lib/court";
 import {
   CATEGORIES,
   CURRENCY,
@@ -20,6 +21,8 @@ import {
   normalizeCategory,
   remaining,
   revokeCascade,
+  suspendAgent,
+  unsuspendAgent,
   type Agent,
   type AgentRegistration,
   type Category,
@@ -312,6 +315,35 @@ export function revokeAgent(db: Db, owner: string, id: string, now = Date.now())
   return ok(ownerAgents(db, owner));
 }
 
+export function suspendOrResumeAgent(
+  db: Db,
+  owner: string,
+  id: string,
+  action: "suspend" | "resume",
+  reason: string | undefined,
+  now = Date.now()
+): Res<Agent[]> {
+  const mine = ownerAgents(db, owner);
+  const target = mine.find((a) => a.id === id);
+  if (!target) return fail(404, "Agent not found.");
+  if (target.status === "revoked") return fail(409, "Revoked agents cannot be paused or resumed.");
+  if (action === "resume" && db.killSwitch?.[owner]?.paused) {
+    return fail(409, "Resume the account emergency kill switch before unpausing individual agents.");
+  }
+  const next = action === "suspend" ? suspendAgent(mine, id, now, reason) : unsuspendAgent(mine, id);
+  for (const a of next) {
+    const stored = db.agents.find((x) => x.id === a.id && x.owner === owner);
+    if (stored) {
+      stored.status = a.status;
+      if (a.suspendedAt !== undefined) stored.suspendedAt = a.suspendedAt;
+      else delete stored.suspendedAt;
+      if (a.suspendedReason !== undefined) stored.suspendedReason = a.suspendedReason;
+      else delete stored.suspendedReason;
+    }
+  }
+  return ok(ownerAgents(db, owner));
+}
+
 export function resetAgents(db: Db, owner: string): Res<Agent[]> {
   const open = db.orders.some((o) => o.owner === owner && LOCKED.includes(o.status));
   if (open) return fail(409, "Finish or cancel your open orders first.");
@@ -545,20 +577,42 @@ export async function enrichOrderAsync(db: Db, ownerAddress: string, order: Orde
   }
 }
 
-export type Action = "fund" | "cancel" | "accept" | "decline" | "submit" | "release" | "reject";
+export type Action =
+  | "fund"
+  | "cancel"
+  | "accept"
+  | "decline"
+  | "submit"
+  | "release"
+  | "reject"
+  | "dispute"
+  | "dispute_respond"
+  | "dispute_resolve";
 
 export function actOnOrder(
   db: Db,
   s: Session,
   id: string,
   action: Action,
-  body: { reason?: string; name?: string; text?: string; confirm?: boolean; onChainEscrow?: Order["onChainEscrow"] },
+  body: {
+    reason?: string;
+    name?: string;
+    text?: string;
+    confirm?: boolean;
+    vendorPct?: number;
+    rationale?: string;
+    resolvedBy?: "rule" | "arbitrator" | "mutual";
+    onChainEscrow?: Order["onChainEscrow"];
+  },
   now: number
 ): Res<Order> {
   const o = find(db, s, id);
   if (!o) return fail(404, "Order not found.");
-  const ownerOnly: Action[] = ["fund", "cancel", "release", "reject"];
-  if (ownerOnly.includes(action) !== (s.role === "owner")) return fail(403, "That action is for the other side of the order.");
+  const ownerOnly: Action[] = ["fund", "cancel", "release", "reject", "dispute_resolve"];
+  const bothSides: Action[] = ["dispute"];
+  if (!bothSides.includes(action) && ownerOnly.includes(action) !== (s.role === "owner")) {
+    return fail(403, "That action is for the other side of the order.");
+  }
   const reason = cleanText(body.reason ?? "", 200);
 
   switch (action) {
@@ -670,6 +724,51 @@ export function actOnOrder(
       }
       return ok(o);
     }
+    case "dispute": {
+      if (!["PENDING", "ACCEPTED", "SUBMITTED", "REJECTED"].includes(o.status)) {
+        return fail(409, "Only funded or delivered escrows can enter Negotiation Court.");
+      }
+      if (!reason && !body.text) return fail(400, "Explain the reason or claim for Negotiation Court.");
+      const claim = reason || cleanText(body.text ?? "", 300);
+      o.dispute = createDisputeRecord(o, s.role, claim, body.vendorPct, now);
+      o.status = "DISPUTED";
+      event(db, o, "DISPUTE_RAISED", s.role, { claimSha256: sha256(claim), proposedVendorPct: o.dispute.proposedVendorPct, ruleOutcome: o.dispute.ruleEvaluation.outcome }, now);
+      queueMilestoneAnchor(db, o, "DISPUTE_RAISED", now);
+      return ok(o);
+    }
+    case "dispute_respond": {
+      if (o.status !== "DISPUTED" || !o.dispute) return fail(409, "This order is not in Negotiation Court.");
+      const responseText = cleanText(body.text || body.reason || "", 300);
+      if (!responseText) return fail(400, "Provide your vendor response and evidence notes.");
+      o.dispute.stage = "SELLER_RESPONDED";
+      o.dispute.sellerResponse = responseText;
+      o.dispute.sellerProposedVendorPct = Math.max(0, Math.min(100, Math.round(Number(body.vendorPct ?? 100))));
+      o.dispute.respondedAt = now;
+      event(db, o, "DISPUTE_RESPONSE", "vendor", { responseSha256: sha256(responseText), sellerProposedVendorPct: o.dispute.sellerProposedVendorPct }, now);
+      return ok(o);
+    }
+    case "dispute_resolve": {
+      if (o.status !== "DISPUTED" || !o.dispute) return fail(409, "This order is not waiting for Court settlement.");
+      const targetPct = body.vendorPct ?? o.dispute.ruleEvaluation.suggestedVendorPct;
+      const { pct, vendorBps, vendorPayout, ownerRefund } = splitAmounts(o.amount, targetPct);
+      const agent = db.agents.find((a) => a.id === o.agentId && a.owner === o.owner);
+      if (agent && ownerRefund > 0) agent.spent = Math.max(0, (agent.spent ?? 0) - ownerRefund);
+      const rationale = cleanText(body.rationale || body.reason || "", 240) || `Settled in Negotiation Court at ${pct}% vendor / ${100 - pct}% owner refund.`;
+      o.dispute.stage = "SETTLED";
+      o.dispute.vendorBps = vendorBps;
+      o.dispute.vendorPayout = vendorPayout;
+      o.dispute.ownerRefund = ownerRefund;
+      o.dispute.rationale = rationale;
+      o.dispute.resolvedBy = body.resolvedBy ?? "arbitrator";
+      o.dispute.resolvedAt = now;
+      o.status = "SPLIT_SETTLED";
+      o.closedAt = now;
+      if (body.onChainEscrow) o.onChainEscrow = { ...o.onChainEscrow, ...body.onChainEscrow };
+      event(db, o, "DISPUTE_SETTLED", "owner", { vendorBps, vendorPayout, ownerRefund, rationaleSha256: sha256(rationale) }, now);
+      queueMilestoneAnchor(db, o, "DISPUTE_SETTLED", now);
+      if (vendorPayout > 0) record(db, { at: now, type: "paid", category: o.category, amount: vendorPayout, vendor: o.vendor });
+      return ok(o);
+    }
   }
 }
 
@@ -698,17 +797,21 @@ export function vendorStats(db: Db, vendor: string) {
   const byCategory: Record<string, { paid: number; rejected: number }> = {};
   for (const o of orders) {
     const c = (byCategory[o.category] ??= { paid: 0, rejected: 0 });
-    if (o.status === "RELEASED") c.paid += 1;
-    if (o.revisions > 0 || o.status === "REFUNDED") c.rejected += 1;
+    if (o.status === "RELEASED" || o.status === "SPLIT_SETTLED") c.paid += 1;
+    if (o.revisions > 0 || o.status === "REFUNDED" || o.status === "SPLIT_SETTLED") c.rejected += 1;
   }
+  const paidAmount = orders.reduce(
+    (n, o) => n + (o.status === "RELEASED" ? o.amount : o.status === "SPLIT_SETTLED" ? (o.dispute?.vendorPayout ?? 0) : 0),
+    0
+  );
   return {
     locked: sum(orders.filter((o) => LOCKED.includes(o.status))),
-    paid: sum(orders.filter((o) => o.status === "RELEASED")),
+    paid: Math.round(paidAmount * 100) / 100,
     received,
     answered: answered.length,
     acceptanceRate: answered.length ? Math.round((accepted.length / answered.length) * 100) : null,
     avgResponseMs: times.length ? Math.round(times.reduce((a, b) => a + b, 0) / times.length) : null,
-    completed: orders.filter((o) => o.status === "RELEASED").length,
+    completed: orders.filter((o) => o.status === "RELEASED" || o.status === "SPLIT_SETTLED").length,
     byCategory,
   };
 }
@@ -1229,6 +1332,8 @@ export function spendReview(db: Db, s: Session, now: number) {
       if (neg?.warnings?.length) flags.push(...neg.warnings);
       for (const a of o.verdict.advisories ?? []) flags.push(a);
       if (o.status === "REJECTED" || o.status === "REFUNDED" || o.status === "EXPIRED") flags.push("The delivery did not go through");
+      if (o.status === "DISPUTED") flags.push("Currently escalated in Negotiation Court");
+      if (o.status === "SPLIT_SETTLED") flags.push(`Split settled in Negotiation Court (${o.dispute?.vendorPayout ?? 0} vendor / ${o.dispute?.ownerRefund ?? 0} refund)`);
       return {
         orderId: o.id,
         at: o.createdAt,

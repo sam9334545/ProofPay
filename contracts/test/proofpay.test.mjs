@@ -368,3 +368,50 @@ test("anchor log only grows", async () => {
   assert.equal((await send(chain, STRANGER, log, "anchor", [key, cat("h0"), 2])).error, "CountMustGrow");
   assert.ok((await send(chain, STRANGER, log, "anchor", [key, cat("h2"), 5])).ok);
 });
+
+test("temporary suspend freezes child spend without losing budget, and unsuspend restores it", async () => {
+  const w = await world();
+  const root = await capsule(w, { budget: 3000 });
+  assert.ok((await create(w, root)).ok);
+  const child = await capsule(w, { id: "ag_child_susp", budget: 1000, parentHash: root.id });
+  assert.ok((await create(w, child)).ok);
+
+  assert.ok((await send(w.chain, OWNER, w.reg, "suspend", [root.id])).ok);
+  assert.equal((await send(w.chain, OWNER, w.reg, "isActive", [child.id])).value, false);
+  assert.equal((await fund(w, child.id, 50_000)).error, "MissionSuspended_");
+
+  assert.ok((await send(w.chain, OWNER, w.reg, "unsuspend", [root.id])).ok);
+  assert.equal((await send(w.chain, OWNER, w.reg, "isActive", [child.id])).value, true);
+  assert.ok((await fund(w, child.id, 50_000)).ok);
+});
+
+test("escrow dispute court splits locked DemoUSD between vendor and buyer refund", async () => {
+  const w = await world();
+  const root = await capsule(w, { budget: 5000 });
+  await create(w, root);
+  const ownerStart = await bal(w, OWNER);
+  assert.ok((await fund(w, root.id, 100_000)).ok); // 1,000 DemoUSD
+  assert.ok((await send(w.chain, VENDOR, w.esc, "submit", [1n, cat("partial_csv")])).ok);
+  assert.ok((await send(w.chain, OWNER, w.esc, "raiseDispute", [1n, cat("only_70_pct_rows")])).ok);
+  assert.ok((await send(w.chain, VENDOR, w.esc, "respondToDispute", [1n, cat("vendor_log")])).ok);
+  assert.ok((await send(w.chain, OWNER, w.esc, "resolveDispute", [1n, 7000, cat("arbitrated_70_30")])).ok);
+
+  assert.equal(await bal(w, VENDOR), 700_000_000n); // 700 DemoUSD
+  assert.equal(await bal(w, OWNER), ownerStart - 700_000_000n); // 300 DemoUSD refunded
+  assert.equal((await send(w.chain, OWNER, w.reg, "available", [root.id])).value, 430_000n); // 4,300 DemoUSD free
+});
+
+test("reputation registry records category-scoped stats and rejects duplicate evidence", async () => {
+  const chain = await makeChain(T0);
+  const rep = await deploy(chain, DEPLOYER, "ReputationRegistry");
+  const ev1 = cat("or_ev1");
+  const ev2 = cat("or_ev2");
+  assert.ok((await send(chain, OWNER, rep, "recordFeedback", [VENDOR, cat("DATA_PROCESSING"), 140_000n, true, ev1])).ok);
+  assert.equal((await send(chain, OWNER, rep, "recordFeedback", [VENDOR, cat("DATA_PROCESSING"), 140_000n, true, ev1])).error, "DuplicateEvidence");
+  assert.ok((await send(chain, OWNER, rep, "recordFeedback", [VENDOR, cat("DATA_PROCESSING"), 50_000n, false, ev2])).ok);
+  const stats = (await send(chain, OWNER, rep, "getStats", [VENDOR, cat("DATA_PROCESSING")])).value;
+  assert.equal(stats.completed, 2n);
+  assert.equal(stats.positive, 1n);
+  assert.equal(stats.disputes, 1n);
+  assert.equal(stats.settledCents, 190_000n);
+});

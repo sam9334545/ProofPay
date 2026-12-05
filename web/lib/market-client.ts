@@ -47,6 +47,8 @@ export const STATUS_TONE: Record<OrderStatus, string> = {
   ACCEPTED: "border-ink text-ink",
   SUBMITTED: "border-authority text-authority",
   REJECTED: "border-blocked text-blocked",
+  DISPUTED: "border-review text-review",
+  SPLIT_SETTLED: "border-verified text-verified",
   RELEASED: "border-verified text-verified",
   DECLINED: "border-line-strong text-ink-soft",
   CANCELLED: "border-line-strong text-ink-soft",
@@ -65,6 +67,10 @@ export function vendorNext(o: Order, now: number): string {
       return "Delivered. The owner will release your payment or send it back with a reason.";
     case "REJECTED":
       return `The owner sent it back: "${o.reason ?? ""}". You can fix it and deliver once more within ${timeLeft((o.deliverBy ?? now) - now)}.`;
+    case "DISPUTED":
+      return `Escalated to Negotiation Court (${o.dispute?.stage ?? "RAISED"}). Respond with evidence or proposed split %.`;
+    case "SPLIT_SETTLED":
+      return `Settled in Negotiation Court: ${amountText(o.dispute?.vendorPayout ?? 0)} paid to you (${Math.round((o.dispute?.vendorBps ?? 0) / 100)}% split).`;
     case "RELEASED":
       return `Paid. ${amountText(o.amount)} is yours.`;
     case "DECLINED":

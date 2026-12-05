@@ -22,6 +22,10 @@ function ownerNext(o: Order, now: number): string {
       return "Delivered. Look it over, then release the payment or send it back with a reason.";
     case "REJECTED":
       return `You sent it back. ${o.vendorName} has ${timeLeft((o.deliverBy ?? now) - now)} to fix it.`;
+    case "DISPUTED":
+      return `Escalated to Negotiation Court (${o.dispute?.stage ?? "RAISED"}). Review objective checks and settle the split payout.`;
+    case "SPLIT_SETTLED":
+      return `Court split settled: ${amountText(o.dispute?.vendorPayout ?? 0)} paid to ${o.vendorName}, ${amountText(o.dispute?.ownerRefund ?? 0)} returned to ${o.agentName}.`;
     case "RELEASED":
       return `Paid ${amountText(o.amount)} to ${o.vendorName}.`;
     case "DECLINED":
@@ -48,6 +52,9 @@ function download(o: Order) {
 function Card({ order, now, open, onToggle, onChange }: { order: Order; now: number; open: boolean; onToggle: () => void; onChange: (o: Order) => void }) {
   const [reason, setReason] = useState("");
   const [rejecting, setRejecting] = useState(false);
+  const [disputing, setDisputing] = useState(false);
+  const [claim, setClaim] = useState("");
+  const [splitPct, setSplitPct] = useState(order.dispute?.ruleEvaluation.suggestedVendorPct ?? 50);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [revertCheck, setRevertCheck] = useState<{ executed: boolean; ok?: boolean; errorName?: string; reason?: string; network?: string } | null>(null);
@@ -60,7 +67,10 @@ function Card({ order, now, open, onToggle, onChange }: { order: Order; now: num
     if (r.ok) {
       onChange(r.data);
       setRejecting(false);
+      setDisputing(false);
       setReason("");
+      setClaim("");
+      if (r.data.dispute) setSplitPct(r.data.dispute.ruleEvaluation.suggestedVendorPct);
     } else setError(r.error);
   };
 
@@ -205,7 +215,81 @@ function Card({ order, now, open, onToggle, onChange }: { order: Order; now: num
                 </button>
               </>
             )}
+            {["PENDING", "ACCEPTED", "SUBMITTED", "REJECTED"].includes(order.status) && (
+              <button
+                type="button"
+                onClick={() => setDisputing((v) => !v)}
+                className="border-2 border-review bg-paper-raised px-4 py-2.5 text-sm font-medium text-review hover:bg-paper"
+              >
+                Open Dispute Court
+              </button>
+            )}
           </div>
+
+          {disputing && ["PENDING", "ACCEPTED", "SUBMITTED", "REJECTED"].includes(order.status) && (
+            <div className="space-y-3 border-2 border-review bg-paper p-3">
+              <p className="font-mono text-[0.7rem] text-review uppercase">Escalate to Negotiation Court</p>
+              <input
+                className="w-full border-2 border-ink bg-paper-raised px-3 py-2 text-sm"
+                value={claim}
+                onChange={(e) => setClaim(e.target.value)}
+                placeholder="Describe partial delivery, quality gap, or missed milestone"
+                maxLength={250}
+              />
+              <label className="block text-xs font-medium text-ink">
+                Proposed payout to vendor: <strong>{splitPct}%</strong> ({amountText(Math.round(((order.amount * splitPct) / 100) * 100) / 100)} to vendor / {amountText(Math.round((order.amount - (order.amount * splitPct) / 100) * 100) / 100)} refund)
+                <input type="range" min={0} max={100} step={5} value={splitPct} onChange={(e) => setSplitPct(Number(e.target.value))} className="mt-1 w-full" />
+              </label>
+              <button
+                type="button"
+                disabled={busy || !claim.trim()}
+                onClick={() => void act("dispute", { reason: claim, vendorPct: splitPct })}
+                className="border-2 border-ink bg-ink px-4 py-2 text-sm font-medium text-paper disabled:opacity-40"
+              >
+                Freeze escrow &amp; open court
+              </button>
+            </div>
+          )}
+
+          {(order.status === "DISPUTED" || order.status === "SPLIT_SETTLED") && order.dispute && (
+            <section className="space-y-3 border-2 border-review bg-paper p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-mono text-[0.72rem] text-review uppercase">Negotiation Court · {order.dispute.stage}</h3>
+                <span className="border border-ink px-2 py-0.5 font-mono text-[0.65rem] uppercase">{order.dispute.ruleEvaluation.outcome}</span>
+              </div>
+              <p className="text-sm text-ink">
+                <strong>Claim:</strong> {order.dispute.claim} (proposed {order.dispute.proposedVendorPct}% vendor)
+              </p>
+              <ul className="list-disc space-y-0.5 pl-5 text-xs text-ink-soft">
+                {order.dispute.ruleEvaluation.reasons.map((r) => <li key={r}>{r}</li>)}
+              </ul>
+              {order.dispute.sellerResponse && (
+                <p className="border-l-2 border-ink pl-3 text-xs text-ink">
+                  <strong>Vendor response:</strong> &ldquo;{order.dispute.sellerResponse}&rdquo; (counter: {order.dispute.sellerProposedVendorPct}%)
+                </p>
+              )}
+              {order.status === "DISPUTED" ? (
+                <div className="space-y-2 border-t border-line pt-3">
+                  <label className="block text-xs font-medium text-ink">
+                    Final settlement split: <strong>{splitPct}%</strong> ({amountText(Math.round(((order.amount * splitPct) / 100) * 100) / 100)} vendor / {amountText(Math.round((order.amount - (order.amount * splitPct) / 100) * 100) / 100)} refund)
+                    <input type="range" min={0} max={100} step={5} value={splitPct} onChange={(e) => setSplitPct(Number(e.target.value))} className="mt-1 w-full" />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void act("dispute_resolve", { vendorPct: splitPct, resolvedBy: "arbitrator" })}
+                    className="border-2 border-ink bg-verified px-4 py-2 text-xs font-medium text-paper hover:brightness-95 disabled:opacity-50"
+                  >
+                    Settle split payout ({splitPct}% vendor / {100 - splitPct}% refund)
+                  </button>
+                </div>
+              ) : (
+                <p className="font-mono text-xs text-verified">
+                  Settled ({order.dispute.vendorBps ? order.dispute.vendorBps / 100 : 0}%): {amountText(order.dispute.vendorPayout ?? 0)} paid · {amountText(order.dispute.ownerRefund ?? 0)} refunded.
+                </p>
+              )}
+            </section>
+          )}
 
           {rejecting && order.status === "SUBMITTED" && (
             <div className="space-y-3 border-2 border-dashed border-line-strong p-3">

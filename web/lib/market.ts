@@ -69,6 +69,29 @@ export type Deliverable = {
   checks: Check[];
 };
 
+export type DisputeRecord = {
+  stage: "RAISED" | "SELLER_RESPONDED" | "SETTLED";
+  raisedBy: "owner" | "vendor";
+  openedAt: number;
+  claim: string;
+  proposedVendorPct: number;
+  sellerResponse?: string;
+  sellerProposedVendorPct?: number;
+  respondedAt?: number;
+  ruleEvaluation: {
+    outcome: "FULL_REFUND_RECOMMENDED" | "FULL_PAYOUT_RECOMMENDED" | "SPLIT_REVIEW";
+    suggestedVendorPct: number;
+    reasons: string[];
+  };
+  vendorBps?: number;
+  vendorPayout?: number;
+  ownerRefund?: number;
+  rationale?: string;
+  resolvedBy?: "rule" | "arbitrator" | "mutual";
+  resolvedAt?: number;
+  onChainTx?: string;
+};
+
 export type OrderStatus =
   | "BLOCKED"
   | "PROPOSED"
@@ -76,15 +99,17 @@ export type OrderStatus =
   | "ACCEPTED"
   | "SUBMITTED"
   | "REJECTED"
+  | "DISPUTED"
+  | "SPLIT_SETTLED"
   | "RELEASED"
   | "DECLINED"
   | "CANCELLED"
   | "EXPIRED"
   | "REFUNDED";
 
-export const FINAL: OrderStatus[] = ["BLOCKED", "RELEASED", "DECLINED", "CANCELLED", "EXPIRED", "REFUNDED"];
+export const FINAL: OrderStatus[] = ["BLOCKED", "RELEASED", "SPLIT_SETTLED", "DECLINED", "CANCELLED", "EXPIRED", "REFUNDED"];
 /** Statuses where DemoUSD sits in escrow. */
-export const LOCKED: OrderStatus[] = ["PENDING", "ACCEPTED", "SUBMITTED", "REJECTED"];
+export const LOCKED: OrderStatus[] = ["PENDING", "ACCEPTED", "SUBMITTED", "REJECTED", "DISPUTED"];
 export const isFinal = (s: OrderStatus) => FINAL.includes(s);
 
 export type Mandate = { category: Category; budget: number; left: number; expiresAt: number; hash: string; capsuleHash?: string; signer?: string; version?: "1" | "2" };
@@ -164,6 +189,7 @@ export type Order = {
   onChainEscrow?: OnChainEscrowState;
   /** Set when the price came from a completed negotiation. floor is the lowest price the vendor agreed to for this order. */
   negotiation?: { id: string; floor: number };
+  dispute?: DisputeRecord;
   reason?: string;
   deliverable?: Deliverable;
   demo?: boolean;
@@ -245,6 +271,7 @@ function ancestorsActive(agent: Agent, allAgents: Agent[] | undefined, now: numb
   while (curId && hops < 10) {
     const p = allAgents.find((a) => a.id === curId);
     if (!p) return { ok: false, why: "Parent agent is missing." };
+    if (p.status === "suspended") return { ok: false, why: `Parent agent (${p.name}) is temporarily suspended.` };
     if (p.status !== "active") return { ok: false, why: `Parent agent (${p.name}) has been revoked.` };
     if (p.expiresAt <= now) return { ok: false, why: `Parent agent (${p.name}) has expired.` };
     curId = p.parentId;
@@ -317,7 +344,11 @@ function failText(id: string, c: { agent: Agent; left: number; service: Service;
     case "KILL_SWITCH_CLEAR":
       return "Blocked: the owner emergency kill switch is active. Resume your account before spending.";
     case "AGENT_ACTIVE":
-      return c.ancestorWhy ? `Blocked: ${c.ancestorWhy}` : `Blocked: ${c.agent.name} has been revoked.`;
+      return c.ancestorWhy
+        ? `Blocked: ${c.ancestorWhy}`
+        : c.agent.status === "suspended"
+          ? `Blocked: ${c.agent.name} is temporarily suspended${c.agent.suspendedReason ? ` (${c.agent.suspendedReason})` : ""}. Resume it to spend.`
+          : `Blocked: ${c.agent.name} has been revoked.`;
     case "CAPSULE_SIGNED":
       return `Blocked: the owner has not signed ${c.agent.name}'s limits yet. Sign them with your wallet first.`;
     case "CAPSULE_UNCHANGED":
@@ -388,6 +419,8 @@ export const STATUS_LABEL: Record<OrderStatus, string> = {
   ACCEPTED: "In progress",
   SUBMITTED: "Delivered, waiting for owner",
   REJECTED: "Sent back to vendor",
+  DISPUTED: "Disputed (Court)",
+  SPLIT_SETTLED: "Settled (Split payout)",
   RELEASED: "Paid",
   DECLINED: "Declined",
   CANCELLED: "Cancelled",

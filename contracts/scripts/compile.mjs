@@ -22,7 +22,7 @@ const exported = {};
 for (const [file, contracts] of Object.entries(out.contracts)) {
   for (const [name, c] of Object.entries(contracts)) {
     writeFileSync(join(root, "build", `${name}.json`), JSON.stringify({ abi: c.abi, bytecode: `0x${c.evm.bytecode.object}` }));
-    if (["DemoUSD", "AgentRegistry", "MissionRegistry", "ProofPayEscrow", "AnchorLog"].includes(name)) {
+    if (["DemoUSD", "AgentRegistry", "MissionRegistry", "ProofPayEscrow", "AnchorLog", "ReputationRegistry"].includes(name)) {
       exported[name] = c.abi;
     }
     console.log(`compiled ${file}:${name} (${c.evm.bytecode.object.length / 2} bytes)`);

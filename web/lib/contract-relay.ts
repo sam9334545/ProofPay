@@ -53,6 +53,7 @@ export function resolveContracts(): ContractAddresses {
   const envUsd = process.env.DEMO_USD_ADDRESS || process.env.NEXT_PUBLIC_DEMO_USD_ADDRESS;
   const envAgentReg = process.env.AGENT_REGISTRY_ADDRESS || process.env.NEXT_PUBLIC_AGENT_REGISTRY_ADDRESS;
   const envAnchorLog = process.env.ANCHOR_LOG_ADDRESS || process.env.NEXT_PUBLIC_ANCHOR_LOG_ADDRESS;
+  const envRepReg = process.env.REPUTATION_REGISTRY_ADDRESS || process.env.NEXT_PUBLIC_REPUTATION_REGISTRY_ADDRESS;
 
   if (envReg && envEsc && envUsd) {
     const rpc = process.env.CONTRACT_RPC_URL || process.env.ANCHOR_RPC_URL || ANCHOR_RPC;
@@ -65,6 +66,7 @@ export function resolveContracts(): ContractAddresses {
       MissionRegistry: envReg as Hex,
       ProofPayEscrow: envEsc as Hex,
       AnchorLog: envAnchorLog as Hex | undefined,
+      ReputationRegistry: envRepReg as Hex | undefined,
     };
   }
 
@@ -91,6 +93,7 @@ export function resolveContracts(): ContractAddresses {
       MissionRegistry: chosen.MissionRegistry as Hex,
       ProofPayEscrow: chosen.ProofPayEscrow as Hex,
       AnchorLog: chosen.AnchorLog as Hex | undefined,
+      ReputationRegistry: chosen.ReputationRegistry as Hex | undefined,
       guardianSigner: chosen.guardianSigner as Hex | undefined,
     };
   }
@@ -129,6 +132,7 @@ export async function contractStatus() {
       MissionRegistry: cfg.MissionRegistry ?? null,
       ProofPayEscrow: cfg.ProofPayEscrow ?? null,
       AnchorLog: cfg.AnchorLog ?? null,
+      ReputationRegistry: cfg.ReputationRegistry ?? null,
     },
     guardianSigner: guard.address.toLowerCase(),
     relayer: rel ? { enabled: true, address: rel.address, funded: false as boolean | undefined, balanceEth: undefined as string | undefined } : { enabled: false },
@@ -380,5 +384,34 @@ export async function verifyTxReceipt(txHash: string) {
     };
   } catch (e) {
     return { verified: false as const, reason: e instanceof Error ? e.message : "Could not read receipt." };
+  }
+}
+
+/** Records verifiable category-scoped settlement outcomes onto ReputationRegistry.sol (best-effort; never blocks settlement). */
+export async function relayRecordReputation(p: {
+  subject: string;
+  category: string;
+  amount: number;
+  positive: boolean;
+  evidenceId: string;
+}): Promise<{ ok: true; tx: string; block?: number } | { ok: false; error: string }> {
+  const cfg = resolveContracts();
+  const rel = relayerAccount();
+  if (!cfg.ReputationRegistry || !cfg.rpcUrl || !rel || cfg.network === "unconfigured" || !/^0x[0-9a-fA-F]{40}$/.test(p.subject)) {
+    return { ok: false, error: "ReputationRegistry not configured." };
+  }
+  try {
+    const pub = publicClient(cfg.rpcUrl);
+    const wallet = createWalletClient({ account: rel, chain: baseSepolia, transport: http(cfg.rpcUrl, { timeout: 15_000 }) });
+    const tx = await wallet.writeContract({
+      address: cfg.ReputationRegistry,
+      abi: CONTRACT_ABIS.ReputationRegistry,
+      functionName: "recordFeedback",
+      args: [p.subject as Hex, categoryHash(p.category), centsFromAmount(p.amount), p.positive, taskHashOf(p.evidenceId)],
+    });
+    const r = await pub.waitForTransactionReceipt({ hash: tx, timeout: 20_000 });
+    return { ok: true, tx, block: Number(r.blockNumber) };
+  } catch (e) {
+    return { ok: false, error: decodeContractError(e).reason };
   }
 }

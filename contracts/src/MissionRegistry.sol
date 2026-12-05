@@ -49,6 +49,7 @@ contract MissionRegistry {
         uint128 reviewAboveCents;
         bool delegationAllowed;
         bool hasVendorAllowlist;
+        bool suspended;
     }
 
     mapping(bytes32 => Mission) public missions;
@@ -62,6 +63,8 @@ contract MissionRegistry {
 
     event MissionCreated(bytes32 indexed id, address indexed owner, bytes32 indexed parent, bytes32 category, uint256 budgetCents, uint256 expiresAt, address agentWallet);
     event MissionRevoked(bytes32 indexed id, address indexed owner);
+    event MissionSuspended(bytes32 indexed id, address indexed owner);
+    event MissionResumed(bytes32 indexed id, address indexed owner);
     event KillSwitchActivated(address indexed owner, uint256 revokedCount);
     event KillSwitchResumed(address indexed owner);
     event EscrowSet(address escrow);
@@ -85,8 +88,11 @@ contract MissionRegistry {
     error AgentNotRegistered();
     error NotOwner();
     error AlreadyRevoked();
+    error AlreadySuspended();
+    error NotSuspended();
     error UnknownMission();
     error MissionRevoked_(bytes32 byAncestor);
+    error MissionSuspended_(bytes32 byAncestor);
     error OwnerPaused_(address owner);
     error MissionExpired();
     error CategoryNotAllowed(bytes32 allowed, bytes32 attempted);
@@ -203,7 +209,8 @@ contract MissionRegistry {
             perTxCapCents: uint128(c.perTxCapCents),
             reviewAboveCents: uint128(c.reviewAboveCents),
             delegationAllowed: c.delegationAllowed,
-            hasVendorAllowlist: hasAllowlist
+            hasVendorAllowlist: hasAllowlist,
+            suspended: false
         });
         emit MissionCreated(id, c.owner, c.parentCapsuleHash, cat, c.budgetCents, c.expiresAt, c.agentWallet);
     }
@@ -220,6 +227,28 @@ contract MissionRegistry {
             if (p.allocatedCents >= m.budgetCents) p.allocatedCents -= m.budgetCents;
         }
         emit MissionRevoked(id, msg.sender);
+    }
+
+    /// @notice Temporarily freezes an individual mission without freeing its parent allocation or permanently revoking it.
+    function suspend(bytes32 id) external {
+        Mission storage m = missions[id];
+        if (m.owner == address(0)) revert UnknownMission();
+        if (m.owner != msg.sender) revert NotOwner();
+        if (m.revoked) revert AlreadyRevoked();
+        if (m.suspended) revert AlreadySuspended();
+        m.suspended = true;
+        emit MissionSuspended(id, msg.sender);
+    }
+
+    /// @notice Resumes a temporarily suspended mission. Revoked missions cannot be resumed.
+    function unsuspend(bytes32 id) external {
+        Mission storage m = missions[id];
+        if (m.owner == address(0)) revert UnknownMission();
+        if (m.owner != msg.sender) revert NotOwner();
+        if (m.revoked) revert AlreadyRevoked();
+        if (!m.suspended) revert NotSuspended();
+        m.suspended = false;
+        emit MissionResumed(id, msg.sender);
     }
 
     /// @notice Global emergency kill switch: pauses all spending for msg.sender and revokes listed missions.
@@ -263,7 +292,7 @@ contract MissionRegistry {
         bytes32 cur = id;
         for (uint8 i = 0; i <= MAX_DEPTH + 1; i++) {
             Mission storage m = missions[cur];
-            if (m.owner == address(0) || ownerPaused[m.owner] || m.revoked || m.expiresAt <= block.timestamp) return false;
+            if (m.owner == address(0) || ownerPaused[m.owner] || m.revoked || m.suspended || m.expiresAt <= block.timestamp) return false;
             cur = m.parent;
             if (cur == bytes32(0)) return true;
         }
@@ -306,6 +335,7 @@ contract MissionRegistry {
             if (m.owner == address(0)) revert UnknownMission();
             if (ownerPaused[m.owner]) revert OwnerPaused_(m.owner);
             if (m.revoked) revert MissionRevoked_(cur);
+            if (m.suspended) revert MissionSuspended_(cur);
             if (m.expiresAt <= block.timestamp) revert MissionExpired();
             cur = m.parent;
             if (cur == bytes32(0)) return;

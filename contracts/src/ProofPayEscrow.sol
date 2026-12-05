@@ -26,7 +26,18 @@ contract ProofPayEscrow {
     );
     bytes32 public immutable DOMAIN_SEPARATOR;
 
-    enum State { None, Funded, Submitted, Released, Refunded }
+    enum State { None, Funded, Submitted, Released, Refunded, Disputed, SplitSettled }
+
+    struct Dispute {
+        uint8 stage; // 0 = None, 1 = Raised, 2 = SellerResponded, 3 = Settled
+        address raisedBy;
+        uint64 openedAt;
+        uint64 respondedAt;
+        bytes32 buyerEvidenceHash;
+        bytes32 sellerEvidenceHash;
+        uint16 vendorBps;
+        bytes32 rationaleHash;
+    }
 
     struct PurchaseIntent {
         bytes32 missionId;
@@ -68,6 +79,7 @@ contract ProofPayEscrow {
 
     uint256 public nextId = 1;
     mapping(uint256 => Order) public orders;
+    mapping(uint256 => Dispute) public disputes;
     mapping(address => mapping(uint256 => bool)) public intentNonceUsed;
     mapping(uint256 => bool) public guardianNonceUsed;
     uint256 private locked = 1;
@@ -79,11 +91,16 @@ contract ProofPayEscrow {
     event Released(uint256 indexed id, uint256 amountCents);
     event Rejected(uint256 indexed id, bytes32 reasonHash, bool refunded);
     event Refunded(uint256 indexed id, uint256 amountCents);
+    event DisputeRaised(uint256 indexed id, address indexed raisedBy, bytes32 evidenceHash);
+    event DisputeResponse(uint256 indexed id, address indexed vendor, bytes32 evidenceHash);
+    event DisputeResolved(uint256 indexed id, uint16 vendorBps, uint256 vendorCents, uint256 ownerRefundCents, bytes32 rationaleHash);
 
     error NotDeployer();
     error NotMissionOwner();
     error NotVendor();
     error NotOrderOwner();
+    error NotParticipant();
+    error BadSplitBps();
     error WrongState(State now_);
     error BadDeadline();
     error TooEarly(uint256 availableAt);
@@ -244,6 +261,64 @@ contract ProofPayEscrow {
         if (o.state != State.Funded) revert WrongState(o.state);
         if (block.timestamp <= o.deadline) revert TooEarly(o.deadline);
         _refund(id, o);
+    }
+
+    /// @notice Freeze funds into Negotiation Court dispute resolution (`Disputed`).
+    function raiseDispute(uint256 id, bytes32 evidenceHash) external nonReentrant {
+        Order storage o = orders[id];
+        if (msg.sender != o.owner && msg.sender != o.vendor) revert NotParticipant();
+        if (o.state != State.Funded && o.state != State.Submitted) revert WrongState(o.state);
+        o.state = State.Disputed;
+        disputes[id] = Dispute({
+            stage: 1,
+            raisedBy: msg.sender,
+            openedAt: uint64(block.timestamp),
+            respondedAt: 0,
+            buyerEvidenceHash: evidenceHash,
+            sellerEvidenceHash: bytes32(0),
+            vendorBps: 0,
+            rationaleHash: bytes32(0)
+        });
+        emit DisputeRaised(id, msg.sender, evidenceHash);
+    }
+
+    /// @notice Vendor posts counter-evidence during the EvidenceWindow.
+    function respondToDispute(uint256 id, bytes32 sellerEvidenceHash) external {
+        Order storage o = orders[id];
+        if (msg.sender != o.vendor) revert NotVendor();
+        if (o.state != State.Disputed) revert WrongState(o.state);
+        Dispute storage d = disputes[id];
+        d.stage = 2;
+        d.respondedAt = uint64(block.timestamp);
+        d.sellerEvidenceHash = sellerEvidenceHash;
+        emit DisputeResponse(id, msg.sender, sellerEvidenceHash);
+    }
+
+    /// @notice Resolves a Disputed escrow by splitting locked funds using basis points (0 = 100% refund, 10000 = 100% payout).
+    /// Callable by order owner (direct agreement) or designated arbitrator/guardian signer.
+    function resolveDispute(uint256 id, uint16 vendorBps, bytes32 rationaleHash) external nonReentrant {
+        Order storage o = orders[id];
+        if (o.state != State.Disputed) revert WrongState(o.state);
+        if (msg.sender != o.owner && msg.sender != guardianSigner && msg.sender != deployer) revert NotOrderOwner();
+        if (vendorBps > 10_000) revert BadSplitBps();
+
+        uint256 vendorCents = (uint256(o.amountCents) * vendorBps) / 10_000;
+        uint256 ownerRefundCents = uint256(o.amountCents) - vendorCents;
+
+        o.state = State.SplitSettled;
+        Dispute storage d = disputes[id];
+        d.stage = 3;
+        d.vendorBps = vendorBps;
+        d.rationaleHash = rationaleHash;
+
+        if (ownerRefundCents > 0) {
+            registry.refundSpend(o.mission, ownerRefundCents);
+            if (!token.transfer(o.owner, ownerRefundCents * UNITS_PER_CENT)) revert TransferFailed();
+        }
+        if (vendorCents > 0) {
+            if (!token.transfer(o.vendor, vendorCents * UNITS_PER_CENT)) revert TransferFailed();
+        }
+        emit DisputeResolved(id, vendorBps, vendorCents, ownerRefundCents, rationaleHash);
     }
 
     function _pay(uint256 id, Order storage o) private {

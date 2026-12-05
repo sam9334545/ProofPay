@@ -119,7 +119,9 @@ export type Agent = {
   /** Locked in escrow or paid out to vendors. Refunds give it back. */
   spent: number;
   expiresAt: number;
-  status: "active" | "revoked";
+  status: "active" | "suspended" | "revoked";
+  suspendedAt?: number;
+  suspendedReason?: string;
   revokedAt?: number;
   via: "voice" | "manual";
   createdAt: number;
@@ -206,10 +208,10 @@ export const isLive = (a: Agent, now = Date.now()) => a.status === "active" && !
 export const find = (agents: Agent[], id: string | null) => agents.find((a) => a.id === id);
 export const childrenOf = (agents: Agent[], id: string) => agents.filter((a) => a.parentId === id);
 
-/** Budget already promised to helpers (revoked helpers give theirs back). */
+/** Budget already promised to helpers (revoked helpers give theirs back; suspended helpers keep their slice frozen). */
 export const allocated = (agents: Agent[], id: string) =>
   childrenOf(agents, id)
-    .filter((c) => c.status === "active")
+    .filter((c) => c.status === "active" || c.status === "suspended")
     .reduce((sum, c) => sum + c.budget, 0);
 
 /** What the agent can still spend or hand to helpers. */
@@ -249,7 +251,7 @@ export function validateDraft(agents: Agent[], draft: Draft, now = Date.now()): 
   if (draft.parentId) {
     const parent = find(agents, draft.parentId);
     if (!parent) return "I could not find that parent agent.";
-    if (!isLive(parent, now)) return `${parent.name} is ${parent.status === "revoked" ? "revoked" : "expired"}, so it cannot have helpers.`;
+    if (!isLive(parent, now)) return `${parent.name} is ${parent.status === "revoked" ? "revoked" : parent.status === "suspended" ? "suspended" : "expired"}, so it cannot have helpers.`;
     const left = remaining(agents, parent);
     if (draft.budget > left) return `${parent.name} only has ${money(left)} ${CURRENCY} left to give. A helper can never get more than that.`;
     if (draft.category !== parent.category) return `A helper must stay in its parent's category (${categoryLabel(parent.category)}).`;
@@ -300,6 +302,26 @@ export function revokeCascade(agents: Agent[], id: string, now = Date.now()): Ag
   return agents.map((a) => (gone.has(a.id) ? { ...a, status: "revoked" as const, revokedAt: a.revokedAt ?? now } : a));
 }
 
+/** Temporarily pauses one agent (and blocks its helpers via ancestor checks) without returning allocation or permanently revoking it. */
+export function suspendAgent(agents: Agent[], id: string, now = Date.now(), reason?: string): Agent[] {
+  return agents.map((a) =>
+    a.id === id && a.status === "active"
+      ? { ...a, status: "suspended" as const, suspendedAt: now, ...(reason ? { suspendedReason: cleanText(reason, 140) } : {}) }
+      : a
+  );
+}
+
+/** Resumes a temporarily suspended agent back to active. Never resurrects a revoked agent. */
+export function unsuspendAgent(agents: Agent[], id: string): Agent[] {
+  return agents.map((a) => {
+    if (a.id !== id || a.status !== "suspended") return a;
+    const { suspendedAt: _sa, suspendedReason: _sr, ...rest } = a;
+    void _sa;
+    void _sr;
+    return { ...rest, status: "active" as const };
+  });
+}
+
 const key = (address: string) => `pp_agents_v1_${address.toLowerCase()}`;
 
 export function loadAgents(address: string): Agent[] {
@@ -317,7 +339,7 @@ export function loadAgents(address: string): Agent[] {
           isCategory(a.category) &&
           typeof a.budget === "number" &&
           typeof a.expiresAt === "number" &&
-          (a.status === "active" || a.status === "revoked")
+          (a.status === "active" || a.status === "suspended" || a.status === "revoked")
       )
       .slice(0, MAX_AGENTS);
   } catch {

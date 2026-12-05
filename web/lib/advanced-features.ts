@@ -94,6 +94,8 @@ function agentSpentAtTime(db: Db, owner: string, agentId: string, atTime: number
     if (e.type === "ESCROW_FUNDED") spent += Number(e.payload.amount ?? 0);
     else if (e.type === "REFUNDED" || e.type === "EXPIRED_REFUNDED" || e.type === "CANCELLED") {
       spent = Math.max(0, spent - Number(e.payload.amount ?? 0));
+    } else if (e.type === "DISPUTE_SETTLED") {
+      spent = Math.max(0, spent - Number(e.payload.ownerRefund ?? 0));
     }
   }
   return Math.round(spent * 100) / 100;

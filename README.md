@@ -152,7 +152,7 @@ sequenceDiagram
 | Ethereum / EIP-712 | Viem | `^2.58.8` | EIP-712 signing, signer recovery, ABI encoding, RPC calls |
 | Authentication | `jose` | `^6.2.18` | HMAC-signed HTTP-only JWT session cookies (`pp_session`) |
 | Persistence | `pg` & `@electric-sql/pglite` | `^8.23.1` / `^0.6.1` | PostgreSQL wire DB or zero-config embedded PGlite store |
-| Smart Contracts | Solidity + `solc` | `0.8.28` | `DemoUSD`, `AgentRegistry`, `MissionRegistry`, `ProofPayEscrow`, `AnchorLog` |
+| Smart Contracts | Solidity + `solc` | `0.8.28` | `DemoUSD`, `AgentRegistry`, `MissionRegistry`, `ProofPayEscrow`, `AnchorLog`, `ReputationRegistry` |
 | Local EVM & Testnet Tooling | `@ethereumjs/vm`, `block`, `tx`, `common`, `util` | `^8.1.1` / `^5.x` / `^9.x` | In-process EVM tests & HTTP JSON-RPC node (`local-rpc.mjs`) |
 | Voice (Optional) | Gnani API & OpenAI API | `prisma-v3.0`, `timbre-v2.5`, `gpt-4o-mini` | STT, TTS, and streaming voice parsing (local regex fallback included) |
 | Testing & Linting | Node `node:test`, Python `unittest`/HTTP E2E, ESLint | Node `24.13`, Python `3.12`, ESLint `^9` | Unit, integration, contract, local-RPC, and live E2E verification |
@@ -168,16 +168,17 @@ ProofPay/
 │   │   ├── AgentRegistry.sol        # Dual-signed agent identity registry
 │   │   ├── AnchorLog.sol            # Append-only PPA1 commitment anchor contract
 │   │   ├── DemoUSD.sol              # 6-decimal simulated ERC-20 token + daily faucet
-│   │   ├── MissionRegistry.sol      # EIP-712 v2 Mission Capsule & attenuation enforcement
-│   │   └── ProofPayEscrow.sol       # Escrow settlement & intent/attestation validation
+│   │   ├── MissionRegistry.sol      # EIP-712 v2 Mission Capsule, Suspend & attenuation enforcement
+│   │   ├── ProofPayEscrow.sol       # Escrow settlement, intents & Negotiation Court split payouts
+│   │   └── ReputationRegistry.sol   # On-chain per-category contextual reputation feedback
 │   ├── scripts/
 │   │   ├── compile.mjs              # Compiles Solidity 0.8.28 -> web/lib/contract-abis.ts
-│   │   ├── deploy.mjs               # Deploys all 5 contracts & updates deployment manifest
+│   │   ├── deploy.mjs               # Deploys all 6 contracts & updates deployment manifest
 │   │   ├── local-rpc.mjs            # Zero-dependency local EVM JSON-RPC node (:8545)
 │   │   └── verify-local-e2e.mjs     # End-to-end JSON-RPC verification script
 │   └── test/
 │       ├── harness.mjs              # EthereumJS VM test harness
-│       └── proofpay.test.mjs        # 11 contract verification suites
+│       └── proofpay.test.mjs        # 14 contract verification suites
 ├── web/
 │   ├── app/
 │   │   ├── page.tsx                 # Editorial 3D scroll landing page
@@ -188,22 +189,23 @@ ProofPay/
 │   │   ├── verify/[token]/page.tsx  # Public zero-login proof verifier
 │   │   └── api/                     # Auth, Market, Contracts, Voice, Verify API routes
 │   ├── components/
-│   │   ├── dashboard/               # AgentTree, LineageMap, GuidedDemo, SignCapsule, Orders, TimeMachine, Immune, Datasets
+│   │   ├── dashboard/               # AgentTree, LineageMap, GuidedDemo, SignCapsule, Orders, Reputation, TimeMachine, Immune, Datasets
 │   │   ├── vendor/                  # VendorDashboard, NegotiationInbox, InsightsPanel, ServicesPanel
 │   │   ├── rooms/ & dive/           # Interactive landing rooms & depth rail
 │   │   ├── verify-page.tsx          # Client-side hash-chain + tamper UI
 │   │   └── verify-proofs.tsx        # Client-side EIP-712 + on-chain anchor verification
 │   ├── lib/
-│   │   ├── capsule.ts & intents.ts  # EIP-712 v2 schemas, hashing, signature checks
-│   │   ├── agents.ts                # Hierarchy & attenuation validation rules
+│   │   ├── capsule.ts & intents.ts  # EIP-712 v2 schemas, W3C VC 2.0 export & signature checks
+│   │   ├── agents.ts                # Hierarchy, temporary suspend/resume & attenuation rules
 │   │   ├── market.ts & market-ops.ts# Guardian, negotiation, escrow & order engine
+│   │   ├── court.ts & reputation.ts # Post-delivery Negotiation Court & per-category reputation
 │   │   ├── market-store.ts          # Serialized PostgreSQL / PGlite JSON+event store
 │   │   ├── anchor.ts & anchor-relay.ts # 72-byte PPA1 encoding & RPC anchor submission
 │   │   ├── contracts.ts & contract-relay.ts # Viem contract readers & relayer helpers
 │   │   ├── scope-drift-ai.ts        # Escalate-only AI + deterministic heuristic checker
 │   │   ├── advanced-features.ts     # Time Machine & Simulated Digital Immune System
 │   │   └── voice*.ts                # Gnani + OpenAI voice pipeline & deterministic fallback
-│   ├── tests/                       # 137 unit/integration tests + 5 Python E2E suites + verify_chain.py
+│   ├── tests/                       # 141 unit/integration tests + 5 Python E2E suites + verify_chain.py
 │   ├── .env.example                 # Template environment configuration
 │   └── next.config.ts               # Cache Components + security headers config
 └── docs/
@@ -274,15 +276,16 @@ Open **`http://localhost:3000`**, click **Get started**, choose **"No MetaMask? 
 
 ## Smart Contracts
 
-All 5 contracts live in `contracts/src/` and compile cleanly with **Solidity `0.8.28`** (`viaIR: true`, optimizer `200` runs). Compilation automatically regenerates `web/lib/contract-abis.ts`.
+All 6 contracts live in `contracts/src/` and compile cleanly with **Solidity `0.8.28`** (`viaIR: true`, optimizer `200` runs). Compilation automatically regenerates `web/lib/contract-abis.ts`.
 
 | Contract | Role & Key Functions |
 | :--- | :--- |
 | **`DemoUSD.sol`** | Simulated 6-decimal ERC-20 (`UNITS_PER_CENT = 10_000`) with owner `mint()`, `faucet()` (10,000 DemoUSD / 24h cooldown), `approve()`, `transfer()`, `transferFrom()`. |
 | **`AgentRegistry.sol`** | Registers deterministic agent wallets (`registerAgent`) with **dual EIP-712 signatures** (`ownerSig` + `agentSig`), manages agent revocations (`revokeAgent`, `isRegistered`, `isWalletActive`), and enforces owner authority. |
-| **`MissionRegistry.sol`** | Verifies **EIP-712 v2 Mission Capsules** (`MissionCapsule` bound to `verifyingContract` + `chainId`, `agentWallet`, `perTxCapCents`, `reviewAboveCents`, `allowedVendors`, `delegationAllowed`, `maxDepth`, `expiresAt`). Enforces monotonic attenuation for helpers (`registerChildMission`), cascading revocation (`revokeMission`), emergency account pause (`activateKillSwitch`, `resumeFromKillSwitch`), and spend checks (`authorizeSpend`). |
-| **`ProofPayEscrow.sol`** | Locks DemoUSD from owner into escrow via `createEscrow` or `createEscrowWithIntent` (verifying `PurchaseIntent`, `AgentRegistry`, and `GuardianAttestation` signatures before calling `MissionRegistry.authorizeSpend`). Handles `acceptOrder`, `deliverWork`, `rejectWork`, `releasePayout`, `refundExpired`, `claimUnreviewed`, and `declineOrder`. |
-| **`AnchorLog.sol`** | Minimal append-only `anchor(bytes calldata payload)` contract emitting `Anchored(sender, payload, timestamp)` for compact **72-byte `PPA1`** audit-head commitments (`magic[4] + orderHash[32] + headHash[32] + count[4]`). |
+| **`MissionRegistry.sol`** | Verifies **EIP-712 v2 Mission Capsules** (`MissionCapsule` bound to `verifyingContract` + `chainId`, `agentWallet`, `perTxCapCents`, `reviewAboveCents`, `allowedVendors`, `delegationAllowed`, `maxDepth`, `expiresAt`). Enforces monotonic attenuation (`registerChildMission`), temporary pause (`suspend`/`unsuspend`), cascading revocation (`revokeMission`), emergency account kill switch (`activateKillSwitch`, `resumeFromKillSwitch`), and spend checks (`authorizeSpend`). |
+| **`ProofPayEscrow.sol`** | Locks DemoUSD from owner into escrow via `createEscrow` or `createEscrowWithIntent` (verifying `PurchaseIntent`, `AgentRegistry`, and `GuardianAttestation`). Handles `submit`, `reject` (1 revision before refund), `release`, `refundExpired`, `claimAfterReview`, and post-delivery **Negotiation Court** (`raiseDispute`, `respondToDispute`, `resolveDispute` basis-point split payouts). |
+| **`AnchorLog.sol`** | Minimal append-only `anchor(bytes32,bytes32,uint256)` contract for compact **72-byte `PPA1`** audit-head commitments (`magic[4] + orderHash[32] + headHash[32] + count[4]`). |
+| **`ReputationRegistry.sol`** | Records deduplicated per-category contextual settlement feedback (`recordFeedback`, `getStats`) tracking completed jobs, verified vs. disputed outcomes, and settled cents volume. |
 
 ---
 
@@ -298,16 +301,16 @@ All routes under `/api/market/*` require a valid authenticated `pp_session` cook
 | | `GET \| DELETE /api/auth/session` | Returns current authenticated wallet/role or logs out. |
 | | `POST /api/auth/switch` | Switches the active workspace role between `owner` and `vendor` cleanly. |
 | **Account & Agents** | `GET \| POST \| PATCH \| DELETE /api/market/account` | Reads, updates, or resets owner/vendor profile state. |
-| | `GET \| POST \| PATCH \| PUT \| DELETE /api/market/agents` | Creates/resets/revokes agents, enforces depth/attenuation rules, prepares signing requests. |
+| | `GET \| POST \| PATCH \| PUT \| DELETE /api/market/agents` | Creates/resets/pauses (`suspend`)/resumes/revokes agents, enforces depth/attenuation rules. |
 | | `GET \| POST /api/market/agents/[id]/sign` | Generates EIP-712 v2 typed data and verifies/stores signed Mission Capsule. |
 | | `GET \| POST /api/market/agents/[id]/register` | Prepares/records `AgentRegistration` dual signatures and on-chain `MissionRegistry` sync. |
 | **Marketplace & Orders** | `GET \| POST /api/market/services` | Lists all active services (`?mine=1` for vendor), creates/updates vendor listings. |
 | | `GET /api/market/search` | Searches listings by keyword, category, price band, delivery SLA, and rating sort. |
 | | `GET \| POST /api/market/orders` | Lists role-scoped orders; proposes orders through Guardian + AI drift + `PurchaseIntent`. |
-| | `GET \| POST /api/market/orders/[id]` | Fetches single order or advances escrow (`fund` with optional `confirm`, `accept`, `deliver`, `reject`, `release`, `decline`, `cancel`, `claim`). |
+| | `GET \| POST /api/market/orders/[id]` | Advances escrow & Negotiation Court (`fund`, `accept`, `submit`, `reject`, `release`, `cancel`, `decline`, `dispute`, `dispute_respond`, `dispute_resolve`). |
 | | `POST /api/market/orders/[id]/anchor` | Records an on-chain 72-byte `PPA1` anchor hash against an order's log head. |
 | | `POST /api/market/orders/[id]/share` | Creates or revokes a privacy-preserving public `/verify/[token]` share token. |
-| | `GET /api/market/activity` · `/review` · `/export` · `/stats` · `/insights` | Audit timeline, owner spend review summary, CSV/JSON export, vendor metrics, and pricing insights. |
+| | `GET /api/market/activity` · `/review` · `/reputation` · `/export` · `/stats` · `/insights` | Audit timeline, spend review, per-category agent/vendor contextual reputation, CSV/JSON export, vendor metrics, and pricing insights. |
 | **Negotiation** | `GET \| POST /api/market/negotiations` & `[id]` | Starts structured reverse-auction negotiations, submits owner follow-ups, handles vendor counter-offers. |
 | **Contracts & Security** | `GET \| POST /api/market/contracts` | Reports deployed contract addresses/RPC state and executes real `eth_call` revert checks (`simulate_revert`) on blocked orders. |
 | | `GET /api/market/anchor` · `POST /api/market/anchors/retry` | Verifies or retries failed pending blockchain anchor relays. |
@@ -339,11 +342,11 @@ All automated checks were executed after the final code changes on branch `saima
 
 | Suite / Check | Command | Observed Result | Scope & Environment |
 | :--- | :--- | :--- | :--- |
-| **Solidity Compilation & Contract Tests** | `cd contracts && npm test` | **11 / 11 passed** (0 failed, 0 skipped) | Compiled 5 Solidity `0.8.28` contracts + ran EthereumJS VM suites (`proofpay.test.mjs`). |
+| **Solidity Compilation & Contract Tests** | `cd contracts && npm test` | **14 / 14 passed** (0 failed, 0 skipped) | Compiled 6 Solidity `0.8.28` contracts + ran EthereumJS VM suites (`proofpay.test.mjs`). |
 | **Local EVM JSON-RPC E2E** | `node contracts/scripts/verify-local-e2e.mjs` | **PASSED** (`LOCAL EVM JSON-RPC END-TO-END VERIFICATION PASSED`) | Spawns `local-rpc.mjs` on `:18545`, signs real v2 capsules + intents + attestations with `web/lib` and executes transactions + reverts on-chain. |
-| **Web Unit & Integration Tests** | `cd web && npm test` | **137 / 137 passed** (0 failed, 0 skipped) | Covers EIP-712 v2 signing/replay, Guardian policy, PG/PGlite storage, hash-chain tamper matrix, `PPA1` anchors, AI advisory/kill switch/Time Machine/Immune/Datasets, insights, lineage, and voice streaming. |
+| **Web Unit & Integration Tests** | `cd web && npm test` | **141 / 141 passed** (0 failed, 0 skipped) | Covers EIP-712 v2 signing/replay, W3C VC export, Guardian policy, temporary suspend, Negotiation Court split payout, Contextual Reputation, PG/PGlite storage, hash-chain tamper matrix, `PPA1` anchors, AI advisory, kill switch, Time Machine, Immune, Datasets, insights, lineage, and voice streaming. |
 | **ESLint** | `cd web && npm run lint` | **0 errors, 0 warnings** | Full Next.js + React Compiler + TypeScript ESLint check across `web/`. |
-| **Production Build** | `cd web && npm run build` | **Passed** (38 routes compiled) | Next.js `16.4.6` Turbopack production build + `tsc` type validation. |
+| **Production Build** | `cd web && npm run build` | **Passed** (39 routes compiled) | Next.js `16.4.6` Turbopack production build + `tsc` type validation. |
 | **Full-Stack E2E Suites** | `cd web && python tests/run_e2e.py` | **5 / 5 suites passed** | Exercises live HTTP workflows against `next start`: `e2e_market.py`, `e2e_profile.py`, `e2e_verify.py`, `e2e_insights.py`, `e2e_demo_and_features.py` (+ `verify_chain.py`). |
 | **Headless Chrome Live UI & Responsive Audit** | Headless Chrome CDP on `http://localhost:3000` | **All journeys A–F passed; 0 console errors; 0 page exceptions** | Tested desktop (`1280x800`), tablet (`768x1024`), and mobile (`390x844`) across `/`, `/welcome`, `/dashboard`, `/vendor`, `/verify/[token]` using Demo Wallet & local EVM JSON-RPC. |
 

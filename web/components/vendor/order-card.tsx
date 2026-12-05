@@ -18,6 +18,9 @@ const EVENT_TEXT: Record<string, string> = {
   VENDOR_ACCEPTED: "Vendor accepted",
   DELIVERED: "Vendor delivered",
   DELIVERY_REJECTED: "Owner sent the delivery back",
+  DISPUTE_RAISED: "Escalated to Negotiation Court",
+  DISPUTE_RESPONSE: "Vendor submitted court response",
+  DISPUTE_SETTLED: "Negotiation Court split payout settled",
   PAYMENT_RELEASED: "Owner released the payment",
   REFUNDED: "Money returned to the owner",
   EXPIRED_REFUNDED: "Time ran out, money returned",
@@ -220,6 +223,43 @@ export function OrderCard({ order, now, open, onToggle, onChange }: { order: Ord
                 Decline and refund the buyer
               </button>
             </div>
+          )}
+
+          {order.status === "DISPUTED" && order.dispute && (
+            <section className="space-y-3 border-2 border-review bg-paper p-3">
+              <h3 className="font-mono text-[0.7rem] text-review uppercase">Negotiation Court · {order.dispute.stage}</h3>
+              <p className="text-sm text-ink">
+                <strong>Claim:</strong> {order.dispute.claim} (buyer proposed {order.dispute.proposedVendorPct}% vendor payout)
+              </p>
+              <p className="font-mono text-xs text-ink-soft">
+                Rule check: {order.dispute.ruleEvaluation.outcome} · {order.dispute.ruleEvaluation.reasons.join(" ")}
+              </p>
+              {order.dispute.stage === "RAISED" ? (
+                <div className="space-y-2 border-t border-line pt-2">
+                  <input
+                    className={field}
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    placeholder="Your evidence / response for the Negotiation Court"
+                    maxLength={250}
+                  />
+                  <button
+                    type="button"
+                    disabled={busy || !reason.trim()}
+                    onClick={() => void act("dispute_respond", { text: reason, vendorPct: 100 })}
+                    className="border-2 border-ink bg-ink px-4 py-2 text-xs font-medium text-paper disabled:opacity-40"
+                  >
+                    Submit vendor response (propose 100%)
+                  </button>
+                </div>
+              ) : (
+                order.dispute.sellerResponse && (
+                  <p className="text-xs text-verified">
+                    Your response submitted: &ldquo;{order.dispute.sellerResponse}&rdquo;
+                  </p>
+                )
+              )}
+            </section>
           )}
 
           {order.status === "SUBMITTED" && order.deliverable && (

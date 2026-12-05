@@ -32,6 +32,7 @@ const agentReg = await deploy("AgentRegistry");
 const reg = await deploy("MissionRegistry", [agentReg.address]);
 const esc = await deploy("ProofPayEscrow", [usd.address, reg.address, agentReg.address, guardianSigner]);
 const log = await deploy("AnchorLog");
+const rep = await deploy("ReputationRegistry");
 
 const wire = await wallet.writeContract({ address: reg.address, abi: reg.abi, functionName: "setEscrow", args: [esc.address] });
 await pub.waitForTransactionReceipt({ hash: wire });
@@ -48,12 +49,14 @@ const out = {
   MissionRegistry: reg.address,
   ProofPayEscrow: esc.address,
   AnchorLog: log.address,
+  ReputationRegistry: rep.address,
   txs: {
     DemoUSD: usd.tx,
     AgentRegistry: agentReg.tx,
     MissionRegistry: reg.tx,
     ProofPayEscrow: esc.tx,
     AnchorLog: log.tx,
+    ReputationRegistry: rep.tx,
     setEscrow: wire,
   },
 };

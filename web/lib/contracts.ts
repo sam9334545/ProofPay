@@ -15,6 +15,7 @@ export type ContractAddresses = {
   MissionRegistry?: Hex;
   ProofPayEscrow?: Hex;
   AnchorLog?: Hex;
+  ReputationRegistry?: Hex;
   guardianSigner?: Hex;
 };
 
@@ -25,6 +26,7 @@ export const ALL_CONTRACT_ABIS = [
   ...CONTRACT_ABIS.MissionRegistry,
   ...CONTRACT_ABIS.ProofPayEscrow,
   ...CONTRACT_ABIS.AnchorLog,
+  ...CONTRACT_ABIS.ReputationRegistry,
 ];
 
 export const centsFromAmount = (amount: number) => BigInt(Math.round(amount * 100));
@@ -62,6 +64,12 @@ export function decodeContractError(err: unknown): { name: string; reason: strin
     "OwnerApprovalRequired",
     "CategoryNotAllowed",
     "MissionRevoked_",
+    "MissionSuspended_",
+    "AlreadySuspended",
+    "NotSuspended",
+    "NotParticipant",
+    "BadSplitBps",
+    "DuplicateEvidence",
     "OwnerPaused_",
     "MissionExpired",
     "PolicyWidening",
@@ -98,6 +106,18 @@ export function explainError(name: string, args: readonly unknown[]): string {
       return "On-chain revert (CategoryNotAllowed): purchase category does not match the signed Mission Capsule.";
     case "MissionRevoked_":
       return "On-chain revert (MissionRevoked_): this mission or one of its ancestors has been revoked.";
+    case "MissionSuspended_":
+      return "On-chain revert (MissionSuspended_): this mission or one of its ancestors is temporarily suspended.";
+    case "AlreadySuspended":
+      return "On-chain revert (AlreadySuspended): this mission is already suspended.";
+    case "NotSuspended":
+      return "On-chain revert (NotSuspended): this mission is not suspended.";
+    case "NotParticipant":
+      return "On-chain revert (NotParticipant): only the order owner or vendor may raise a dispute.";
+    case "BadSplitBps":
+      return "On-chain revert (BadSplitBps): split basis points must be 0..10000.";
+    case "DuplicateEvidence":
+      return "On-chain revert (DuplicateEvidence): reputation feedback already recorded for this evidence hash.";
     case "OwnerPaused_":
       return "On-chain revert (OwnerPaused_): owner emergency kill switch is active.";
     case "MissionExpired":
@@ -201,6 +221,46 @@ export const txBuilders = {
       abi: CONTRACT_ABIS.MissionRegistry,
       functionName: "revoke",
       args: [missionId],
+    }),
+  }),
+  suspendMission: (registryAddress: Hex, missionId: Hex) => ({
+    to: registryAddress,
+    data: encodeFunctionData({
+      abi: CONTRACT_ABIS.MissionRegistry,
+      functionName: "suspend",
+      args: [missionId],
+    }),
+  }),
+  unsuspendMission: (registryAddress: Hex, missionId: Hex) => ({
+    to: registryAddress,
+    data: encodeFunctionData({
+      abi: CONTRACT_ABIS.MissionRegistry,
+      functionName: "unsuspend",
+      args: [missionId],
+    }),
+  }),
+  raiseDispute: (escrowAddress: Hex, onChainOrderId: bigint, evidenceText: string) => ({
+    to: escrowAddress,
+    data: encodeFunctionData({
+      abi: CONTRACT_ABIS.ProofPayEscrow,
+      functionName: "raiseDispute",
+      args: [onChainOrderId, taskHashOf(evidenceText)],
+    }),
+  }),
+  respondToDispute: (escrowAddress: Hex, onChainOrderId: bigint, evidenceText: string) => ({
+    to: escrowAddress,
+    data: encodeFunctionData({
+      abi: CONTRACT_ABIS.ProofPayEscrow,
+      functionName: "respondToDispute",
+      args: [onChainOrderId, taskHashOf(evidenceText)],
+    }),
+  }),
+  resolveDispute: (escrowAddress: Hex, onChainOrderId: bigint, vendorBps: number, rationaleText: string) => ({
+    to: escrowAddress,
+    data: encodeFunctionData({
+      abi: CONTRACT_ABIS.ProofPayEscrow,
+      functionName: "resolveDispute",
+      args: [onChainOrderId, vendorBps, taskHashOf(rationaleText)],
     }),
   }),
   activateKillSwitch: (registryAddress: Hex, missionIds: Hex[]) => ({

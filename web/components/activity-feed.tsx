@@ -24,6 +24,12 @@ function describe(role: Role, i: ActivityItem): { text: string; tone: string } {
       return { text: mine(`${who} delivered the work`, "You delivered the work"), tone: "bg-authority" };
     case "DELIVERY_REJECTED":
       return { text: mine("You sent the delivery back", `${who} sent your delivery back`), tone: "bg-blocked" };
+    case "DISPUTE_RAISED":
+      return { text: "Order escalated to Negotiation Court.", tone: "bg-review" };
+    case "DISPUTE_RESPONSE":
+      return { text: mine(`${who} submitted court counter-evidence`, "You submitted court counter-evidence"), tone: "bg-authority" };
+    case "DISPUTE_SETTLED":
+      return { text: `Negotiation Court settled (${String(e.payload.vendorPayout ?? 0)} / ${String(e.payload.ownerRefund ?? 0)} refund).`, tone: "bg-verified" };
     case "PAYMENT_RELEASED":
       return { text: mine(`You paid ${amt} to ${who}`, `${who} paid you ${amt}`), tone: "bg-verified" };
     case "EXPIRED_REFUNDED":

@@ -6,9 +6,9 @@ import { isLegacyCapsule } from "@/lib/capsule";
 import { layoutLineage, type AgentNode, type LNode, type OrderLite } from "@/lib/lineage";
 
 const TONE = { ok: "var(--ink-soft)", blocked: "var(--blocked)", revoked: "var(--line-strong)" } as const;
-const FILL: Record<string, string> = { live: "var(--paper-raised)", revoked: "var(--paper)", expired: "var(--paper)", unsigned: "var(--paper-raised)", paid: "var(--paper-raised)", progress: "var(--paper-raised)", blocked: "var(--paper-raised)", closed: "var(--paper)" };
-const STROKE: Record<string, string> = { live: "var(--ink)", revoked: "var(--line-strong)", expired: "var(--line-strong)", unsigned: "var(--review)", paid: "var(--verified)", progress: "var(--review)", blocked: "var(--blocked)", closed: "var(--line-strong)" };
-const NOTE: Record<string, string> = { live: "Signed and active", revoked: "Revoked", expired: "Expired", unsigned: "Needs your signature", paid: "Paid", progress: "In progress", blocked: "Blocked by the Guardian", closed: "Closed" };
+const FILL: Record<string, string> = { live: "var(--paper-raised)", suspended: "var(--paper-raised)", revoked: "var(--paper)", expired: "var(--paper)", unsigned: "var(--paper-raised)", paid: "var(--paper-raised)", progress: "var(--paper-raised)", blocked: "var(--paper-raised)", closed: "var(--paper)" };
+const STROKE: Record<string, string> = { live: "var(--ink)", suspended: "var(--review)", revoked: "var(--line-strong)", expired: "var(--line-strong)", unsigned: "var(--review)", paid: "var(--verified)", progress: "var(--review)", blocked: "var(--blocked)", closed: "var(--line-strong)" };
+const NOTE: Record<string, string> = { live: "Signed and active", suspended: "Temporarily suspended", revoked: "Revoked", expired: "Expired", unsigned: "Needs your signature", paid: "Paid", progress: "In progress", blocked: "Blocked by the Guardian", closed: "Closed" };
 
 const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 
@@ -135,7 +135,7 @@ function AgentFace({ n, depth }: { n: AgentNode; depth: number }) {
         <rect x={seg(n.spent)} width={seg(n.given)} height={7} fill="var(--authority, #5b6cff)" />
       </g>
       <text x={10} y={67} fontSize={9.5} fontFamily="var(--font-mono, monospace)" fill={STROKE[n.state]}>
-        {n.state === "live" ? (isLegacyCapsule(a.capsule) ? "● V1 LEGACY" : "✓ SIGNED V2") : n.state === "unsigned" ? "● SIGN TO USE" : n.state === "revoked" ? "✗ REVOKED" : "EXPIRED"}
+        {n.state === "live" ? (isLegacyCapsule(a.capsule) ? "● V1 LEGACY" : "✓ SIGNED V2") : n.state === "suspended" ? "❚❚ SUSPENDED" : n.state === "unsigned" ? "● SIGN TO USE" : n.state === "revoked" ? "✗ REVOKED" : "EXPIRED"}
       </text>
     </>
   );

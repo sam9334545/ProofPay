@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { normalizeCategory } from "../lib/agents.ts";
+import { normalizeCategory, allocated } from "../lib/agents.ts";
 import { activateOwnerKillSwitch, computeImmuneSystem, createDatasetShare, listOwnerOrVendorDatasets, replayTimeMachine, resumeOwnerKillSwitch, revokeDatasetShare } from "../lib/advanced-features.ts";
+import { capsuleToW3CVC } from "../lib/capsule.ts";
+import { computeContextualReputation } from "../lib/reputation.ts";
 import type { Service } from "../lib/market.ts";
 import { guardianCheck } from "../lib/market.ts";
 import * as ops from "../lib/market-ops.ts";
@@ -136,4 +138,70 @@ test("Automatic milestone anchoring queues without duplicates", async () => {
   // Queuing same headHash again does not duplicate
   ops.queueMilestoneAnchor(db, o.data, "ESCROW_FUNDED", T0 + 2001);
   assert.equal(db.anchorJobs?.length, 1);
+});
+
+test("Temporary agent suspend freezes spend without losing allocation, and resume restores it", async () => {
+  const { db, svc, agent } = await setupScenario();
+  const child = await addSigned(db, ownerAcct, { task: "sub clean", category: "DATA_PROCESSING", budget: 600, parentId: agent.id, ttlHours: 24 }, T0 + 100);
+
+  assert.ok(ops.suspendOrResumeAgent(db, owner.address, agent.id, "suspend", "Investigating drift", T0 + 200).ok);
+  assert.equal(allocated(db.agents, agent.id), 600, "suspended helper still holds parent allocation");
+
+  const blocked = ops.proposeOrder(db, owner, { agentId: child.id, serviceId: svc.id, amount: 500, task: "Clean while parent paused" }, T0 + 300);
+  assert.ok(blocked.ok && blocked.data.status === "BLOCKED");
+  assert.match(blocked.data.verdict.reasons[0], /suspended/i);
+
+  assert.ok(ops.suspendOrResumeAgent(db, owner.address, agent.id, "resume", undefined, T0 + 400).ok);
+  const okOrder = ops.proposeOrder(db, owner, { agentId: child.id, serviceId: svc.id, amount: 500, task: "Clean after resume" }, T0 + 500);
+  assert.ok(okOrder.ok && okOrder.data.status === "PROPOSED");
+});
+
+test("Negotiation Court disputes, vendor responds, and settles split payout updating agent spent balance", async () => {
+  const { db, svc, agent } = await setupScenario();
+  const o = ops.proposeOrder(db, owner, { agentId: agent.id, serviceId: svc.id, amount: 500, task: "Clean Q2 CSV" }, T0 + 100);
+  assert.ok(o.ok);
+  assert.ok(ops.actOnOrder(db, owner, o.data.id, "fund", {}, T0 + 200).ok);
+  assert.ok(ops.actOnOrder(db, vendor, o.data.id, "accept", {}, T0 + 300).ok);
+  assert.ok(ops.actOnOrder(db, vendor, o.data.id, "submit", { name: "out.txt", text: "partial rows delivered" }, T0 + 400).ok);
+
+  const disp = ops.actOnOrder(db, owner, o.data.id, "dispute", { reason: "Only 60% of rows clean", vendorPct: 60 }, T0 + 500);
+  assert.ok(disp.ok && disp.data.status === "DISPUTED" && disp.data.dispute?.stage === "RAISED");
+
+  const resp = ops.actOnOrder(db, vendor, o.data.id, "dispute_respond", { text: "Source CSV had corrupt lines", vendorPct: 80 }, T0 + 600);
+  assert.ok(resp.ok && resp.data.dispute?.stage === "SELLER_RESPONDED");
+
+  const settled = ops.actOnOrder(db, owner, o.data.id, "dispute_resolve", { vendorPct: 70, resolvedBy: "arbitrator" }, T0 + 700);
+  assert.ok(settled.ok && settled.data.status === "SPLIT_SETTLED");
+  assert.equal(settled.data.dispute?.vendorPayout, 350);
+  assert.equal(settled.data.dispute?.ownerRefund, 150);
+  assert.equal(db.agents.find((a) => a.id === agent.id)?.spent, 350, "refunded 150 DemoUSD returns to agent budget");
+  assert.ok(ops.verifyAll(db).ok, "hash chain remains intact after split settlement");
+});
+
+test("Contextual reputation computes cold start and real per-category outcomes", async () => {
+  const { db, svc, agent } = await setupScenario();
+  const cold = computeContextualReputation(db, owner.address);
+  assert.equal(cold.agents[0].hasHistory, false);
+
+  const o = ops.proposeOrder(db, owner, { agentId: agent.id, serviceId: svc.id, amount: 500, task: "Clean Q3 CSV" }, T0 + 100);
+  assert.ok(o.ok);
+  assert.ok(ops.actOnOrder(db, owner, o.data.id, "fund", {}, T0 + 200).ok);
+  assert.ok(ops.actOnOrder(db, vendor, o.data.id, "accept", {}, T0 + 300).ok);
+  assert.ok(ops.actOnOrder(db, vendor, o.data.id, "submit", { name: "q3.txt", text: "Clean output delivered" }, T0 + 400).ok);
+  assert.ok(ops.actOnOrder(db, owner, o.data.id, "release", {}, T0 + 500).ok);
+
+  const warm = computeContextualReputation(db, owner.address);
+  assert.equal(warm.agents[0].hasHistory, true);
+  assert.equal(warm.agents[0].totalSettledVolume, 500);
+  assert.equal(warm.agents[0].categories[0].verifiedDeliveries, 1);
+  assert.equal(warm.vendors[0].categories[0].verifiedDeliveries, 1);
+});
+
+test("W3C VC 2.0 export builds did:pkh envelope from signed EIP-712 v2 capsule", async () => {
+  const { agent } = await setupScenario();
+  assert.ok(agent.capsule);
+  const vc = capsuleToW3CVC(agent.capsule);
+  assert.equal(vc["@context"][0], "https://www.w3.org/ns/credentials/v2");
+  assert.ok(vc.issuer.startsWith("did:pkh:eip155:84532:"));
+  assert.equal(vc.proof.proofValue, agent.capsule.signature);
 });

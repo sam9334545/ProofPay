@@ -15,6 +15,7 @@ import { LineageMap } from "@/components/dashboard/lineage-map";
 import { OrdersPanel } from "@/components/dashboard/orders-panel";
 import { SpendReview } from "@/components/dashboard/spend-review";
 import { TimeMachinePanel } from "@/components/dashboard/time-machine";
+import { ReputationPanel } from "@/components/dashboard/reputation-panel";
 import { VoiceAgent } from "@/components/dashboard/voice-agent";
 import { GuardianBot } from "@/components/guardian-bot";
 import { ProfileMenu } from "@/components/profile-menu";
@@ -24,7 +25,7 @@ import { api } from "@/lib/market-client";
 import { isFinal, STATUS_LABEL, type Account, type Order, type Service } from "@/lib/market";
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
-type Tab = "agents" | "market" | "orders" | "review" | "activity" | "timemachine" | "immune" | "datasets";
+type Tab = "agents" | "market" | "orders" | "review" | "activity" | "reputation" | "timemachine" | "immune" | "datasets";
 type KillState = { paused: boolean; at: number | null; reason: string | null; activeAgentsCount: number; revokedAgentsCount: number };
 type ContractInfo = { network: string; deployed: boolean; rpcReachable: boolean; addresses: Record<string, string | null> };
 
@@ -139,6 +140,22 @@ export function Dashboard() {
     else setNotice(r.error);
   };
 
+  const suspend = async (id: string) => {
+    const r = await api<{ agents: Agent[] }>("/api/market/agents", { method: "PATCH", body: { id, action: "suspend", reason: "Owner temporary pause" } });
+    if (r.ok) {
+      setAgents(r.data.agents);
+      setToast("Agent paused temporarily. Resume anytime.");
+    } else setNotice(r.error);
+  };
+
+  const resumeAgent = async (id: string) => {
+    const r = await api<{ agents: Agent[] }>("/api/market/agents", { method: "PATCH", body: { id, action: "resume" } });
+    if (r.ok) {
+      setAgents(r.data.agents);
+      setToast("Agent resumed.");
+    } else setNotice(r.error);
+  };
+
   const reset = async () => {
     const r = await api<{ agents: Agent[] }>("/api/market/agents", { method: "DELETE" });
     if (r.ok) setAgents([]);
@@ -191,6 +208,7 @@ export function Dashboard() {
     { id: "market", label: "Marketplace", n: services.length },
     { id: "orders", label: "Orders", n: openCount },
     { id: "review", label: "Spend review", n: 0 },
+    { id: "reputation", label: "Reputation", n: 0 },
     { id: "activity", label: "Activity", n: 0 },
     { id: "timemachine", label: "Time Machine", n: 0 },
     { id: "immune", label: "Immune (SIM)", n: 0 },
@@ -407,7 +425,15 @@ export function Dashboard() {
                 <LineageMap agents={agents} orders={orders} now={now} onRevoke={(id) => void revoke(id)} onHelper={(id) => setForm({ open: true, parentId: id })} onSign={(id) => setSigning(agents.find((a) => a.id === id) ?? null)} />
               )}
               {agents.length > 0 && view === "list" && (
-                <AgentTree agents={agents} now={now} onHelper={(id) => setForm({ open: true, parentId: id })} onRevoke={(id) => void revoke(id)} onSign={(id) => setSigning(agents.find((a) => a.id === id) ?? null)} />
+                <AgentTree
+                  agents={agents}
+                  now={now}
+                  onHelper={(id) => setForm({ open: true, parentId: id })}
+                  onRevoke={(id) => void revoke(id)}
+                  onSuspend={(id) => void suspend(id)}
+                  onResume={(id) => void resumeAgent(id)}
+                  onSign={(id) => setSigning(agents.find((a) => a.id === id) ?? null)}
+                />
               )}
               {orders.length > 0 && (
                 <section aria-label="Recent activity" className="sketch-card sketch-card-sm bg-paper-raised p-5">
@@ -449,6 +475,8 @@ export function Dashboard() {
           )}
 
           {tab === "review" && <SpendReview now={now} refreshKey={tick} />}
+
+          {tab === "reputation" && <ReputationPanel refreshKey={tick} onOpenOrder={(id) => { setOpenOrder(id); setTab("orders"); }} />}
 
           {tab === "orders" && <OrdersPanel orders={orders} now={now} openId={openOrder} onOpen={setOpenOrder} onChange={upsertOrder} />}
 

@@ -349,3 +349,41 @@ export function plainSummary(f: Pick<CapsuleFields, "name" | "budget" | "expires
       : " It can hire helpers, but their limits can only be smaller.";
   return `${f.name} may spend up to ${money} on ${categoryLabel} until ${until}.${rules.length ? ` Rules: ${rules.join(", ")}.` : ""}${deleg} It cannot buy anything else.`;
 }
+
+/**
+ * Exports a signed Mission Capsule as a W3C Verifiable Credential 2.0-compatible JSON envelope
+ * with did:pkh issuer and EIP-712 proof metadata (design-compatible representation per SKILL §7.5).
+ */
+export function capsuleToW3CVC(c: StoredCapsule, chainId = CHAIN_ID) {
+  let doc: Record<string, unknown> = {};
+  try {
+    doc = JSON.parse(c.json) as Record<string, unknown>;
+  } catch {
+    doc = {};
+  }
+  const owner = c.signer.toLowerCase();
+  const didOwner = `did:pkh:eip155:${chainId}:${owner}`;
+  return {
+    "@context": ["https://www.w3.org/ns/credentials/v2"],
+    id: `urn:proofpay:capsule:${c.hash}`,
+    type: ["VerifiableCredential", "ProofPayMissionCapsule"],
+    issuer: didOwner,
+    validFrom: new Date(c.signedAt).toISOString(),
+    ...(typeof doc.expiresAt === "number" ? { validUntil: new Date(doc.expiresAt * 1000).toISOString() } : {}),
+    credentialSubject: {
+      id: c.agentWallet ? `did:pkh:eip155:${chainId}:${c.agentWallet.toLowerCase()}` : undefined,
+      schema: isLegacyCapsule(c) ? SCHEMA : SCHEMA_V2,
+      ...doc,
+    },
+    proof: {
+      type: "Eip712Signature2024",
+      created: new Date(c.signedAt).toISOString(),
+      proofPurpose: "assertionMethod",
+      verificationMethod: `${didOwner}#eip155`,
+      eip712Domain: c.version === "2" || c.verifyingContract ? domainV2(c.verifyingContract) : DOMAIN,
+      capsuleHash: c.hash,
+      nonce: c.nonce,
+      proofValue: c.signature,
+    },
+  };
+}

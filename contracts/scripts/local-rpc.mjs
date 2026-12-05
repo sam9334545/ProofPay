@@ -94,6 +94,7 @@ const agentReg = await deployLocal("AgentRegistry");
 const reg = await deployLocal("MissionRegistry", [agentReg.address]);
 const esc = await deployLocal("ProofPayEscrow", [usd.address, reg.address, agentReg.address, guardianSigner]);
 const log = await deployLocal("AnchorLog");
+const rep = await deployLocal("ReputationRegistry");
 await execLocal(deployer, reg.address, encodeFunctionData({ abi: reg.abi, functionName: "setEscrow", args: [esc.address] }));
 
 const deployment = {
@@ -109,6 +110,7 @@ const deployment = {
   MissionRegistry: reg.address,
   ProofPayEscrow: esc.address,
   AnchorLog: log.address,
+  ReputationRegistry: rep.address,
 };
 mkdirSync(join(root, "deployments"), { recursive: true });
 writeFileSync(join(root, "deployments", "local-evm.json"), JSON.stringify(deployment, null, 2));
