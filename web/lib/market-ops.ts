@@ -1,0 +1,945 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { ANCHOR_CHAIN_ID, type Anchor } from "@/lib/anchor";
+import { capsuleHash, capsuleJson, newNonce, plainSummary, typedDataFor, typedDataWithHash, verifyCapsule, type StoredCapsule, type WireTypedData } from "@/lib/capsule";
+import {
+  CATEGORIES,
+  CURRENCY,
+  categoryLabel,
+  money,
+  MAX_AGENTS,
+  MAX_BUDGET,
+  cleanText,
+  createAgent,
+  isCategory,
+  isLive,
+  remaining,
+  revokeCascade,
+  type Agent,
+  type Category,
+  type Draft,
+} from "@/lib/agents";
+import type { Role, Session } from "@/lib/auth";
+import {
+  ACCEPT_WINDOW,
+  HOUR,
+  LOCKED,
+  capsuleFields,
+  MAX_DELIVERABLE_CHARS,
+  checkDeliverable,
+  guardianCheck,
+  isFinal,
+  canonical,
+  makeEvent,
+  mandateOf,
+  sha256,
+  verifyChain,
+  type Account,
+  type Criteria,
+  type EventRec,
+  type Order,
+  type OrderStatus,
+  type Service,
+} from "@/lib/market";
+import { linkToLedger, rebuildLedger, verifyEventsSync, verifyLedger } from "@/lib/hashchain-sync";
+import { allCategories, categoryStats, digest, normaliseQuery, opportunities, position, topSearches } from "@/lib/insights";
+import { searchServices, SORTS, type Badge, type Params, type Sort } from "@/lib/search";
+import type { Db, OwnedAgent, Signal } from "@/lib/market-store";
+import { floorOf, negotiate, type Negotiation } from "@/lib/negotiate";
+
+export type Res<T> = { ok: true; data: T } | { ok: false; status: number; error: string };
+const ok = <T,>(data: T): Res<T> => ({ ok: true, data });
+const fail = (status: number, error: string): Res<never> => ({ ok: false, status, error });
+
+const MAX_ORDERS_PER_OWNER = 60;
+const MAX_SERVICES_PER_VENDOR = 12;
+
+/* ------------------------------------------------------------ legacy cleanup */
+
+/**
+ * Older builds invented data: demo vendors with listings that answered by themselves, a fake buyer, and a made-up
+ * market history. Nothing in the app creates those any more. This removes what is left from an existing store, once.
+ * Orders are never deleted (they are part of the hash-chained record); open ones that depended on a demo
+ * vendor are refunded through the normal path so no money stays locked.
+ */
+export function purgeMock(db: Db, now: number): boolean {
+  const gone = new Set(db.accounts.filter((a) => a.demo).map((a) => a.address));
+  const before = db.accounts.length + db.services.length + db.signals.length + db.agents.length;
+  for (const o of db.orders) {
+    if (!isFinal(o.status) && (gone.has(o.vendor) || gone.has(o.owner))) refund(db, o, "CANCELLED", now, "system", "This order was with a built-in demo account that no longer exists.");
+  }
+  db.accounts = db.accounts.filter((a) => !a.demo);
+  db.services = db.services.filter((x) => !x.demo && !gone.has(x.vendor));
+  db.signals = db.signals.filter((x) => !x.demo);
+  db.agents = db.agents.filter((a) => !gone.has(a.owner));
+  return before !== db.accounts.length + db.services.length + db.signals.length + db.agents.length || gone.size > 0;
+}
+
+/* --------------------------------------------------------------- helpers */
+
+const event = (db: Db, o: Order, type: string, actor: EventRec["actor"], payload: EventRec["payload"], now: number) => {
+  const prev = [...db.events].reverse().find((e) => e.orderId === o.id);
+  const e = makeEvent(prev, o.id, type, actor, payload, now);
+  db.ledger = linkToLedger(e, db.ledger);
+  db.events.push(e);
+  // Record where this order's chain ends, so deleting the newest events cannot go unnoticed.
+  o.headHash = e.hash;
+  o.eventCount = e.seq;
+};
+
+/** Keeps the signal list bounded. */
+function record(db: Db, sig: Signal) {
+  db.signals.push(sig);
+  if (db.signals.length > 6000) db.signals.splice(0, db.signals.length - 6000);
+}
+
+/** Adopts events and orders written before heads and the ledger existed. Returns true if anything changed. */
+export function ensureLedger(db: Db): boolean {
+  let changed = false;
+  if (db.events.some((e) => !e.ghash) || (db.events.length > 0 && !db.ledger)) {
+    db.ledger = rebuildLedger(db.events);
+    changed = true;
+  }
+  for (const o of db.orders) {
+    if (o.headHash && o.eventCount) continue;
+    const mine = db.events.filter((e) => e.orderId === o.id);
+    if (mine.length) {
+      o.headHash = mine[mine.length - 1].hash;
+      o.eventCount = mine.length;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/** Checks the whole record: the global ledger and every order's own chain. Used by tests and the health check. */
+export function verifyAll(db: Db) {
+  const ledger = verifyLedger(db.events, db.ledger);
+  const bad: { orderId: string; reason: string | null }[] = [];
+  for (const o of db.orders) {
+    const mine = db.events.filter((e) => e.orderId === o.id);
+    const r = verifyEventsSync(mine, { headHash: o.headHash ?? null, count: o.eventCount ?? null });
+    if (!r.ok) bad.push({ orderId: o.id, reason: r.reason });
+  }
+  return { ok: ledger.ok && bad.length === 0, ledger, orders: bad };
+};
+
+const ownerAgents = (db: Db, owner: string): Agent[] => db.agents.filter((a) => a.owner === owner);
+const strip = (a: OwnedAgent): Agent => {
+  const { owner: _owner, ...rest } = a;
+  void _owner;
+  return rest;
+};
+
+function refund(db: Db, o: Order, status: OrderStatus, now: number, actor: EventRec["actor"], why: string) {
+  const agent = db.agents.find((a) => a.id === o.agentId && a.owner === o.owner);
+  if (agent) agent.spent = Math.max(0, (agent.spent ?? 0) - o.amount);
+  o.status = status;
+  o.closedAt = now;
+  if (why) o.reason = why;
+  event(db, o, status === "EXPIRED" ? "EXPIRED_REFUNDED" : "REFUNDED", actor, { amount: o.amount, reasonSha256: why ? sha256(why) : null }, now);
+}
+
+/** Time-based rules, applied whenever data is read: orders nobody answered or delivered expire and refund. */
+export function advance(db: Db, now: number): boolean {
+  let changed = false;
+  for (const n of db.negotiations) {
+    if ((n.status === "AGREED" || n.status === "ESCALATED" || n.status === "QUESTIONS") && now > n.expiresAt) {
+      n.status = "EXPIRED";
+      changed = true;
+    }
+  }
+  for (const o of db.orders) {
+    if (isFinal(o.status)) continue;
+    if (o.status === "PENDING" && o.acceptBy && now > o.acceptBy) {
+      refund(db, o, "EXPIRED", now, "system", "The vendor did not answer in time.");
+      changed = true;
+    } else if ((o.status === "ACCEPTED" || o.status === "REJECTED") && o.deliverBy && now > o.deliverBy) {
+      refund(db, o, "EXPIRED", now, "system", "The vendor did not deliver in time.");
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/* -------------------------------------------------------------- accounts */
+
+export const getAccount = (db: Db, s: Session) => db.accounts.find((a) => a.address === s.address && a.role === s.role) ?? null;
+
+export function createAccount(db: Db, s: Session, input: { org?: string; contact?: string; gst?: string; category?: string }, now: number): Res<Account> {
+  if (getAccount(db, s)) return fail(409, "You already have an account.");
+  const org = cleanText(input.org ?? "", 60);
+  const contact = cleanText(input.contact ?? "", 60);
+  if (!org || !contact) return fail(400, "Please fill in your business name and your name.");
+  const gst = cleanText(input.gst ?? "", 15).toUpperCase();
+  const account: Account = {
+    address: s.address,
+    role: s.role,
+    org,
+    contact,
+    ...(gst ? { gst } : {}),
+    ...(s.role === "vendor" && isCategory(input.category) ? { category: input.category } : {}),
+    createdAt: now,
+  };
+  db.accounts.push(account);
+  return ok(account);
+}
+
+/* ---------------------------------------------------------------- agents */
+
+export const listAgents = (db: Db, owner: string) => ownerAgents(db, owner);
+
+export function addAgent(db: Db, owner: string, draft: Draft, via: Agent["via"], now: number): Res<Agent> {
+  const res = createAgent(ownerAgents(db, owner), draft, via, now);
+  if ("error" in res) return fail(400, res.error);
+  db.agents.push({ ...res.agent, owner });
+  return ok(res.agent);
+}
+
+export function revokeAgent(db: Db, owner: string, id: string): Res<Agent[]> {
+  const mine = ownerAgents(db, owner);
+  if (!mine.some((a) => a.id === id)) return fail(404, "Agent not found.");
+  const next = revokeCascade(mine, id);
+  for (const a of next) {
+    const stored = db.agents.find((x) => x.id === a.id && x.owner === owner);
+    if (stored) stored.status = a.status;
+  }
+  // Kill switch: an agent that is switched off cannot have deals waiting.
+  const off = new Set(db.agents.filter((a) => a.owner === owner && a.status !== "active").map((a) => a.id));
+  for (const n of db.negotiations) if (n.owner === owner && off.has(n.agentId) && (n.status === "AGREED" || n.status === "ESCALATED" || n.status === "QUESTIONS")) n.status = "CANCELLED";
+  return ok(ownerAgents(db, owner));
+}
+
+export function resetAgents(db: Db, owner: string): Res<Agent[]> {
+  const open = db.orders.some((o) => o.owner === owner && LOCKED.includes(o.status));
+  if (open) return fail(409, "Finish or cancel your open orders first.");
+  db.agents = db.agents.filter((a) => a.owner !== owner);
+  return ok([]);
+}
+
+/** One-time move of agents that were saved in the browser before the server kept them. */
+export function importAgents(db: Db, owner: string, raw: unknown, now: number): Res<Agent[]> {
+  if (ownerAgents(db, owner).length > 0 || !Array.isArray(raw)) return ok(ownerAgents(db, owner));
+  const clean: OwnedAgent[] = [];
+  for (const r of raw.slice(0, MAX_AGENTS)) {
+    const a = r as Partial<Agent>;
+    if (!a || typeof a.id !== "string" || !isCategory(a.category) || typeof a.budget !== "number") continue;
+    clean.push({
+      id: a.id.slice(0, 40),
+      name: cleanText(String(a.name ?? "Agent"), 30) || "Agent",
+      parentId: typeof a.parentId === "string" ? a.parentId.slice(0, 40) : null,
+      task: cleanText(String(a.task ?? ""), 120),
+      category: a.category,
+      budget: Math.min(MAX_BUDGET, Math.max(0, a.budget)),
+      spent: 0,
+      expiresAt: typeof a.expiresAt === "number" ? a.expiresAt : now,
+      status: a.status === "revoked" ? "revoked" : "active",
+      via: a.via === "voice" ? "voice" : "manual",
+      createdAt: typeof a.createdAt === "number" ? a.createdAt : now,
+      owner,
+    });
+  }
+  const ids = new Set(clean.map((a) => a.id));
+  for (const a of clean) if (a.parentId && !ids.has(a.parentId)) a.parentId = null;
+  db.agents.push(...clean);
+  return ok(ownerAgents(db, owner));
+}
+
+/* -------------------------------------------------------------- services */
+
+export const listServices = (db: Db, filter: { category?: string; vendor?: string }) =>
+  db.services.filter((s) => (!filter.category || s.category === filter.category) && (!filter.vendor || s.vendor === filter.vendor));
+
+export function saveService(
+  db: Db,
+  vendor: Account,
+  input: { id?: string; title?: string; description?: string; category?: string; price?: number; turnaroundHours?: number; active?: boolean; floorPrice?: number | null; autoNegotiate?: boolean; questions?: unknown },
+  now: number
+): Res<Service> {
+  const title = cleanText(input.title ?? "", 60);
+  const description = cleanText(input.description ?? "", 300);
+  if (title.length < 3) return fail(400, "Give the service a name (at least 3 letters).");
+  if (!isCategory(input.category) || !CATEGORIES.some((c) => c.id === input.category)) return fail(400, "Pick a category.");
+  const price = Number(input.price);
+  if (!Number.isFinite(price) || price <= 0 || price > MAX_BUDGET) return fail(400, "Enter a price above zero.");
+  const turnaroundHours = Math.round(Number(input.turnaroundHours));
+  if (!Number.isFinite(turnaroundHours) || turnaroundHours < 1 || turnaroundHours > 168) return fail(400, "Turnaround must be 1 to 168 hours.");
+  const active = input.active !== false;
+  // The floor is private and may not exceed the asking price. Empty means "not negotiable".
+  const rawFloor = input.floorPrice === null || input.floorPrice === undefined || (input.floorPrice as unknown) === "" ? undefined : Number(input.floorPrice);
+  if (rawFloor !== undefined && (!Number.isFinite(rawFloor) || rawFloor <= 0 || rawFloor > price)) return fail(400, "The lowest price you will take must be above zero and not above your asking price.");
+  const floorPrice = rawFloor === undefined ? undefined : Math.round(rawFloor * 100) / 100;
+  const autoNegotiate = input.autoNegotiate !== false;
+  const questions = (Array.isArray(input.questions) ? input.questions : []).map((q) => cleanText(String(q ?? ""), 100)).filter((q) => q.length >= 5).slice(0, 2);
+
+  if (input.id) {
+    const existing = db.services.find((s) => s.id === input.id && s.vendor === vendor.address);
+    if (!existing) return fail(404, "Service not found.");
+    Object.assign(existing, { title, description, category: input.category as Category, price: Math.round(price * 100) / 100, turnaroundHours, active, floorPrice, autoNegotiate, questions });
+    return ok(existing);
+  }
+  if (db.services.filter((s) => s.vendor === vendor.address).length >= MAX_SERVICES_PER_VENDOR) return fail(409, "That is the most services this demo holds.");
+  const svc: Service = { id: `sv_${randomUUID().slice(0, 8)}`, vendor: vendor.address, vendorName: vendor.org, title, description, category: input.category as Category, price: Math.round(price * 100) / 100, turnaroundHours, active, createdAt: now, ...(floorPrice !== undefined ? { floorPrice, autoNegotiate } : {}), ...(questions.length ? { questions } : {}) };
+  db.services.push(svc);
+  return ok(svc);
+}
+
+/* ---------------------------------------------------------------- orders */
+
+const FORMATS = ["any", "csv", "json", "txt"] as const;
+
+function parseCriteria(raw: unknown): Criteria {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Partial<Criteria>;
+  const format = FORMATS.find((f) => f === r.format) ?? "any";
+  const minChars = Math.min(100_000, Math.max(0, Math.round(Number(r.minChars) || 0)));
+  return { format, minChars, notes: cleanText(String(r.notes ?? ""), 200) };
+}
+
+function newOrder(db: Db, owner: Account, agent: Agent, svc: Service, amount: number, task: string, criteria: Criteria, now: number, negotiation?: { id: string; floor: number }): Order {
+  const left = remaining(ownerAgents(db, owner.address), agent);
+  const verdict = guardianCheck({ agent, owner: owner.address, left, service: svc, amount, now, floor: negotiation?.floor });
+  const order: Order = {
+    id: `or_${randomUUID().slice(0, 10)}`,
+    owner: owner.address,
+    ownerOrg: owner.org,
+    agentId: agent.id,
+    agentName: agent.name,
+    vendor: svc.vendor,
+    vendorName: svc.vendorName,
+    serviceId: svc.id,
+    serviceTitle: svc.title,
+    category: svc.category,
+    task,
+    amount: Math.round(amount * 100) / 100,
+    criteria,
+    status: verdict.decision === "BLOCK" ? "BLOCKED" : "PROPOSED",
+    verdict,
+    mandate: mandateOf(agent, owner.address, left),
+    createdAt: now,
+    revisions: 0,
+    ...(negotiation ? { negotiation } : {}),
+  };
+  db.orders.push(order);
+  // The market learns what people want. Personal details never feed it.
+  record(db, { at: now, type: "demand", category: svc.category, amount: order.amount, format: criteria.format, minChars: criteria.minChars });
+  event(db, order, "GUARDIAN_DECISION", "guardian", { decision: verdict.decision, failedChecks: verdict.checks.filter((c) => !c.ok).map((c) => c.id).join("|") || null, amount: order.amount }, now);
+  return order;
+}
+
+export function proposeOrder(db: Db, s: Session, input: { agentId?: string; serviceId?: string; amount?: number; task?: string; criteria?: unknown; negotiationId?: string }, now: number): Res<Order> {
+  const owner = getAccount(db, s);
+  if (!owner) return fail(403, "Create your owner account first.");
+  const agent = ownerAgents(db, s.address).find((a) => a.id === input.agentId);
+  const svc = db.services.find((x) => x.id === input.serviceId);
+  if (!agent) return fail(404, "Pick one of your agents.");
+  if (!svc) return fail(404, "That service no longer exists.");
+  if (db.orders.filter((o) => o.owner === s.address).length >= MAX_ORDERS_PER_OWNER) return fail(409, "That is the most orders this demo holds.");
+  const task = cleanText(input.task ?? "", 200) || cleanText(svc.title, 200);
+  if (input.negotiationId) {
+    // The price comes from the stored deal, never from the request.
+    const neg = db.negotiations.find((n) => n.id === input.negotiationId && n.owner === s.address);
+    if (!neg) return fail(404, "That negotiation was not found.");
+    if (neg.status !== "AGREED" || !neg.chosen) return fail(409, "That negotiation has no agreed deal to order.");
+    if (now > neg.expiresAt) return fail(409, "That deal has expired. Negotiate again.");
+    if (neg.agentId !== agent.id || neg.chosen.serviceId !== svc.id) return fail(409, "This order does not match the agreed deal.");
+    if (svc.floorPrice === undefined || neg.chosen.price < svc.floorPrice) return fail(409, "The vendor's terms changed. Negotiate again.");
+    const order = newOrder(db, owner, agent, svc, neg.chosen.price, task, parseCriteria(input.criteria), now, { id: neg.id, floor: neg.chosen.price });
+    neg.status = "ORDERED";
+    neg.orderId = order.id;
+    event(db, order, "NEGOTIATION_AGREED", "system", { negotiation: neg.id, transcript: neg.chosen.transcriptHash, price: neg.chosen.price, asked: svc.price }, now);
+    return ok(order);
+  }
+  return ok(newOrder(db, owner, agent, svc, Number(input.amount), task, parseCriteria(input.criteria), now));
+}
+
+const mine = (o: Order, s: Session) => (s.role === "owner" ? o.owner === s.address : o.vendor === s.address);
+
+function find(db: Db, s: Session, id: string): Order | null {
+  const o = db.orders.find((x) => x.id === id);
+  if (!o || !mine(o, s)) return null;
+  // Vendors never see a purchase that was blocked or not yet funded.
+  if (s.role === "vendor" && (o.status === "BLOCKED" || o.status === "PROPOSED" || (o.status === "CANCELLED" && !o.fundedAt))) return null;
+  return o;
+}
+
+export type Action = "fund" | "cancel" | "accept" | "decline" | "submit" | "release" | "reject";
+
+export function actOnOrder(db: Db, s: Session, id: string, action: Action, body: { reason?: string; name?: string; text?: string; confirm?: boolean }, now: number): Res<Order> {
+  const o = find(db, s, id);
+  if (!o) return fail(404, "Order not found.");
+  const ownerOnly: Action[] = ["fund", "cancel", "release", "reject"];
+  if (ownerOnly.includes(action) !== (s.role === "owner")) return fail(403, "That action is for the other side of the order.");
+  const reason = cleanText(body.reason ?? "", 200);
+
+  switch (action) {
+    case "fund": {
+      if (o.status !== "PROPOSED") return fail(409, "This order is not waiting to be funded.");
+      const agent = db.agents.find((a) => a.id === o.agentId && a.owner === o.owner);
+      const svc = db.services.find((x) => x.id === o.serviceId);
+      if (!agent || !svc) return fail(404, "The agent or service is gone.");
+      const left = remaining(ownerAgents(db, o.owner), agent);
+      const verdict = guardianCheck({ agent, owner: o.owner, left, service: svc, amount: o.amount, now, floor: o.negotiation?.floor });
+      o.verdict = verdict;
+      if (verdict.decision === "BLOCK") {
+        o.status = "BLOCKED";
+        event(db, o, "GUARDIAN_DECISION", "guardian", { decision: "BLOCK", failedChecks: verdict.checks.filter((c) => !c.ok).map((c) => c.id).join("|"), at: "funding" }, now);
+        return fail(409, verdict.reasons[0] ?? "Blocked by the Guardian.");
+      }
+      if (verdict.decision === "REVIEW" && !body.confirm) return fail(409, `${verdict.reasons[0]} Confirm to go ahead.`);
+      agent.spent = (agent.spent ?? 0) + o.amount;
+      o.mandate = mandateOf(agent, o.owner, left);
+      o.status = "PENDING";
+      o.fundedAt = now;
+      o.acceptBy = now + ACCEPT_WINDOW;
+      event(db, o, "ESCROW_FUNDED", "owner", { amount: o.amount, ...(verdict.decision === "REVIEW" ? { approvedByOwner: true } : {}) }, now);
+      return ok(o);
+    }
+    case "cancel": {
+      if (o.status === "PROPOSED") {
+        o.status = "CANCELLED";
+        o.closedAt = now;
+        event(db, o, "CANCELLED", "owner", {}, now);
+        return ok(o);
+      }
+      if (o.status === "PENDING") {
+        refund(db, o, "CANCELLED", now, "owner", reason || "Cancelled by the owner.");
+        return ok(o);
+      }
+      return fail(409, "You can only cancel before the vendor accepts.");
+    }
+    case "accept": {
+      if (o.status !== "PENDING") return fail(409, "This request is not waiting for an answer.");
+      const svc = db.services.find((x) => x.id === o.serviceId);
+      o.status = "ACCEPTED";
+      o.acceptedAt = now;
+      o.deliverBy = now + (svc?.turnaroundHours ?? 24) * HOUR;
+      event(db, o, "VENDOR_ACCEPTED", "vendor", {}, now);
+      return ok(o);
+    }
+    case "decline": {
+      if (!["PENDING", "ACCEPTED", "REJECTED"].includes(o.status)) return fail(409, "This order cannot be declined now.");
+      if (!reason) return fail(400, "Please give a reason.");
+      refund(db, o, "DECLINED", now, "vendor", reason);
+      return ok(o);
+    }
+    case "submit": {
+      if (o.status !== "ACCEPTED" && o.status !== "REJECTED") return fail(409, "You can deliver once you have accepted the request.");
+      const text = String(body.text ?? "");
+      if (text.length > MAX_DELIVERABLE_CHARS) return fail(413, "That file is too large for this demo (200 KB).");
+      const name = cleanText(body.name ?? "delivery.txt", 80) || "delivery.txt";
+      const checks = checkDeliverable(name, text, o.criteria);
+      if (!checks.find((c) => c.id === "NOT_EMPTY")?.ok) return fail(400, "The delivery is empty.");
+      o.deliverable = { name, size: text.length, sha256: sha256(text), text, submittedAt: now, checks };
+      o.submittedAt = now;
+      o.status = "SUBMITTED";
+      event(db, o, "DELIVERED", "vendor", { sha256: o.deliverable.sha256, size: text.length, passed: checks.every((c) => c.ok) }, now);
+      return ok(o);
+    }
+    case "release": {
+      if (o.status !== "SUBMITTED") return fail(409, "There is nothing delivered to pay for yet.");
+      o.status = "RELEASED";
+      o.closedAt = now;
+      event(db, o, "PAYMENT_RELEASED", "owner", { amount: o.amount, deliverable: o.deliverable?.sha256 ?? null }, now);
+      record(db, { at: now, type: "paid", category: o.category, amount: o.amount, vendor: o.vendor });
+      return ok(o);
+    }
+    case "reject": {
+      if (o.status !== "SUBMITTED") return fail(409, "There is nothing delivered to reject.");
+      if (!reason) return fail(400, "Please tell the vendor why.");
+      if (o.revisions < 1) {
+        o.revisions += 1;
+        o.status = "REJECTED";
+        o.reason = reason;
+        const svc = db.services.find((x) => x.id === o.serviceId);
+        o.deliverBy = now + Math.max(12, svc?.turnaroundHours ?? 12) * HOUR;
+        event(db, o, "DELIVERY_REJECTED", "owner", { reasonSha256: sha256(reason) }, now);
+      } else {
+        refund(db, o, "REFUNDED", now, "owner", reason);
+      }
+      return ok(o);
+    }
+  }
+}
+
+export function listOrders(db: Db, s: Session): Order[] {
+  return db.orders
+    .filter((o) => mine(o, s) && !(s.role === "vendor" && find(db, s, o.id) === null))
+    .sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export function orderDetail(db: Db, s: Session, id: string): Res<{ order: Order; events: EventRec[]; chainOk: boolean; head: { hash: string | null; count: number } }> {
+  const o = find(db, s, id);
+  if (!o) return fail(404, "Order not found.");
+  const events = db.events.filter((e) => e.orderId === o.id);
+  return ok({ order: o, events, chainOk: verifyChain(events, { headHash: o.headHash ?? null, count: o.eventCount ?? null }), head: { hash: o.headHash ?? null, count: o.eventCount ?? events.length } });
+}
+
+/* -------------------------------------------------------- vendor extras */
+
+export function vendorStats(db: Db, vendor: string) {
+  const orders = db.orders.filter((o) => o.vendor === vendor && o.fundedAt);
+  const sum = (list: Order[]) => list.reduce((n, o) => n + o.amount, 0);
+  const received = orders.length;
+  const answered = orders.filter((o) => o.acceptedAt || o.status === "DECLINED");
+  const accepted = orders.filter((o) => o.acceptedAt);
+  const times = accepted.map((o) => (o.acceptedAt as number) - (o.fundedAt as number));
+  const byCategory: Record<string, { paid: number; rejected: number }> = {};
+  for (const o of orders) {
+    const c = (byCategory[o.category] ??= { paid: 0, rejected: 0 });
+    if (o.status === "RELEASED") c.paid += 1;
+    if (o.revisions > 0 || o.status === "REFUNDED") c.rejected += 1;
+  }
+  return {
+    locked: sum(orders.filter((o) => LOCKED.includes(o.status))),
+    paid: sum(orders.filter((o) => o.status === "RELEASED")),
+    received,
+    answered: answered.length,
+    acceptanceRate: answered.length ? Math.round((accepted.length / answered.length) * 100) : null,
+    avgResponseMs: times.length ? Math.round(times.reduce((a, b) => a + b, 0) / times.length) : null,
+    completed: orders.filter((o) => o.status === "RELEASED").length,
+    byCategory,
+  };
+}
+
+/* ------------------------------------------------------------ signed limits */
+
+const SIG = /^0x[0-9a-fA-F]{130}$/;
+
+const parentHashOf = (db: Db, agent: OwnedAgent): string | null | "missing" => {
+  if (!agent.parentId) return null;
+  const parent = db.agents.find((a) => a.id === agent.parentId && a.owner === agent.owner);
+  return parent?.capsule?.hash ?? "missing";
+};
+
+/** Step 1 of signing: the exact typed data the owner's wallet will be asked to sign. */
+export function signingRequest(db: Db, s: Session, id: string, now: number): Res<{ agentId: string; nonce: string; typedData: WireTypedData; summary: string }> {
+  void now;
+  const agent = db.agents.find((a) => a.id === id && a.owner === s.address);
+  if (!agent) return fail(404, "Agent not found.");
+  if (agent.status !== "active") return fail(409, "This agent was revoked, so there is nothing to sign.");
+  if (agent.capsule) return fail(409, "This agent's limits are already signed.");
+  const parentHash = parentHashOf(db, agent);
+  if (parentHash === "missing") return fail(409, "Sign the parent agent first. A helper can only be signed after its parent.");
+  const nonce = newNonce();
+  agent.pendingNonce = nonce;
+  const fields = { ...capsuleFields(agent, s.address), parentHash };
+  return ok({ agentId: agent.id, nonce, typedData: typedDataFor(fields, nonce), summary: plainSummary(fields, categoryLabel(agent.category), `${money(agent.budget)} ${CURRENCY}`) });
+}
+
+/** Step 2: check the signature really comes from the owner's wallet over exactly those limits, then record it. */
+export async function submitSignature(db: Db, s: Session, id: string, signature: string, now: number): Promise<Res<Agent>> {
+  const agent = db.agents.find((a) => a.id === id && a.owner === s.address);
+  if (!agent) return fail(404, "Agent not found.");
+  if (agent.capsule) return fail(409, "This agent's limits are already signed.");
+  if (!agent.pendingNonce) return fail(409, "Ask for the signing request first.");
+  if (!SIG.test(signature)) return fail(400, "That is not a valid signature.");
+  const parentHash = parentHashOf(db, agent);
+  if (parentHash === "missing") return fail(409, "Sign the parent agent first.");
+  const fields = { ...capsuleFields(agent, s.address), parentHash };
+  const json = capsuleJson(fields, agent.pendingNonce);
+  const stored: StoredCapsule = { json, hash: capsuleHash(json), signature, signer: s.address.toLowerCase(), nonce: agent.pendingNonce, signedAt: now, parentHash };
+  const check = await verifyCapsule(fields, stored);
+  if (!check.ok) return fail(400, check.reason ?? "The signature does not match.");
+  agent.capsule = stored;
+  delete agent.pendingNonce;
+  return ok(agent);
+}
+
+export const roleOk = (s: Session, role: Role) => s.role === role;
+export { strip as stripOwner, isLive };
+
+/* ---------------------------------------------------------------- profile */
+
+export function updateAccount(db: Db, s: Session, input: { org?: string; contact?: string; gst?: string; category?: string }): Res<Account> {
+  const acc = getAccount(db, s);
+  if (!acc) return fail(404, "Account not found.");
+  const org = cleanText(input.org ?? "", 60);
+  const contact = cleanText(input.contact ?? "", 60);
+  if (!org || !contact) return fail(400, "Please fill in your business name and your name.");
+  const gst = cleanText(input.gst ?? "", 15).toUpperCase();
+  acc.org = org;
+  acc.contact = contact;
+  if (gst) acc.gst = gst;
+  else delete acc.gst;
+  if (s.role === "vendor") {
+    if (isCategory(input.category)) acc.category = input.category;
+    // Listings show the vendor's current name.
+    for (const svc of db.services) if (svc.vendor === acc.address) svc.vendorName = org;
+  }
+  return ok(acc);
+}
+
+/** Removes one side of a wallet's account. Finished orders stay as the other party's record. */
+export function deleteAccount(db: Db, s: Session): Res<{ deleted: true }> {
+  const acc = getAccount(db, s);
+  if (!acc) return fail(404, "Account not found.");
+  const open = db.orders.some((o) => (s.role === "owner" ? o.owner === s.address : o.vendor === s.address) && LOCKED.includes(o.status));
+  if (open) return fail(409, "You still have orders with money in escrow. Finish or cancel them first.");
+  if (s.role === "owner") db.agents = db.agents.filter((a) => a.owner !== s.address);
+  else db.services = db.services.filter((x) => x.vendor !== s.address);
+  db.accounts = db.accounts.filter((a) => !(a.address === s.address && a.role === s.role));
+  return ok({ deleted: true });
+}
+
+export function exportData(db: Db, s: Session, now: number) {
+  const orders = listOrders(db, s);
+  const ids = new Set(orders.map((o) => o.id));
+  return {
+    exportedAt: new Date(now).toISOString(),
+    note: "DemoUSD only. Nothing here is real money.",
+    role: s.role,
+    wallet: s.address,
+    account: getAccount(db, s),
+    agents: s.role === "owner" ? ownerAgents(db, s.address) : [],
+    services: s.role === "vendor" ? db.services.filter((x) => x.vendor === s.address) : [],
+    orders,
+    events: db.events.filter((e) => ids.has(e.orderId)),
+  };
+}
+
+/* --------------------------------------------------------------- activity */
+
+export type ActivityItem = { orderId: string; orderTitle: string; counterparty: string; amount: number; status: OrderStatus; event: EventRec };
+
+/** Every event across all of this user's orders, newest first. */
+export function activityFeed(db: Db, s: Session, limit = 80): ActivityItem[] {
+  const orders = listOrders(db, s);
+  const byId = new Map(orders.map((o) => [o.id, o]));
+  return db.events
+    .filter((e) => byId.has(e.orderId))
+    .map((e) => {
+      const o = byId.get(e.orderId) as Order;
+      return { orderId: o.id, orderTitle: o.serviceTitle, counterparty: s.role === "owner" ? o.vendorName : o.ownerOrg, amount: o.amount, status: o.status, event: e };
+    })
+    .sort((a, b) => b.event.at - a.event.at || b.event.seq - a.event.seq)
+    .slice(0, limit);
+}
+
+
+/* ---------------------------------------------------------- verification link */
+
+/** The owner or the vendor can share a public, read-only proof that this order's record was not changed. */
+export function shareOrder(db: Db, s: Session, id: string, action: "create" | "revoke", now: number): Res<{ token: string | null }> {
+  const o = find(db, s, id);
+  if (!o) return fail(404, "Order not found.");
+  if (action === "revoke") {
+    delete o.shareToken;
+    delete o.sharedAt;
+    return ok({ token: null });
+  }
+  if (!o.shareToken) {
+    o.shareToken = randomBytes(16).toString("hex");
+    o.sharedAt = now;
+  }
+  return ok({ token: o.shareToken });
+}
+
+/* ----------------------------------------------------------------- anchoring */
+
+/** Step 1: check the record is sound and decide what would be written. Nothing is sent here. */
+export function anchorPlan(db: Db, s: Session, id: string): Res<{ orderId: string; headHash: string; count: number; alreadyDone: Anchor | null }> {
+  const o = find(db, s, id);
+  if (!o) return fail(404, "Order not found.");
+  const events = db.events.filter((e) => e.orderId === o.id);
+  if (!o.headHash || !o.eventCount || events.length === 0) return fail(409, "There is no record to anchor yet.");
+  if (!verifyChain(events, { headHash: o.headHash, count: o.eventCount })) return fail(409, "This order's record does not verify, so it will not be anchored.");
+  const last = o.anchors?.at(-1);
+  return ok({ orderId: o.id, headHash: o.headHash, count: o.eventCount, alreadyDone: last && last.headHash === o.headHash ? last : null });
+}
+
+/** Step 2 (after the transaction was sent): remember where it went. */
+export function anchorRecord(db: Db, s: Session, id: string, a: { tx: string; block?: number; headHash: string; count: number }, now: number): Res<Order> {
+  const o = find(db, s, id);
+  if (!o) return fail(404, "Order not found.");
+  (o.anchors ??= []).push({ tx: a.tx, ...(a.block ? { block: a.block } : {}), headHash: a.headHash, count: a.count, at: now, chainId: ANCHOR_CHAIN_ID });
+  if (o.anchors.length > 20) o.anchors = o.anchors.slice(-20);
+  return ok(o);
+}
+
+/** What a stranger holding the link may see: the chain itself, nothing about who is involved. */
+export function publicReceipt(db: Db, token: string) {
+  if (!/^[0-9a-f]{32}$/.test(token)) return null;
+  const o = db.orders.find((x) => x.shareToken === token);
+  if (!o) return null;
+  const events = db.events
+    .filter((e) => e.orderId === o.id)
+    .map(({ seq, orderId, type, actor, at, payload, prevHash, hash }) => ({ seq, orderId, type, actor, at, payload, prevHash, hash }));
+  const agent = db.agents.find((a) => a.id === o.agentId && a.owner === o.owner);
+  const cap = agent?.capsule;
+  // Only the hash of the private task text is shared, never the text itself.
+  const capsule = agent && cap
+    ? { signer: cap.signer, signature: cap.signature, typedData: typedDataWithHash({ owner: o.owner, id: agent.id, name: agent.name, category: agent.category, budget: agent.budget, expiresAt: agent.expiresAt, parentHash: cap.parentHash }, cap.nonce, cap.hash) }
+    : null;
+  return {
+    orderId: o.id,
+    status: o.status,
+    category: o.category,
+    amount: o.amount,
+    capsule,
+    anchors: o.anchors ?? [],
+    headHash: o.headHash ?? null,
+    eventCount: o.eventCount ?? events.length,
+    deliverableSha256: o.deliverable?.sha256 ?? null,
+    events,
+  };
+}
+
+
+/* --------------------------------------------------------- search + insights */
+
+/** What a buyer would want to know about a seller at a glance, from real orders only. */
+export function vendorBadges(db: Db): Map<string, Badge> {
+  const out = new Map<string, Badge>();
+  const vendors = new Set(db.services.map((x) => x.vendor));
+  for (const v of vendors) {
+    const st = vendorStats(db, v);
+    out.set(v, { paid: st.completed, acceptancePct: st.acceptanceRate, replyMs: st.avgResponseMs, isNew: st.received === 0 });
+  }
+  return out;
+}
+
+export type SearchInput = { q?: string; category?: string; min?: unknown; max?: unknown; maxHours?: unknown; sort?: string };
+
+const num = (v: unknown) => (v === undefined || v === null || v === "" || !Number.isFinite(Number(v)) || Number(v) < 0 ? undefined : Math.min(Number(v), MAX_BUDGET));
+
+export function parseSearch(input: SearchInput): Params {
+  const q = String(input.q ?? "").slice(0, 80).trim();
+  const sort = SORTS.find((x) => x === input.sort) ?? "relevance";
+  return { q, category: isCategory(input.category) ? input.category : undefined, min: num(input.min), max: num(input.max), maxHours: num(input.maxHours), sort: sort as Sort };
+}
+
+export function searchMarket(db: Db, s: Session, input: SearchInput, now: number) {
+  const p = parseSearch(input);
+  // Owners never see their own listings; sellers see everyone's, with their own marked.
+  const pool = s.role === "owner" ? db.services.filter((x) => x.vendor !== s.address) : db.services;
+  const results = searchServices(pool, vendorBadges(db), p).slice(0, 60).map((r) => ({ ...r, service: publicService(r.service, s.address), mine: r.service.vendor === s.address }));
+  const norm = normaliseQuery(p.q);
+  if (norm.length >= 2) record(db, { at: now, type: "search", category: p.category && isCategory(p.category) ? p.category : results[0]?.service.category, query: norm });
+  const related = results.length === 0 ? CATEGORIES.filter((c) => c.id !== "GENERAL" && db.services.some((x) => x.category === c.id && x.active)).slice(0, 4).map((c) => c.id) : [];
+  return { results, total: results.length, related, params: p, wrote: norm.length >= 2 };
+}
+
+export function marketInsights(db: Db, s: Session, categoryParam: string | undefined, now: number) {
+  const agents: Agent[] = db.agents.map((a) => strip(a));
+  const stats = allCategories(db.signals, db.services, agents, now);
+  const mineServices = db.services.filter((x) => x.vendor === s.address);
+  const account = getAccount(db, s);
+  const main: Category | null = isCategory(categoryParam) ? categoryParam : (mineServices[0]?.category ?? account?.category ?? "DATA_PROCESSING");
+  const focus = categoryStats(db.signals, db.services, agents, main as Category, now);
+  const mine = mineServices.map((m) => position(m, categoryStats(db.signals, db.services, agents, m.category, now), db.services));
+  const trending = [...stats].filter((x) => x.thisWeek + x.lastWeek > 0).sort((a, b) => (b.deltaPct ?? -999) - (a.deltaPct ?? -999) || b.thisWeek - a.thisWeek);
+  // You versus the market, from real finished jobs only.
+  const badges = [...vendorBadges(db).values()].filter((b) => !b.isNew);
+  const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : null);
+  const yours = vendorBadges(db).get(s.address) ?? null;
+  return {
+    updatedAt: now,
+    focus: main,
+    digest: digest(stats, mine, main),
+    trending,
+    focusStats: focus,
+    opportunities: opportunities(stats),
+    searches: topSearches(db.signals, now, undefined, 6),
+    focusSearches: topSearches(db.signals, now, main as Category, 5),
+    mine,
+    youVsMarket: {
+      yours: yours && !yours.isNew ? yours : null,
+      marketReplyMs: avg(badges.map((b) => b.replyMs).filter((n): n is number => n !== null)),
+      marketAcceptancePct: avg(badges.map((b) => b.acceptancePct).filter((n): n is number => n !== null)),
+    },
+  };
+}
+
+/* ----------------------------------------------------------- negotiation */
+
+const MAX_NEGOTIATIONS_PER_DAY = 20;
+const MAX_OPEN_NEGOTIATIONS = 5;
+const DAY = 24 * HOUR;
+const median = (xs: number[]) => {
+  const a = [...xs].sort((x, y) => x - y);
+  return a.length ? (a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2) : null;
+};
+
+/** Hides what only the owner of a listing may see. Buyers never learn the vendor's floor. */
+export function publicService<T extends Service>(svc: T, viewer?: string): T {
+  if (viewer && svc.vendor === viewer) return svc;
+  const { floorPrice, autoNegotiate, ...rest } = svc;
+  return { ...rest, negotiable: floorPrice !== undefined } as unknown as T;
+}
+
+
+type EngineParams = { id: string; task: string; category: Category; ceiling: number; maxRounds?: number; minTrust?: number; createdAt?: number };
+
+/** Runs the negotiation engine for one agent and adds the owner-facing warnings. Shared by start and answer. */
+function runEngine(db: Db, owner: string, agent: OwnedAgent | Agent, p: EngineParams, answers: Record<string, string>, now: number): Negotiation {
+  const left = remaining(ownerAgents(db, owner), agent);
+  const neg = negotiate({
+    id: p.id,
+    owner,
+    agentId: agent.id,
+    agentName: agent.name,
+    task: p.task,
+    category: p.category,
+    ceiling: p.ceiling,
+    maxRounds: p.maxRounds,
+    now,
+    createdAt: p.createdAt,
+    services: db.services,
+    badges: vendorBadges(db),
+    minTrust: p.minTrust,
+    answers,
+    // The Guardian pre-check, at the lowest price the vendor could ever accept.
+    allowed: (svc, price) => guardianCheck({ agent, owner, left, service: svc, amount: price, now, floor: svc.floorPrice }).decision !== "BLOCK",
+  });
+  // Price sanity: far above what this category normally pays is flagged for the owner.
+  const paid = db.signals.filter((x) => x.category === neg.category && x.amount !== undefined && (x.type === "paid" || x.type === "demand")).map((x) => x.amount as number);
+  const mid = paid.length >= 5 ? median(paid) : null;
+  if (neg.chosen && mid && neg.chosen.price > mid * 2) neg.warnings = [`This price (${money(neg.chosen.price)} ${CURRENCY}) is more than double the usual for this category (about ${money(mid)} ${CURRENCY}). Check it before you order.`];
+  if (neg.chosen) {
+    const svc = db.services.find((x) => x.id === neg.chosen!.serviceId);
+    if (svc) {
+      const drift = guardianCheck({ agent, owner, left, service: svc, amount: neg.chosen.price, now, floor: neg.chosen.price }).advisories;
+      if (drift?.length) neg.warnings = [...(neg.warnings ?? []), ...drift];
+    }
+  }
+  return neg;
+}
+
+/** The owner answers the agent's questions; bargaining then runs with the same ceiling. */
+export function answerNegotiation(db: Db, s: Session, id: string, raw: unknown, now: number): Res<Negotiation> {
+  const idx = db.negotiations.findIndex((x) => x.id === id && x.owner === s.address);
+  const old = db.negotiations[idx];
+  if (!old) return fail(404, "Negotiation not found.");
+  if (old.status !== "QUESTIONS" || !old.questions) return fail(409, "That negotiation is not waiting for answers.");
+  if (now > old.expiresAt) return fail(409, "That negotiation has expired. Start again.");
+  const agent = ownerAgents(db, s.address).find((a) => a.id === old.agentId);
+  if (!agent || agent.status !== "active") return fail(409, "That agent has been switched off.");
+  const given = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const answers: Record<string, string> = { ...(old.answers ?? {}) };
+  for (const q of old.questions) {
+    const a = cleanText(String(given[q.key] ?? ""), 200);
+    if (a) answers[q.key] = a;
+  }
+  const missing = old.questions.find((q) => !answers[q.key]);
+  if (missing) return fail(400, `Please answer: ${missing.text}`);
+  const neg = runEngine(db, s.address, agent, { id: old.id, task: old.task, category: old.category, ceiling: old.ceiling, maxRounds: old.maxRounds, createdAt: old.createdAt }, answers, now);
+  neg.answers = answers;
+  db.negotiations[idx] = neg;
+  return ok(neg);
+}
+
+/** Stores friendlier wording for the rounds of one negotiation. The numbers and the hash-covered notes never change. */
+export function saveNarration(db: Db, s: Session, id: string, lines: string[][]): Res<Negotiation> {
+  const n = db.negotiations.find((x) => x.id === id && x.owner === s.address);
+  if (!n) return fail(404, "Negotiation not found.");
+  n.threads.forEach((t, ti) => t.rounds.forEach((r, ri) => {
+    const line = cleanText(lines[ti]?.[ri] ?? "", 160);
+    if (line) r.say = line;
+  }));
+  return ok(n);
+}
+
+export function getNegotiation(db: Db, s: Session, id: string): Res<Negotiation> {
+  const n = db.negotiations.find((x) => x.id === id && x.owner === s.address);
+  return n ? ok(n) : fail(404, "Negotiation not found.");
+}
+
+/** A plain list of every purchase, with what was saved and what deserves a second look. */
+export function spendReview(db: Db, s: Session, now: number) {
+  const badges = vendorBadges(db);
+  const rows = db.orders
+    .filter((o) => o.owner === s.address && o.status !== "BLOCKED" && o.status !== "PROPOSED")
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .map((o) => {
+      const neg = o.negotiation ? db.negotiations.find((n) => n.id === o.negotiation!.id) : undefined;
+      const ask = neg?.threads.find((t) => t.serviceId === o.serviceId)?.ask ?? db.services.find((x) => x.id === o.serviceId)?.price ?? o.amount;
+      const badge = badges.get(o.vendor);
+      const flags: string[] = [];
+      if (!badge || badge.paid === 0) flags.push("Vendor has no finished jobs yet");
+      if (neg?.warnings?.length) flags.push(...neg.warnings);
+      for (const a of o.verdict.advisories ?? []) flags.push(a);
+      if (o.status === "REJECTED" || o.status === "REFUNDED" || o.status === "EXPIRED") flags.push("The delivery did not go through");
+      return {
+        orderId: o.id,
+        at: o.createdAt,
+        vendorName: o.vendorName,
+        title: o.serviceTitle,
+        purpose: o.task,
+        agentName: o.agentName,
+        amount: o.amount,
+        asked: ask,
+        saved: o.negotiation ? Math.max(0, Math.round((ask - o.amount) * 100) / 100) : 0,
+        negotiated: !!o.negotiation,
+        status: o.status,
+        trust: badge ? { paid: badge.paid, acceptancePct: badge.acceptancePct } : null,
+        flags,
+      };
+    });
+  const spent = rows.filter((r) => !["CANCELLED", "DECLINED", "EXPIRED", "REFUNDED"].includes(r.status)).reduce((n, r) => n + r.amount, 0);
+  return { rows, totals: { spent: Math.round(spent * 100) / 100, saved: Math.round(rows.reduce((n, r) => n + r.saved, 0) * 100) / 100, flagged: rows.filter((r) => r.flags.length).length, count: rows.length }, asOf: now };
+}
+
+export function startNegotiation(db: Db, s: Session, input: { agentId?: string; task?: string; ceiling?: number; maxRounds?: number; minTrust?: number }, now: number): Res<Negotiation> {
+  const owner = getAccount(db, s);
+  if (!owner || s.role !== "owner") return fail(403, "Create your owner account first.");
+  const agent = ownerAgents(db, s.address).find((a) => a.id === input.agentId);
+  if (!agent) return fail(404, "Pick one of your agents.");
+  if (agent.status !== "active") return fail(409, "That agent has been switched off.");
+  const mine = db.negotiations.filter((n) => n.owner === s.address);
+  if (mine.filter((n) => now - n.createdAt < DAY).length >= MAX_NEGOTIATIONS_PER_DAY) return fail(429, "That is the most negotiations allowed in a day. Try again later.");
+  if (mine.filter((n) => (n.status === "AGREED" || n.status === "ESCALATED" || n.status === "QUESTIONS") && now <= n.expiresAt).length >= MAX_OPEN_NEGOTIATIONS) return fail(409, "Finish or cancel your open negotiations first.");
+
+  // The ceiling is the owner's real limit and can only be lowered by the request, never raised.
+  const left = remaining(ownerAgents(db, s.address), agent);
+  const hard = Math.min(left, agent.policy?.perTxCap ?? left);
+  const asked = Number(input.ceiling);
+  const ceiling = Number.isFinite(asked) && asked > 0 ? Math.min(asked, hard) : hard;
+  if (!(ceiling > 0)) return fail(409, "This agent has no budget left to spend.");
+  const task = cleanText(input.task ?? "", 200) || cleanText(agent.task, 200);
+
+  const neg = runEngine(db, s.address, agent, { id: `ng_${randomUUID().slice(0, 10)}`, task, category: agent.category, ceiling, maxRounds: input.maxRounds, minTrust: Number.isFinite(Number(input.minTrust)) ? Number(input.minTrust) : undefined }, {}, now);
+  db.negotiations.push(neg);
+  return ok(neg);
+}
+
+/** Owners see their own negotiations. Vendors see only threads with them, and never the buyer's ceiling. */
+export function listNegotiations(db: Db, s: Session): unknown[] {
+  if (s.role === "owner") return db.negotiations.filter((n) => n.owner === s.address).sort((a, b) => b.createdAt - a.createdAt);
+  return db.negotiations
+    .filter((n) => n.threads.some((t) => t.vendor === s.address))
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .map((n) => ({ id: n.id, status: n.status, createdAt: n.createdAt, expiresAt: n.expiresAt, task: n.task, thread: n.threads.find((t) => t.vendor === s.address) }));
+}
+
+export function cancelNegotiation(db: Db, s: Session, id: string): Res<Negotiation> {
+  const n = db.negotiations.find((x) => x.id === id && x.owner === s.address);
+  if (!n) return fail(404, "Negotiation not found.");
+  if (n.status !== "AGREED" && n.status !== "ESCALATED" && n.status !== "QUESTIONS") return fail(409, "This negotiation is already over.");
+  n.status = "CANCELLED";
+  return ok(n);
+}
+
+/** A vendor approves or declines an offer their agent held back for them. */
+export function vendorDecide(db: Db, s: Session, id: string, decision: "approve" | "decline", now: number): Res<{ status: string }> {
+  if (s.role !== "vendor") return fail(403, "Only vendors can do that.");
+  const n = db.negotiations.find((x) => x.id === id);
+  const t = n?.threads.find((x) => x.vendor === s.address && x.state === "ESCALATED");
+  if (!n || !t || n.status === "CANCELLED" || n.status === "EXPIRED") return fail(404, "Nothing is waiting for you there.");
+  if (now > n.expiresAt) return fail(409, "That offer has expired.");
+  const svc = db.services.find((x) => x.id === t.serviceId);
+  if (decision === "decline" || !svc || t.price === undefined || t.price < floorOf(svc)) {
+    t.state = "DECLINED";
+    t.reason = "The vendor declined.";
+  } else {
+    t.state = "AGREED";
+    t.reason = "Approved by the vendor.";
+    const last = t.rounds[t.rounds.length - 1];
+    t.rounds.push({ from: "vendor", price: t.price, note: "Approved by the vendor.", at: now, hash: sha256(canonical({ prev: last?.hash ?? "", price: t.price, now })) });
+    if (!n.chosen || t.price < n.chosen.price) {
+      n.status = "AGREED";
+      n.chosen = { serviceId: t.serviceId, vendor: t.vendor, price: t.price, floor: t.price, transcriptHash: t.rounds[t.rounds.length - 1].hash };
+      n.why = `${t.vendorName} approved ${money(t.price)} ${CURRENCY}.`;
+    }
+  }
+  if (n.status === "ESCALATED" && !n.threads.some((x) => x.state === "ESCALATED")) n.status = "FAILED";
+  return ok({ status: n.status });
+}
