@@ -103,7 +103,7 @@ npm install
 npm test
 node --import ../web/tests/register.mjs scripts/verify-local-e2e.mjs
 
-# 2. Web TypeScript, ESLint, 147 unit/security tests, production build, and all 5 Python E2E suites
+# 2. Web TypeScript, ESLint, 150 unit/security tests, production build, and all 5 Python E2E suites
 cd ../web
 npm install
 npx tsc --noEmit && npm run lint && npm test && npm run build

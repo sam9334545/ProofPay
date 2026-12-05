@@ -70,5 +70,6 @@ ok(rep.req("POST","/api/auth/verify",{"signature":sig,"role":"owner"})[0]==200,"
 rep.ck=saved_cookie
 ok(rep.req("POST","/api/auth/verify",{"signature":sig,"role":"owner"})[0]==401,"replaying captured challenge cookie is rejected (401)")
 ok(own.req("POST","/api/market/contracts",{"action":"verify_tx","orderId":O,"tx":"0x"+"ab"*32,"phase":"fund"})[0]==400,"fake verify_tx is rejected")
+ok(own.req("POST","/api/market/contracts",{"action":"verify_tx","orderId":O,"tx":"0x"+"ab"*32,"phase":"invalid_phase"})[0]==400,"invalid phase rejected")
 ok(own.req("POST","/api/market/kill-switch",{"action":"activate","confirm":True,"onChainTx":"0x"+"cd"*32})[0]==400,"fake kill-switch tx rejected")
 print("ALL API CHECKS PASSED")

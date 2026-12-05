@@ -62,6 +62,24 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ executed: true, ...sim });
   }
 
+const PHASE_ORDER: Record<string, number> = {
+  SIMULATED: 0,
+  REVERTED: 0,
+  FUNDED: 1,
+  SUBMITTED: 2,
+  RELEASED: 3,
+  REFUNDED: 3,
+  SPLIT_SETTLED: 3,
+};
+
+const TARGET_RANK: Record<EscrowPhase, number> = {
+  fund: 1,
+  submit: 2,
+  release: 3,
+  refund: 3,
+  dispute_resolve: 3,
+};
+
   if (body.action === "verify_tx") {
     const orderId = String(body.orderId ?? "").trim();
     const tx = String(body.tx ?? "").trim();
@@ -76,14 +94,23 @@ export async function POST(req: NextRequest) {
       if (!ALLOWED_ORDER_STATUS[phase].includes(o.status)) {
         return { error: `Order status ${o.status} is not eligible for "${phase}" on-chain verification.`, status: 409 as const };
       }
+      if (o.onChainEscrow && (PHASE_ORDER[o.onChainEscrow.status] ?? 0) >= TARGET_RANK[phase] && TARGET_RANK[phase] < 3) {
+        return { error: `Order already verified at on-chain status ${o.onChainEscrow.status}; cannot regress to "${phase}".`, status: 409 as const };
+      }
+      const reusedTx = db.orders.some((x) => x.id !== orderId && x.onChainEscrow?.tx?.toLowerCase() === tx.toLowerCase());
+      if (reusedTx) {
+        return { error: "Transaction hash is already bound to another order.", status: 409 as const };
+      }
       const agent = db.agents.find((a) => a.id === o.agentId && a.owner === s.address);
       return {
         orderId: o.id,
         phase,
         escrowId: o.onChainEscrow?.escrowId,
         missionId: agent?.onChainMission?.missionId ?? agent?.capsule?.hash,
+        owner: o.owner,
         vendor: o.vendor,
         amountCents: BigInt(Math.round(o.amount * 100)),
+        ...(o.dispute?.vendorBps !== undefined ? { vendorBps: o.dispute.vendorBps } : {}),
       };
     });
     if ("error" in prep) return bad(prep.error ?? "Verification failed.", prep.status);
@@ -96,6 +123,18 @@ export async function POST(req: NextRequest) {
       if (!o) return { error: "Order not found.", status: 404 as const };
       if (o.onChainEscrow?.escrowId && o.onChainEscrow.escrowId !== v.escrowId) {
         return { error: "Order is already bound to a different on-chain escrowId.", status: 409 as const };
+      }
+      const duplicateOrder = db.orders.find(
+        (x) =>
+          x.id !== orderId &&
+          (x.onChainEscrow?.tx?.toLowerCase() === tx.toLowerCase() ||
+            (x.onChainEscrow?.escrowId === v.escrowId && x.onChainEscrow?.network === v.network))
+      );
+      if (duplicateOrder) {
+        return { error: "On-chain escrow ID or transaction hash is already bound to another order.", status: 409 as const };
+      }
+      if (o.onChainEscrow && (PHASE_ORDER[o.onChainEscrow.status] ?? 0) > (PHASE_ORDER[v.derivedStatus] ?? 0)) {
+        return { error: "Cannot regress verified on-chain status backwards.", status: 409 as const };
       }
       o.onChainEscrow = {
         escrowId: v.escrowId,

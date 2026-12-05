@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { authed, bad, forRole, reply, run } from "@/lib/market-api";
 import { anchorPlan, anchorRecord } from "@/lib/market-ops";
 import { sendAnchor } from "@/lib/anchor-relay";
-import { allow } from "@/lib/rate-limit";
+import { allowDb } from "@/lib/rate-limit";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -10,7 +10,7 @@ type Ctx = { params: Promise<{ id: string }> };
 export async function POST(req: NextRequest, { params }: Ctx) {
   const s = await authed(req);
   if (s instanceof NextResponse) return s;
-  if (!allow(`anchor:${s.address}`, 20, 60 * 60_000)) return bad("That is a lot of anchors for one hour. Try again later.", 429);
+  if (!(await allowDb(`anchor:${s.address}`, 20, 60 * 60_000))) return bad("That is a lot of anchors for one hour. Try again later.", 429);
   const { id } = await params;
   const oid = id.slice(0, 40);
 

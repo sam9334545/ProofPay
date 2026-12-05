@@ -114,8 +114,15 @@ s, d = own.req("POST", "/api/market/orders", {"agentId": A, "serviceId": sv2["id
 ok(s == 200 and d["status"] == "BLOCKED", "post-kill-switch purchase is BLOCKED")
 ok(own.req("POST", "/api/market/kill-switch", {"action": "resume"})[0] == 200, "owner resumes from kill switch")
 
-# Verify unauthorized vendor_deliver without vendor signature is refused even in DEMO_MODE=1
+# Adversarial DEMO checks: missing vendor signature refused, non-demo order refused, and other buyer's order refused
 ok(own.req("POST", "/api/market/demo/scenario", {"step": "vendor_deliver", "orderId": O})[0] in (403, 409), "vendor_deliver without vendor signature refused")
+non_demo_sig = e2e_lib._node("message", CLEANCO_KEY, f"ProofPay DEMO vendor_deliver:{O2}:{ven.addr}")
+ok(own.req("POST", "/api/market/demo/scenario", {"step": "vendor_deliver", "orderId": O2, "vendorSignature": non_demo_sig})[0] == 403, "demo vendor_deliver refuses non-demo orders even with vendor signature")
+
+# Other user cannot deliver an order belonging to own
+other_owner = C()
+ok(other_owner.login("owner")[0] == 200, "other owner login")
+ok(other_owner.req("POST", "/api/market/demo/scenario", {"step": "vendor_deliver", "orderId": O, "vendorSignature": vendor_sig})[0] == 404, "other owner cannot trigger demo delivery for another buyer's order")
 
 # Verify anchor retry 10/hr rate limit
 retry_codes = [own.req("POST", f"/api/market/anchors/retry?orderId={O2}", {})[0] for _ in range(11)]

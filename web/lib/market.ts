@@ -76,6 +76,7 @@ export type DisputeRecord = {
   responseDeadline?: number;
   claim: string;
   proposedVendorPct: number;
+  buyerProposedVendorPct?: number;
   sellerResponse?: string;
   sellerProposedVendorPct?: number;
   respondedAt?: number;

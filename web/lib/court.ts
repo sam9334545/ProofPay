@@ -38,10 +38,15 @@ export function evaluateDisputeRules(order: Order, now: number): DisputeRecord["
   return { outcome: "FULL_PAYOUT_RECOMMENDED", suggestedVendorPct: 100, reasons };
 }
 
-export function clampPct(v: unknown, fallback = 50): number {
+export function strictPct(v: unknown): number | null {
+  if (typeof v === "boolean" || v === null || v === "") return null;
   const n = Number(v);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.max(0, Math.min(100, Math.round(n)));
+  if (!Number.isFinite(n) || n < 0 || n > 100) return null;
+  return Math.round(n);
+}
+
+export function clampPct(v: unknown, fallback = 50): number {
+  return strictPct(v) ?? fallback;
 }
 
 export function splitAmounts(amount: number, vendorPct: number) {
@@ -62,13 +67,15 @@ export function createDisputeRecord(
   now: number
 ): DisputeRecord {
   const ruleEvaluation = evaluateDisputeRules(order, now);
+  const initialPct = clampPct(proposedVendorPct, ruleEvaluation.suggestedVendorPct);
   return {
     stage: "RAISED",
     raisedBy,
     openedAt: now,
     responseDeadline: now + DISPUTE_RESPONSE_WINDOW_MS,
     claim: cleanText(claim, 300) || "Quality or scope disagreement escalated to Negotiation Court.",
-    proposedVendorPct: clampPct(proposedVendorPct, ruleEvaluation.suggestedVendorPct),
+    proposedVendorPct: initialPct,
+    ...(raisedBy === "owner" ? { buyerProposedVendorPct: initialPct } : { sellerProposedVendorPct: initialPct }),
     ruleEvaluation,
   };
 }

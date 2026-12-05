@@ -26,8 +26,17 @@ export function activateOwnerKillSwitch(
   onChainTx?: string
 ) {
   db.killSwitch ??= {};
+  const prev = db.killSwitch[owner];
+  const prevTxs = prev?.usedTxs ?? [];
+  const usedTxs = onChainTx ? Array.from(new Set([...prevTxs, onChainTx.toLowerCase()])) : prevTxs;
   const cleanReason = cleanText(reason ?? "", 160) || "Emergency kill switch activated by owner.";
-  db.killSwitch[owner] = { paused: true, at: now, reason: cleanReason, ...(onChainTx ? { onChainTx } : {}) };
+  db.killSwitch[owner] = {
+    paused: true,
+    at: now,
+    reason: cleanReason,
+    ...(onChainTx ? { onChainTx } : {}),
+    ...(usedTxs.length ? { usedTxs } : {}),
+  };
   const mine = db.agents.filter((a) => a.owner === owner);
   let revokedCount = 0;
   for (const a of mine) {
@@ -58,6 +67,7 @@ export function resumeOwnerKillSwitch(db: Db, owner: string, now: number) {
     paused: false,
     at: now,
     reason: prev?.reason ? `Resumed after: ${prev.reason}` : "Resumed by owner.",
+    ...(prev?.usedTxs?.length ? { usedTxs: prev.usedTxs } : {}),
   };
   return getKillSwitchState(db, owner);
 }

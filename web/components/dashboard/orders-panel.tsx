@@ -277,11 +277,12 @@ function Card({ order, now, open, onToggle, onChange }: { order: Order; now: num
                 (() => {
                   const deadline = order.dispute.responseDeadline ?? order.dispute.openedAt + 48 * 3_600_000;
                   const canSettle = order.dispute.stage === "SELLER_RESPONDED" || now >= deadline;
+                  const buyerPct = order.dispute.buyerProposedVendorPct ?? order.dispute.proposedVendorPct;
                   const isMutual =
                     order.dispute.stage === "SELLER_RESPONDED" &&
                     order.dispute.sellerProposedVendorPct !== undefined &&
-                    order.dispute.proposedVendorPct === order.dispute.sellerProposedVendorPct;
-                  const settlePct = isMutual ? order.dispute.proposedVendorPct : order.dispute.ruleEvaluation.suggestedVendorPct;
+                    buyerPct === order.dispute.sellerProposedVendorPct;
+                  const settlePct = isMutual ? buyerPct : order.dispute.ruleEvaluation.suggestedVendorPct;
                   const authority = isMutual ? "mutual" : "rule";
                   return (
                     <div className="space-y-2 border-t border-line pt-3">

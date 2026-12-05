@@ -556,3 +556,117 @@ test("Section 3I: login nonce replay is rejected across calls and DB rate limite
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/* ========================================================================== */
+/* Adversarial Audit Tests (owner binding, symmetric disputes, multi-anchor)  */
+/* ========================================================================== */
+
+test("AUDIT 1: rejects on-chain owner mismatch and DisputeResolved vendorBps mismatch", async () => {
+  const TX = ("0x" + "77".repeat(32)) as Hex;
+  const relLog = makeLog("Released", { id: BigInt(9), amountCents: BigInt(50_000) });
+
+  // Matching missionId, vendor, amountCents, BUT owned by another wallet on-chain
+  const wrongOwner = await verifyEscrowReceiptWithClient(
+    mockClient(
+      { status: "success", to: ESCROW_ADDR, blockNumber: BigInt(20), logs: [relLog] },
+      [MISSION_ID, OTHER_CONTRACT, VENDOR_ADDR, BigInt(50_000)]
+    ),
+    CFG,
+    TX,
+    {
+      orderId: "or_audit_1",
+      phase: "release",
+      escrowId: "9",
+      missionId: MISSION_ID,
+      owner: owner.address,
+      vendor: VENDOR_ADDR,
+      amountCents: BigInt(50_000),
+    }
+  );
+  assert.equal(wrongOwner.verified, false, "must reject on-chain escrow belonging to a different owner");
+
+  // Matching DisputeResolved with mismatched vendorBps rejected
+  const dispAbi = CONTRACT_ABIS.ProofPayEscrow.find((x) => x.type === "event" && x.name === "DisputeResolved");
+  if (!dispAbi || dispAbi.type !== "event") throw new Error("Missing DisputeResolved ABI");
+  const dispTopics = encodeEventTopics({ abi: CONTRACT_ABIS.ProofPayEscrow, eventName: "DisputeResolved", args: { id: BigInt(9) } as never }) as Hex[];
+  const dispData = encodeAbiParameters(
+    dispAbi.inputs.filter((i) => !i.indexed),
+    [8000, BigInt(40_000), BigInt(10_000), false, MISSION_ID]
+  );
+  const badBps = await verifyEscrowReceiptWithClient(
+    mockClient(
+      { status: "success", to: ESCROW_ADDR, blockNumber: BigInt(21), logs: [{ address: ESCROW_ADDR, data: dispData, topics: dispTopics }] },
+      [MISSION_ID, owner.address, VENDOR_ADDR, BigInt(50_000)]
+    ),
+    CFG,
+    TX,
+    {
+      orderId: "or_audit_1",
+      phase: "dispute_resolve",
+      escrowId: "9",
+      missionId: MISSION_ID,
+      owner: owner.address,
+      vendor: VENDOR_ADDR,
+      amountCents: BigInt(50_000),
+      vendorBps: 5000,
+    }
+  );
+  assert.equal(badBps.verified, false, "must reject DisputeResolved whose vendorBps contradicts order");
+});
+
+test("AUDIT 2: rejects invalid/NaN percentages, custom resolvedBy spoofs, and fixes vendor-raised mutual settlement", async () => {
+  const { db, svc, agent } = await setupWorld();
+  const o = ops.proposeOrder(db, owner, { agentId: agent.id, serviceId: svc.id, amount: 500, task: "Clean vendor-dispute" }, T0 + 10);
+  assert.ok(o.ok);
+  assert.ok(ops.actOnOrder(db, owner, o.data.id, "fund", {}, T0 + 20).ok);
+  assert.ok(ops.actOnOrder(db, vendor, o.data.id, "accept", {}, T0 + 30).ok);
+
+  // Invalid dispute percentages refused cleanly (400)
+  for (const badVal of [-5, 120, Number.NaN]) {
+    const r = ops.actOnOrder(db, vendor, o.data.id, "dispute", { reason: "Issue", vendorPct: badVal }, T0 + 40);
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.equal(r.status, 400);
+  }
+
+  // Vendor raises dispute proposing 75%, owner agrees at 75% -> mutual settlement!
+  assert.ok(ops.actOnOrder(db, vendor, o.data.id, "dispute", { reason: "Partial delivery agreed", vendorPct: 75 }, T0 + 50).ok);
+  const badResp = ops.actOnOrder(db, owner, o.data.id, "dispute_respond", { text: "Bad pct", vendorPct: 105 }, T0 + 60);
+  assert.equal(badResp.ok, false);
+  if (!badResp.ok) assert.equal(badResp.status, 400);
+  assert.equal(ops.actOnOrder(db, owner, o.data.id, "dispute_respond", { text: "Accept 75%", vendorPct: 75 }, T0 + 65).ok, true);
+
+  // Spoofed authority string rejected
+  const spoofedAuth = ops.actOnOrder(db, owner, o.data.id, "dispute_resolve", { resolvedBy: "escrow_admin" }, T0 + 70);
+  assert.equal(spoofedAuth.ok, false);
+  if (!spoofedAuth.ok) assert.equal(spoofedAuth.status, 403);
+
+  const settled = ops.actOnOrder(db, owner, o.data.id, "dispute_resolve", {}, T0 + 80);
+  assert.ok(settled.ok && settled.data.status === "SPLIT_SETTLED");
+  assert.equal(settled.data.dispute?.resolvedBy, "mutual");
+  assert.equal(settled.data.dispute?.vendorPayout, 375);
+  assert.equal(settled.data.dispute?.ownerRefund, 125);
+});
+
+test("AUDIT 3: queued multi-milestone anchor jobs still verify accurately after subsequent order events advance headHash", async () => {
+  const { db, svc, agent } = await setupWorld();
+  const o = ops.proposeOrder(db, owner, { agentId: agent.id, serviceId: svc.id, amount: 500, task: "Multi milestone" }, T0 + 10);
+  assert.ok(o.ok);
+  assert.ok(ops.actOnOrder(db, owner, o.data.id, "fund", {}, T0 + 20).ok);
+  assert.ok(ops.actOnOrder(db, vendor, o.data.id, "accept", {}, T0 + 30).ok);
+  assert.ok(ops.actOnOrder(db, vendor, o.data.id, "submit", { name: "out.csv", text: "id\n1" }, T0 + 40).ok);
+
+  // Both ESCROW_FUNDED (count 2) and DELIVERED (count 4) should claim & anchor cleanly without prefix-count failure
+  assert.equal(db.anchorJobs?.filter((j) => j.orderId === o.data.id).length, 2);
+  const { claims } = ops.claimAnchorJobs(db, o.data.id, T0 + 50);
+  assert.equal(claims.length, 2, "both milestone prefixes must verify validly even after newer events arrive");
+  const outcomes = await ops.executeClaimedAnchors(claims, async (_id, headHash, count) => ({
+    tx: keccak256(stringToHex(`${headHash}:${count}`)),
+    block: count,
+    method: "anchor-log" as const,
+    network: "local-evm" as const,
+    headHash,
+    count,
+  }));
+  assert.equal(ops.commitAnchorResults(db, outcomes, T0 + 60), true);
+  assert.equal(db.anchorJobs?.every((j) => j.status === "VERIFIED"), true);
+});

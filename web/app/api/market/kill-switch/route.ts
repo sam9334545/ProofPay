@@ -24,6 +24,10 @@ export async function POST(req: NextRequest) {
   let verifiedTx: string | undefined;
   if (body.action === "activate" && body.onChainTx !== undefined && body.onChainTx !== null && String(body.onChainTx).trim() !== "") {
     const candidate = String(body.onChainTx).trim();
+    const alreadyUsed = await run(false, (db) => db.killSwitch?.[s.address]?.usedTxs?.includes(candidate.toLowerCase()) ?? false);
+    if (alreadyUsed) {
+      return bad("This kill-switch transaction hash has already been used for a prior activation.", 409);
+    }
     const check = await verifyKillSwitchTx(candidate, s.address);
     if (!check.verified) {
       return bad(check.reason, 400);
@@ -33,6 +37,9 @@ export async function POST(req: NextRequest) {
 
   const out = await run(true, (db, now) => {
     if (body.action === "activate") {
+      if (verifiedTx && db.killSwitch?.[s.address]?.usedTxs?.includes(verifiedTx.toLowerCase())) {
+        return { error: "This kill-switch transaction hash has already been used.", status: 409 as const };
+      }
       return {
         ...activateOwnerKillSwitch(db, s.address, typeof body.reason === "string" ? body.reason : undefined, now, verifiedTx),
         agents: db.agents.filter((a) => a.owner === s.address),
@@ -43,5 +50,6 @@ export async function POST(req: NextRequest) {
       agents: db.agents.filter((a) => a.owner === s.address),
     };
   });
+  if ("error" in out && out.error) return bad(out.error, out.status);
   return NextResponse.json(out);
 }

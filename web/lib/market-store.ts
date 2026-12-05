@@ -73,6 +73,7 @@ export type KillSwitchState = {
   at: number;
   reason?: string;
   onChainTx?: string;
+  usedTxs?: string[];
 };
 
 export type Db = {

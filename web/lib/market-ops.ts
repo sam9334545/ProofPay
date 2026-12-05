@@ -7,7 +7,7 @@ import { guardianKeyStatus, resolveContracts, signGuardianAttestation } from "@/
 import { decryptAgentKey, encryptAgentKey } from "@/lib/key-vault";
 import { decisionCodeOf, purchaseIntentTypedData, registerAgentTypedData } from "@/lib/intents";
 import { applyScopeDriftAdvisory, evaluateScopeDrift } from "@/lib/scope-drift-ai";
-import { DISPUTE_RESPONSE_WINDOW_MS, createDisputeRecord, splitAmounts } from "@/lib/court";
+import { DISPUTE_RESPONSE_WINDOW_MS, createDisputeRecord, splitAmounts, strictPct } from "@/lib/court";
 import {
   CATEGORIES,
   CURRENCY,
@@ -249,7 +249,10 @@ export function claimAnchorJobs(
     }
 
     const events = db.events.filter((e) => e.orderId === o.id);
-    if (!verifyChain(events, { headHash: job.headHash, count: job.count })) {
+    if (
+      !verifyChain(events, { headHash: o.headHash, count: o.eventCount }) ||
+      !verifyChain(events.slice(0, job.count), { headHash: job.headHash, count: job.count })
+    ) {
       job.status = "FAILED";
       job.lastError = "Chain verification failed before anchor.";
       job.updatedAt = now;
@@ -910,6 +913,9 @@ export function actOnOrder(
       if (!["PENDING", "ACCEPTED", "SUBMITTED", "REJECTED"].includes(o.status)) {
         return fail(409, "Only funded or delivered escrows can enter Negotiation Court.");
       }
+      if (body.vendorPct !== undefined && strictPct(body.vendorPct) === null) {
+        return fail(400, "vendorPct must be a valid percentage between 0 and 100.");
+      }
       if (!reason && !body.text) return fail(400, "Explain the reason or claim for Negotiation Court.");
       const claim = reason || cleanText(body.text ?? "", 300);
       o.dispute = createDisputeRecord(o, s.role, claim, body.vendorPct, now);
@@ -923,41 +929,56 @@ export function actOnOrder(
       if (o.dispute.stage !== "RAISED") return fail(409, "A response has already been recorded for this dispute.");
       const expectedResponder = o.dispute.raisedBy === "owner" ? "vendor" : "owner";
       if (s.role !== expectedResponder) return fail(403, `Only the ${expectedResponder} can respond to this dispute.`);
+      if (body.vendorPct !== undefined && strictPct(body.vendorPct) === null) {
+        return fail(400, "vendorPct must be a valid percentage between 0 and 100.");
+      }
       const responseText = cleanText(body.text || body.reason || "", 300);
       if (!responseText) return fail(400, "Provide your response and evidence notes.");
-      const counterPct = Math.max(0, Math.min(100, Math.round(Number(body.vendorPct ?? 100))));
+      const counterPct = body.vendorPct !== undefined ? strictPct(body.vendorPct)! : 100;
       o.dispute.stage = "SELLER_RESPONDED";
       o.dispute.sellerResponse = responseText;
-      if (expectedResponder === "vendor") o.dispute.sellerProposedVendorPct = counterPct;
-      else o.dispute.proposedVendorPct = counterPct;
+      if (expectedResponder === "vendor") {
+        o.dispute.buyerProposedVendorPct ??= o.dispute.proposedVendorPct;
+        o.dispute.sellerProposedVendorPct = counterPct;
+      } else {
+        o.dispute.sellerProposedVendorPct ??= o.dispute.proposedVendorPct;
+        o.dispute.buyerProposedVendorPct = counterPct;
+      }
       o.dispute.respondedAt = now;
       event(db, o, "DISPUTE_RESPONSE", s.role, { responseSha256: sha256(responseText), proposedVendorPct: counterPct }, now);
       return ok(o);
     }
     case "dispute_resolve": {
       if (o.status !== "DISPUTED" || !o.dispute) return fail(409, "This order is not waiting for Court settlement.");
-      if (body.resolvedBy === "arbitrator") {
-        return fail(403, "Unauthorized arbitrator settlement is not permitted; only mutual agreement or deterministic rules may settle disputes.");
-      }
       const deadline = o.dispute.responseDeadline ?? o.dispute.openedAt + DISPUTE_RESPONSE_WINDOW_MS;
       if (o.dispute.stage !== "SELLER_RESPONDED" && now < deadline) {
+        if (body.resolvedBy === "arbitrator") {
+          return fail(403, "Unauthorized arbitrator settlement is not permitted; only mutual agreement or deterministic rules may settle disputes.");
+        }
         return fail(409, "Cannot settle before the counterparty responds or the Negotiation Court response deadline expires.");
       }
 
-      const isMutual =
-        o.dispute.stage === "SELLER_RESPONDED" &&
-        o.dispute.sellerProposedVendorPct !== undefined &&
-        o.dispute.proposedVendorPct === o.dispute.sellerProposedVendorPct;
-      const derivedPct = isMutual ? o.dispute.proposedVendorPct : o.dispute.ruleEvaluation.suggestedVendorPct;
+      const buyerPct = o.dispute.buyerProposedVendorPct ?? o.dispute.proposedVendorPct;
+      const sellerPct = o.dispute.sellerProposedVendorPct;
+      const isMutual = o.dispute.stage === "SELLER_RESPONDED" && sellerPct !== undefined && buyerPct === sellerPct;
+      const derivedPct = isMutual ? buyerPct : o.dispute.ruleEvaluation.suggestedVendorPct;
       const derivedAuthority: "mutual" | "rule" = isMutual ? "mutual" : "rule";
 
-      if (body.vendorPct !== undefined && Math.round(Number(body.vendorPct)) !== derivedPct) {
-        return fail(
-          409,
-          isMutual
-            ? `Mutually agreed split is ${derivedPct}% vendor; buyer cannot alter it.`
-            : `Proposals did not match; dispute must settle at the rule-evaluated split (${derivedPct}% vendor).`
-        );
+      if (body.resolvedBy !== undefined && body.resolvedBy !== derivedAuthority) {
+        return fail(403, `Unauthorized settlement authority '${body.resolvedBy}'; server enforces '${derivedAuthority}'.`);
+      }
+
+      if (body.vendorPct !== undefined) {
+        const requestedPct = strictPct(body.vendorPct);
+        if (requestedPct === null) return fail(400, "vendorPct must be a valid percentage between 0 and 100.");
+        if (requestedPct !== derivedPct) {
+          return fail(
+            409,
+            isMutual
+              ? `Mutually agreed split is ${derivedPct}% vendor; buyer cannot alter it.`
+              : `Proposals did not match; dispute must settle at the rule-evaluated split (${derivedPct}% vendor).`
+          );
+        }
       }
 
       const { pct, vendorBps, vendorPayout, ownerRefund } = splitAmounts(o.amount, derivedPct);

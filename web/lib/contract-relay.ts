@@ -476,8 +476,10 @@ export type VerifyEscrowExpectation = {
   phase: EscrowPhase;
   escrowId?: string;
   missionId?: string;
+  owner?: string;
   vendor: string;
   amountCents: bigint;
+  vendorBps?: number;
 };
 
 export type ReceiptLogLike = {
@@ -587,6 +589,12 @@ export async function verifyEscrowReceiptWithClient(
         return { verified: false as const, reason: "Event settlement amountCents does not match this order." };
       }
     }
+    if (spec.eventName === "DisputeResolved" && expected.vendorBps !== undefined) {
+      const eventBps = Number(matchedEvent.args.vendorBps ?? -1);
+      if (eventBps !== expected.vendorBps) {
+        return { verified: false as const, reason: "Event DisputeResolved vendorBps does not match order dispute settlement." };
+      }
+    }
     if (pub.readContract) {
       const rawOrder = await pub
         .readContract({
@@ -598,10 +606,14 @@ export async function verifyEscrowReceiptWithClient(
         .catch(() => null);
       if (Array.isArray(rawOrder) && rawOrder.length >= 4) {
         const onChainMission = String(rawOrder[0] ?? "").toLowerCase();
+        const onChainOwner = String(rawOrder[1] ?? "").toLowerCase();
         const onChainVendor = String(rawOrder[2] ?? "").toLowerCase();
         const onChainAmount = BigInt(String(rawOrder[3] ?? "0"));
         if (onChainMission !== expected.missionId.toLowerCase()) {
           return { verified: false as const, reason: "On-chain escrow missionId does not match this order." };
+        }
+        if (expected.owner && onChainOwner !== expected.owner.toLowerCase()) {
+          return { verified: false as const, reason: "On-chain escrow owner does not match this order." };
         }
         if (onChainVendor !== expected.vendor.toLowerCase()) {
           return { verified: false as const, reason: "On-chain escrow vendor does not match this order." };
