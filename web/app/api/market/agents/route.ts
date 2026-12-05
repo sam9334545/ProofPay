@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { isCategory, type Draft } from "@/lib/agents";
+import { normalizeCategory, type Draft } from "@/lib/agents";
 import { authed, bad, needAccount, readJson, reply, run } from "@/lib/market-api";
 import { addAgent, importAgents, listAgents, resetAgents, revokeAgent } from "@/lib/market-ops";
 
@@ -14,8 +14,18 @@ export async function POST(req: NextRequest) {
   if (s instanceof NextResponse) return s;
   const body = await readJson(req, 4000);
   const d = (body?.draft ?? null) as Partial<Draft> | null;
-  if (!d || !isCategory(d.category)) return bad("That agent was not valid.");
-  const draft: Draft = { task: String(d.task ?? ""), category: d.category, budget: Number(d.budget), parentId: typeof d.parentId === "string" ? d.parentId : null, ttlHours: Number(d.ttlHours), policy: d.policy };
+  const category = normalizeCategory(d?.category);
+  if (!d || !category) return bad("That agent was not valid.");
+  const draft: Draft = {
+    ...(typeof d.name === "string" && d.name.trim() ? { name: d.name } : {}),
+    task: String(d.task ?? ""),
+    category,
+    budget: Number(d.budget),
+    parentId: typeof d.parentId === "string" ? d.parentId : null,
+    ttlHours: Number(d.ttlHours),
+    policy: d.policy,
+    ...(d.mode === "ask_owner" || d.mode === "autonomous" ? { mode: d.mode } : {}),
+  };
   const via = body?.via === "voice" ? "voice" : "manual";
   const out = await run(true, (db, now) => {
     const acc = needAccount(db, s);
@@ -31,7 +41,7 @@ export async function PATCH(req: NextRequest) {
   const body = await readJson(req, 1000);
   if (!body || typeof body.id !== "string") return bad("Say which agent to revoke.");
   const id = body.id;
-  return reply(await run(true, (db) => revokeAgent(db, s.address, id)), (agents) => ({ agents }));
+  return reply(await run(true, (db, now) => revokeAgent(db, s.address, id, now)), (agents) => ({ agents }));
 }
 
 /** One-time import of agents that were saved in this browser before the server kept them. */

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Agent } from "../lib/agents.ts";
-import { recoverSigner, verifyCapsule, type WireTypedData } from "../lib/capsule.ts";
+import { recoverSigner, toViem, verifyCapsule, type AnyTypedData, type WireTypedData } from "../lib/capsule.ts";
 import type { Service } from "../lib/market.ts";
 import type { Db } from "../lib/market-store.ts";
 import * as ops from "../lib/market-ops.ts";
@@ -66,8 +66,7 @@ test("a signature from another wallet is refused", async () => {
   const req = ops.signingRequest(db, owner, a.id, T0);
   assert.ok(req.ok);
   const td = (req as { ok: true; data: { typedData: WireTypedData } }).data.typedData;
-  const m = td.message;
-  const bad = await otherAcct.signTypedData({ domain: td.domain, types: td.types, primaryType: "MissionCapsule", message: { ...m, owner: m.owner as `0x${string}`, parentCapsuleHash: m.parentCapsuleHash as `0x${string}`, capsuleHash: m.capsuleHash as `0x${string}`, budgetCents: BigInt(m.budgetCents), expiresAt: BigInt(m.expiresAt), nonce: BigInt(m.nonce) } });
+  const bad = await otherAcct.signTypedData(toViem(td as unknown as AnyTypedData) as Parameters<typeof otherAcct.signTypedData>[0]);
   const r = await ops.submitSignature(db, owner, a.id, bad, T0);
   assert.equal(r.ok, false);
   assert.match(r.ok ? "" : r.error, /not made by the owner/);
@@ -128,7 +127,7 @@ test("the stored signature passes the full check, and fails if the signature is 
   const { db } = world();
   const a = await addSigned(db, ownerAcct, draft, T0);
   const stored = db.agents.find((x) => x.id === a.id)!;
-  const fields = { owner: owner.address, id: stored.id, name: stored.name, task: stored.task, category: stored.category, budget: stored.budget, expiresAt: stored.expiresAt, parentHash: stored.capsule!.parentHash };
+  const fields = { owner: owner.address, id: stored.id, name: stored.name, task: stored.task, category: stored.category, budget: stored.budget, expiresAt: stored.expiresAt, parentHash: stored.capsule!.parentHash, agentWallet: stored.agentWallet, verifyingContract: stored.capsule!.verifyingContract };
   assert.deepEqual(await verifyCapsule(fields, stored.capsule!), { ok: true, reason: null });
   const b = await addSigned(db, ownerAcct, draft, T0);
   const swapped = { ...stored.capsule!, signature: db.agents.find((x) => x.id === b.id)!.capsule!.signature };

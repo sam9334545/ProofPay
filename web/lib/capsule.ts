@@ -4,15 +4,37 @@ import type { Policy } from "./agents.ts";
 
 /**
  * The Mission Capsule: the owner's signed statement of what one agent may do.
- * EIP-712 typed data, so the wallet shows readable fields (not hex) and anyone can recover the signer.
+ * Supports EIP-712 v2 (with policy fields, agentWallet, and verifyingContract domain binding)
+ * as well as backward-compatible verification of legacy v1 capsules.
  * Pure and import-light on purpose: the same code runs on the server, in the browser and in tests.
  */
 
 export const CHAIN_ID = 84532; // Base Sepolia
-export const SCHEMA = "proofpay.mission-capsule/v1";
-export const DOMAIN = { name: "ProofPay", version: "1", chainId: CHAIN_ID } as const;
 export const ZERO32: Hex = `0x${"0".repeat(64)}`;
+export const ZERO_ADDR: Hex = `0x${"0".repeat(40)}`;
+export const DEFAULT_VERIFYING_CONTRACT: Hex = "0x0000000000000000000000000000000000000001";
 
+export const SCHEMA = "proofpay.mission-capsule/v1";
+export const SCHEMA_V2 = "proofpay.mission-capsule/v2";
+
+/** Legacy v1 domain (no verifyingContract). Retained only for checking pre-v2 capsules. */
+export const DOMAIN = { name: "ProofPay", version: "1", chainId: CHAIN_ID } as const;
+
+export function defaultVerifyingContract(): Hex {
+  const env = typeof process !== "undefined" ? process.env?.NEXT_PUBLIC_MISSION_REGISTRY_ADDRESS || process.env?.MISSION_REGISTRY_ADDRESS : undefined;
+  return env && /^0x[0-9a-fA-F]{40}$/.test(env) ? (env.toLowerCase() as Hex) : DEFAULT_VERIFYING_CONTRACT;
+}
+
+export function domainV2(verifyingContract: string = defaultVerifyingContract()) {
+  return {
+    name: "ProofPay",
+    version: "2",
+    chainId: CHAIN_ID,
+    verifyingContract: verifyingContract.toLowerCase() as Hex,
+  } as const;
+}
+
+/** Legacy v1 types. */
 export const TYPES = {
   MissionCapsule: [
     { name: "owner", type: "address" },
@@ -20,6 +42,26 @@ export const TYPES = {
     { name: "name", type: "string" },
     { name: "category", type: "string" },
     { name: "budgetCents", type: "uint256" },
+    { name: "expiresAt", type: "uint256" },
+    { name: "parentCapsuleHash", type: "bytes32" },
+    { name: "delegationAllowed", type: "bool" },
+    { name: "nonce", type: "uint256" },
+    { name: "capsuleHash", type: "bytes32" },
+  ],
+} as const;
+
+/** EIP-712 v2 types: includes agentWallet, perTxCapCents, reviewAboveCents, and allowedVendors on-chain. */
+export const TYPES_V2 = {
+  MissionCapsule: [
+    { name: "owner", type: "address" },
+    { name: "agentId", type: "string" },
+    { name: "agentWallet", type: "address" },
+    { name: "name", type: "string" },
+    { name: "category", type: "string" },
+    { name: "budgetCents", type: "uint256" },
+    { name: "perTxCapCents", type: "uint256" },
+    { name: "reviewAboveCents", type: "uint256" },
+    { name: "allowedVendors", type: "address[]" },
     { name: "expiresAt", type: "uint256" },
     { name: "parentCapsuleHash", type: "bytes32" },
     { name: "delegationAllowed", type: "bool" },
@@ -39,27 +81,81 @@ export type CapsuleFields = {
   /** Milliseconds since 1970 (as the rest of the app stores it). */
   expiresAt: number;
   parentHash: string | null;
-  /** Optional spending rules. Covered by the signature through the capsule hash. */
+  /** Optional spending rules. In v2, these are also enforced on-chain via typed data. */
   policy?: Policy;
+  /** Agent's own signing wallet address (or ZERO_ADDR if none). */
+  agentWallet?: string;
+  /** Whether this agent may create child helpers. Defaults to true. */
+  delegationAllowed?: boolean;
+  /** MissionRegistry contract address bound into EIP-712 v2 domain. */
+  verifyingContract?: string;
+  /** Defaults to "2" for all newly signed capsules. */
+  version?: "1" | "2";
 };
 
-export type StoredCapsule = { json: string; hash: string; signature: string; signer: string; nonce: string; signedAt: number; parentHash: string | null };
+export type StoredCapsule = {
+  json: string;
+  hash: string;
+  signature: string;
+  signer: string;
+  nonce: string;
+  signedAt: number;
+  parentHash: string | null;
+  version?: "1" | "2";
+  verifyingContract?: string;
+  agentWallet?: string;
+};
 
+export const centsOf = (n: number | undefined): bigint => (n !== undefined && Number.isFinite(n) && n > 0 ? BigInt(Math.round(n * 100)) : BigInt(0));
 export const budgetCents = (budget: number) => BigInt(Math.round(budget * 100));
 export const newNonce = () => BigInt("0x" + Array.from(globalThis.crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("")).toString();
 
+export function isLegacyCapsule(c: Pick<StoredCapsule, "version" | "json"> | undefined | null): boolean {
+  if (!c) return false;
+  if (c.version === "2") return false;
+  if (c.version === "1") return true;
+  return !c.json.includes(`"${SCHEMA_V2}"`);
+}
+
+function normVendors(vendors?: string[]): string[] {
+  return [...new Set((vendors ?? []).map((v) => v.toLowerCase().trim()).filter((v) => /^0x[0-9a-f]{40}$/.test(v)))].sort();
+}
+
 /** The private capsule document. Its hash is inside the signed data, so changing any word breaks the signature. */
 export function capsuleJson(f: CapsuleFields, nonce: string): string {
+  if (f.version === "1") {
+    return canonical({
+      schema: SCHEMA,
+      capsuleId: f.id,
+      owner: f.owner.toLowerCase(),
+      agent: { id: f.id, name: f.name },
+      task: { description: f.task },
+      spending: { maxBudgetCents: budgetCents(f.budget).toString() },
+      scope: { allowedCategories: [f.category] },
+      time: { expiresAt: f.expiresAt },
+      delegation: { allowed: f.delegationAllowed !== false, parentCapsuleHash: f.parentHash ?? ZERO32 },
+      ...(f.policy && Object.keys(f.policy).length ? { policy: f.policy } : {}),
+      nonce,
+    });
+  }
+  const agentWallet = (f.agentWallet || ZERO_ADDR).toLowerCase();
+  const vc = (f.verifyingContract || defaultVerifyingContract()).toLowerCase();
+  const vendors = normVendors(f.policy?.vendors);
   return canonical({
-    schema: SCHEMA,
+    schema: SCHEMA_V2,
     capsuleId: f.id,
+    verifyingContract: vc,
     owner: f.owner.toLowerCase(),
-    agent: { id: f.id, name: f.name },
+    agent: { id: f.id, name: f.name, wallet: agentWallet },
     task: { description: f.task },
-    spending: { maxBudgetCents: budgetCents(f.budget).toString() },
-    scope: { allowedCategories: [f.category] },
+    spending: {
+      maxBudgetCents: budgetCents(f.budget).toString(),
+      perTxCapCents: centsOf(f.policy?.perTxCap).toString(),
+      reviewAboveCents: centsOf(f.policy?.reviewAbove).toString(),
+    },
+    scope: { allowedCategories: [f.category], allowedVendors: vendors },
     time: { expiresAt: f.expiresAt },
-    delegation: { allowed: true, parentCapsuleHash: f.parentHash ?? ZERO32 },
+    delegation: { allowed: f.delegationAllowed !== false, parentCapsuleHash: f.parentHash ?? ZERO32 },
     ...(f.policy && Object.keys(f.policy).length ? { policy: f.policy } : {}),
     nonce,
   });
@@ -74,19 +170,45 @@ export function typedDataFor(f: CapsuleFields, nonce: string) {
 
 /** Same typed data, built from an already-known document hash. Lets a public page re-check a signature without ever seeing the private task text. */
 export function typedDataWithHash(f: Omit<CapsuleFields, "task">, nonce: string, hash: string) {
+  if (f.version === "1") {
+    return {
+      domain: { ...DOMAIN },
+      types: { MissionCapsule: [...TYPES.MissionCapsule] },
+      primaryType: "MissionCapsule" as const,
+      message: {
+        owner: f.owner,
+        agentId: f.id,
+        name: f.name,
+        category: f.category,
+        budgetCents: budgetCents(f.budget).toString(),
+        expiresAt: Math.floor(f.expiresAt / 1000).toString(),
+        parentCapsuleHash: (f.parentHash ?? ZERO32) as string,
+        delegationAllowed: f.delegationAllowed !== false,
+        nonce,
+        capsuleHash: hash,
+      },
+    };
+  }
+  const vc = (f.verifyingContract || defaultVerifyingContract()).toLowerCase();
+  const agentWallet = (f.agentWallet || ZERO_ADDR).toLowerCase();
+  const vendors = normVendors(f.policy?.vendors);
   return {
-    domain: { ...DOMAIN },
-    types: { MissionCapsule: [...TYPES.MissionCapsule] },
+    domain: domainV2(vc),
+    types: { MissionCapsule: [...TYPES_V2.MissionCapsule] },
     primaryType: "MissionCapsule" as const,
     message: {
       owner: f.owner,
       agentId: f.id,
+      agentWallet,
       name: f.name,
       category: f.category,
       budgetCents: budgetCents(f.budget).toString(),
+      perTxCapCents: centsOf(f.policy?.perTxCap).toString(),
+      reviewAboveCents: centsOf(f.policy?.reviewAbove).toString(),
+      allowedVendors: vendors,
       expiresAt: Math.floor(f.expiresAt / 1000).toString(),
       parentCapsuleHash: (f.parentHash ?? ZERO32) as string,
-      delegationAllowed: true,
+      delegationAllowed: f.delegationAllowed !== false,
       nonce,
       capsuleHash: hash,
     },
@@ -94,25 +216,80 @@ export function typedDataWithHash(f: Omit<CapsuleFields, "task">, nonce: string,
 }
 
 export type WireTypedData = ReturnType<typeof typedDataFor>;
+export type AnyTypedData = {
+  domain: Record<string, unknown>;
+  types: Record<string, readonly { name: string; type: string }[]>;
+  primaryType: string;
+  message: Record<string, unknown>;
+};
 
 /** MetaMask wants the domain type listed explicitly. */
-export const forWallet = (td: WireTypedData) => ({ ...td, types: { EIP712Domain: [{ name: "name", type: "string" }, { name: "version", type: "string" }, { name: "chainId", type: "uint256" }], ...td.types } });
+export function forWallet<T extends AnyTypedData>(td: T) {
+  const eip712Domain = [
+    { name: "name", type: "string" },
+    { name: "version", type: "string" },
+    { name: "chainId", type: "uint256" },
+    ...("verifyingContract" in td.domain && td.domain.verifyingContract ? [{ name: "verifyingContract", type: "address" }] : []),
+  ];
+  return { ...td, types: { EIP712Domain: eip712Domain, ...td.types } };
+}
 
-/** viem wants real bigints. */
-export function toViem(td: WireTypedData) {
-  const m = td.message;
+const UINT_FIELDS = new Set([
+  "budgetCents",
+  "perTxCapCents",
+  "reviewAboveCents",
+  "amountCents",
+  "expiresAt",
+  "nonce",
+  "deadline",
+  "validUntil",
+  "guardianNonce",
+]);
+
+/** viem wants real bigints for uint256 fields. Works for MissionCapsule v1/v2, RegisterAgent, PurchaseIntent, and GuardianAttestation. */
+export function toViem(td: AnyTypedData) {
+  const msg: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(td.message)) {
+    if (UINT_FIELDS.has(k) && (typeof v === "string" || typeof v === "number")) {
+      msg[k] = BigInt(v);
+    } else {
+      msg[k] = v;
+    }
+  }
   return {
-    domain: td.domain,
-    types: { MissionCapsule: [...TYPES.MissionCapsule] },
-    primaryType: "MissionCapsule" as const,
-    message: { ...m, owner: m.owner as Hex, parentCapsuleHash: m.parentCapsuleHash as Hex, capsuleHash: m.capsuleHash as Hex, budgetCents: BigInt(m.budgetCents), expiresAt: BigInt(m.expiresAt), nonce: BigInt(m.nonce) },
+    domain: td.domain as Record<string, unknown>,
+    types: td.types as Record<string, readonly { name: string; type: string }[]>,
+    primaryType: td.primaryType,
+    message: msg,
+  };
+}
+
+/** Builds the Solidity struct tuple expected by MissionRegistry.createMission(Capsule, signature). */
+export function missionTupleFromTypedData(td: WireTypedData) {
+  const m = td.message as Record<string, unknown>;
+  const vendors = Array.isArray(m.allowedVendors) ? (m.allowedVendors as string[]).map((v) => v as Hex) : [];
+  return {
+    owner: String(m.owner) as Hex,
+    agentId: String(m.agentId),
+    agentWallet: String(m.agentWallet || ZERO_ADDR) as Hex,
+    name: String(m.name),
+    category: String(m.category),
+    budgetCents: BigInt(String(m.budgetCents)),
+    perTxCapCents: BigInt(String(m.perTxCapCents ?? "0")),
+    reviewAboveCents: BigInt(String(m.reviewAboveCents ?? "0")),
+    allowedVendors: vendors,
+    expiresAt: BigInt(String(m.expiresAt)),
+    parentCapsuleHash: String(m.parentCapsuleHash) as Hex,
+    delegationAllowed: Boolean(m.delegationAllowed),
+    nonce: BigInt(String(m.nonce)),
+    capsuleHash: String(m.capsuleHash) as Hex,
   };
 }
 
 /** Who signed this typed data? Returns the lowercase address, or null if the signature is malformed. */
-export async function recoverSigner(td: WireTypedData, signature: string): Promise<string | null> {
+export async function recoverSigner(td: AnyTypedData, signature: string): Promise<string | null> {
   try {
-    return (await recoverTypedDataAddress({ ...toViem(td), signature: signature as Hex })).toLowerCase();
+    return (await recoverTypedDataAddress({ ...(toViem(td) as Parameters<typeof recoverTypedDataAddress>[0]), signature: signature as Hex })).toLowerCase();
   } catch {
     return null;
   }
@@ -120,14 +297,25 @@ export async function recoverSigner(td: WireTypedData, signature: string): Promi
 
 export type CapsuleCheck = { ok: boolean; reason: string | null };
 
+function fieldsForStored(f: CapsuleFields, c: StoredCapsule): CapsuleFields {
+  const version: "1" | "2" = isLegacyCapsule(c) ? "1" : "2";
+  return {
+    ...f,
+    version,
+    verifyingContract: c.verifyingContract ?? f.verifyingContract,
+    agentWallet: c.agentWallet ?? f.agentWallet,
+  };
+}
+
 /**
  * Full check: the stored document still hashes to what was signed, still matches the agent's current limits,
- * and the signature recovers to the owner.
+ * and the signature recovers to the owner. Handles both v2 and legacy v1 capsules cleanly.
  */
 export async function verifyCapsule(f: CapsuleFields, c: StoredCapsule): Promise<CapsuleCheck> {
   const intact = capsuleIntact(f, c);
   if (!intact.ok) return intact;
-  const signer = await recoverSigner(typedDataFor(f, c.nonce), c.signature);
+  const eff = fieldsForStored(f, c);
+  const signer = await recoverSigner(typedDataFor(eff, c.nonce), c.signature);
   if (!signer) return { ok: false, reason: "The signature is malformed." };
   if (signer !== f.owner.toLowerCase()) return { ok: false, reason: "The signature was not made by the owner's wallet." };
   if (c.signer.toLowerCase() !== signer) return { ok: false, reason: "The recorded signer does not match the signature." };
@@ -137,7 +325,8 @@ export async function verifyCapsule(f: CapsuleFields, c: StoredCapsule): Promise
 /** Quick synchronous half of the check: used on every purchase. Detects edited limits or documents. */
 export function capsuleIntact(f: CapsuleFields, c: StoredCapsule | undefined | null): CapsuleCheck {
   if (!c) return { ok: false, reason: "The owner has not signed this agent's limits yet." };
-  const json = capsuleJson(f, c.nonce);
+  const eff = fieldsForStored(f, c);
+  const json = capsuleJson(eff, c.nonce);
   if (json !== c.json) return { ok: false, reason: "The agent's limits no longer match what the owner signed." };
   if (capsuleHash(json) !== c.hash) return { ok: false, reason: "The signed document was changed." };
   if (c.signer.toLowerCase() !== f.owner.toLowerCase()) return { ok: false, reason: "The signer is not the owner." };
@@ -145,7 +334,7 @@ export function capsuleIntact(f: CapsuleFields, c: StoredCapsule | undefined | n
 }
 
 /** Plain-English version shown before anyone signs. */
-export function plainSummary(f: Pick<CapsuleFields, "name" | "budget" | "expiresAt" | "parentHash" | "policy">, categoryLabel: string, money: string): string {
+export function plainSummary(f: Pick<CapsuleFields, "name" | "budget" | "expiresAt" | "parentHash" | "policy" | "delegationAllowed">, categoryLabel: string, money: string): string {
   const until = new Date(f.expiresAt).toLocaleString("en-GB", { weekday: "long", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   const p = f.policy;
   const rules = [
@@ -153,5 +342,10 @@ export function plainSummary(f: Pick<CapsuleFields, "name" | "budget" | "expires
     p?.reviewAbove !== undefined ? `your approval for anything above ${p.reviewAbove.toLocaleString("en-US")}` : "",
     p?.vendors?.length ? `only ${p.vendors.length} approved vendor${p.vendors.length > 1 ? "s" : ""}` : "",
   ].filter(Boolean);
-  return `${f.name} may spend up to ${money} on ${categoryLabel} until ${until}.${rules.length ? ` Rules: ${rules.join(", ")}.` : ""}${f.parentHash ? " It is a helper, so it can never exceed its parent's limits." : " It can hire helpers, but their limits can only be smaller."} It cannot buy anything else.`;
+  const deleg = f.parentHash
+    ? " It is a helper, so it can never exceed its parent's limits."
+    : f.delegationAllowed === false
+      ? " It cannot hire helpers."
+      : " It can hire helpers, but their limits can only be smaller.";
+  return `${f.name} may spend up to ${money} on ${categoryLabel} until ${until}.${rules.length ? ` Rules: ${rules.join(", ")}.` : ""}${deleg} It cannot buy anything else.`;
 }

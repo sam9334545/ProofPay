@@ -1,5 +1,7 @@
+import { createPublicClient, createWalletClient, http, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { forWallet, toViem, type WireTypedData } from "@/lib/capsule";
+import { baseSepolia } from "viem/chains";
+import { forWallet, toViem, type AnyTypedData } from "@/lib/capsule";
 
 /**
  * Browser-side wallets. Two kinds sign through the same code:
@@ -87,13 +89,30 @@ export function forgetDemoWallet() {
   }
 }
 
-export type Signer = { kind: "demo" | "metamask"; address: string; signTypedData: (td: WireTypedData) => Promise<string> };
+export type Signer = {
+  kind: "demo" | "metamask";
+  address: string;
+  signTypedData: (td: AnyTypedData) => Promise<string>;
+  sendTx?: (tx: { to: Hex; data: Hex; rpcUrl?: string }) => Promise<{ hash: string; blockNumber?: number }>;
+};
 
 /** The wallet that controls `address` in this browser, or null if it is not here (for example a different device). */
 export async function signerFor(address: string): Promise<Signer | null> {
   const demo = demoAccount();
   if (demo && demo.address.toLowerCase() === address.toLowerCase()) {
-    return { kind: "demo", address, signTypedData: (td) => demo.signTypedData(toViem(td)) };
+    return {
+      kind: "demo",
+      address,
+      signTypedData: (td) => demo.signTypedData(toViem(td) as Parameters<typeof demo.signTypedData>[0]),
+      sendTx: async ({ to, data, rpcUrl }) => {
+        const transport = http(rpcUrl || "https://sepolia.base.org", { timeout: 15_000 });
+        const wallet = createWalletClient({ account: demo, chain: baseSepolia, transport });
+        const pub = createPublicClient({ chain: baseSepolia, transport });
+        const hash = await wallet.sendTransaction({ to, data, value: BigInt(0) });
+        const r = await pub.waitForTransactionReceipt({ hash, timeout: 20_000 }).catch(() => null);
+        return { hash, ...(r ? { blockNumber: Number(r.blockNumber) } : {}) };
+      },
+    };
   }
   const eth = await findMetaMask();
   if (!eth) return null;
@@ -101,5 +120,10 @@ export async function signerFor(address: string): Promise<Signer | null> {
     kind: "metamask",
     address,
     signTypedData: (td) => eth.request({ method: "eth_signTypedData_v4", params: [address, JSON.stringify(forWallet(td))] }) as Promise<string>,
+    sendTx: async ({ to, data }) => {
+      await switchToBaseSepolia(eth);
+      const hash = (await eth.request({ method: "eth_sendTransaction", params: [{ from: address, to, data, value: "0x0" }] })) as string;
+      return { hash };
+    },
   };
 }
