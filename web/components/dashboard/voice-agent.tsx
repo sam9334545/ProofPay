@@ -74,6 +74,8 @@ export function VoiceAgent({
   const pendingRef = useRef<Pending | null>(null);
   const proposalRef = useRef<Proposal | null>(null);
   const mutedRef = useRef(muted);
+  const logListRef = useRef<HTMLUListElement | null>(null);
+  const proposalBoxRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     agentsRef.current = agents;
@@ -81,6 +83,14 @@ export function VoiceAgent({
   useEffect(() => {
     mutedRef.current = muted;
   }, [muted]);
+  useEffect(() => {
+    if (logListRef.current) logListRef.current.scrollTop = logListRef.current.scrollHeight;
+  }, [log.length]);
+  useEffect(() => {
+    if (proposal && proposalBoxRef.current) {
+      proposalBoxRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [proposal]);
 
   const setProposal = (p: Proposal | null) => {
     proposalRef.current = p;
@@ -307,7 +317,7 @@ export function VoiceAgent({
       </div>
 
       {log.length > 0 && (
-        <ul aria-label="Conversation" className="mt-5 max-h-52 space-y-2 overflow-y-auto pr-1 text-sm">
+        <ul ref={logListRef} aria-label="Conversation" className={`mt-5 space-y-2 overflow-y-auto pr-1 text-sm ${proposal ? "max-h-36" : "max-h-52"}`}>
           {log.map((l, i) => (
             <li key={i} className={l.who === "you" ? "flex justify-end" : "flex"}>
               <span
@@ -323,7 +333,7 @@ export function VoiceAgent({
       )}
 
       {proposal && (
-        <div className="mt-5 border-[3px] border-ink bg-[#e3f4ec] p-4">
+        <div ref={proposalBoxRef} className="mt-5 border-[3px] border-ink bg-[#e3f4ec] p-4">
           <p className="font-mono text-[0.7rem] text-ink-soft uppercase">2 · Check this</p>
           <p className="mt-1 font-display text-lg font-semibold text-ink">
             {proposal.name}
