@@ -36,7 +36,9 @@ const rep = await deploy("ReputationRegistry");
 
 const wire = await wallet.writeContract({ address: reg.address, abi: reg.abi, functionName: "setEscrow", args: [esc.address] });
 await pub.waitForTransactionReceipt({ hash: wire });
-console.log("MissionRegistry wired to ProofPayEscrow");
+const wireRep = await wallet.writeContract({ address: esc.address, abi: esc.abi, functionName: "setReputationRegistry", args: [rep.address] });
+await pub.waitForTransactionReceipt({ hash: wireRep });
+console.log("MissionRegistry and ReputationRegistry wired to ProofPayEscrow");
 
 mkdirSync(join(root, "deployments"), { recursive: true });
 const out = {

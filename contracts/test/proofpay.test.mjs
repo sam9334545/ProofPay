@@ -31,11 +31,13 @@ async function world() {
   const usd = await deploy(chain, DEPLOYER, "DemoUSD");
   const agentReg = await deploy(chain, DEPLOYER, "AgentRegistry");
   const reg = await deploy(chain, DEPLOYER, "MissionRegistry", [agentReg.address]);
+  const rep = await deploy(chain, DEPLOYER, "ReputationRegistry");
   const esc = await deploy(chain, DEPLOYER, "ProofPayEscrow", [usd.address, reg.address, agentReg.address, guardianKey.address]);
   assert.ok((await send(chain, DEPLOYER, reg, "setEscrow", [esc.address])).ok);
+  assert.ok((await send(chain, DEPLOYER, esc, "setReputationRegistry", [rep.address])).ok);
   assert.ok((await send(chain, OWNER, usd, "faucet")).ok);
   assert.ok((await send(chain, OWNER, usd, "approve", [esc.address, 2n ** 255n])).ok);
-  return { chain, usd, agentReg, reg, esc, nonce: 100n };
+  return { chain, usd, agentReg, reg, rep, esc, nonce: 100n };
 }
 
 async function registerAgentOnChain(w, agentId, aKey = agentAKey, oKey = ownerKey) {
@@ -385,20 +387,59 @@ test("temporary suspend freezes child spend without losing budget, and unsuspend
   assert.ok((await fund(w, child.id, 50_000)).ok);
 });
 
-test("escrow dispute court splits locked DemoUSD between vendor and buyer refund", async () => {
+test("escrow dispute court enforces response window, mutual agreement, and deterministic rule split + on-chain reputation", async () => {
   const w = await world();
   const root = await capsule(w, { budget: 5000 });
   await create(w, root);
   const ownerStart = await bal(w, OWNER);
+
+  // Order 1: Mutual split agreed by both sides (7000 bps = 70% vendor / 30% refund)
   assert.ok((await fund(w, root.id, 100_000)).ok); // 1,000 DemoUSD
   assert.ok((await send(w.chain, VENDOR, w.esc, "submit", [1n, cat("partial_csv")])).ok);
-  assert.ok((await send(w.chain, OWNER, w.esc, "raiseDispute", [1n, cat("only_70_pct_rows")])).ok);
-  assert.ok((await send(w.chain, VENDOR, w.esc, "respondToDispute", [1n, cat("vendor_log")])).ok);
-  assert.ok((await send(w.chain, OWNER, w.esc, "resolveDispute", [1n, 7000, cat("arbitrated_70_30")])).ok);
+  assert.ok((await send(w.chain, OWNER, w.esc, "raiseDispute", [1n, 7000, cat("only_70_pct_rows")])).ok);
+
+  // Buyer cannot settle immediately before vendor response or DISPUTE_RESPONSE_WINDOW
+  const tooEarly = await send(w.chain, OWNER, w.esc, "resolveDispute", [1n, cat("premature")]);
+  assert.equal(tooEarly.error, "TooEarly", "buyer cannot settle before vendor responds or deadline passes");
+
+  // Unauthorized deployer cannot settle dispute arbitrarily
+  const unauth = await send(w.chain, DEPLOYER, w.esc, "resolveDispute", [1n, cat("arb")]);
+  assert.equal(unauth.error, "NotParticipant", "deployer/arbitrator cannot unilaterally settle");
+
+  assert.ok((await send(w.chain, VENDOR, w.esc, "respondToDispute", [1n, 7000, cat("vendor_agrees_70_30")])).ok);
+  assert.ok((await send(w.chain, OWNER, w.esc, "resolveDispute", [1n, cat("mutual_70_30")])).ok);
 
   assert.equal(await bal(w, VENDOR), 700_000_000n); // 700 DemoUSD
   assert.equal(await bal(w, OWNER), ownerStart - 700_000_000n); // 300 DemoUSD refunded
   assert.equal((await send(w.chain, OWNER, w.reg, "available", [root.id])).value, 430_000n); // 4,300 DemoUSD free
+
+  // Order 2: Disagreement settles at deterministic on-chain rule (late submission -> 80% vendor)
+  assert.ok((await fund(w, root.id, 100_000)).ok); // id 2
+  w.chain.time += 2 * DAY + 10; // past deadline => late delivery rule = 8000 bps
+  assert.ok((await send(w.chain, VENDOR, w.esc, "submit", [2n, cat("late_csv")])).ok);
+  assert.ok((await send(w.chain, OWNER, w.esc, "raiseDispute", [2n, 0, cat("too_late")])).ok);
+  assert.ok((await send(w.chain, VENDOR, w.esc, "respondToDispute", [2n, 10000, cat("delivered_all")])).ok);
+  assert.ok((await send(w.chain, OWNER, w.esc, "resolveDispute", [2n, cat("rule_outcome")])).ok);
+  assert.equal(await bal(w, VENDOR), 700_000_000n + 800_000_000n); // 700 + 800 DemoUSD
+
+  // Contract recorded contextual reputation automatically on both settlements
+  const stats = (await send(w.chain, OWNER, w.rep, "getStats", [VENDOR, cat("DATA_PROCESSING")])).value;
+  assert.equal(stats.completed, 2n);
+  assert.equal(stats.positive, 2n);
+  assert.equal(stats.settledCents, 150_000n);
+});
+
+test("escrow dispute allows rule settlement after response window expires if counterparty stays silent", async () => {
+  const w = await world();
+  const root = await capsule(w, { budget: 5000 });
+  await create(w, root);
+  const ownerStart = await bal(w, OWNER);
+  assert.ok((await fund(w, root.id, 50_000)).ok); // 500 DemoUSD, not delivered -> rule = 0 bps
+  assert.ok((await send(w.chain, OWNER, w.esc, "raiseDispute", [1n, 0, cat("no_delivery")])).ok);
+  assert.equal((await send(w.chain, OWNER, w.esc, "resolveDispute", [1n, cat("early")])).error, "TooEarly");
+  w.chain.time += 2 * DAY + 5;
+  assert.ok((await send(w.chain, OWNER, w.esc, "resolveDispute", [1n, cat("timeout_rule")])).ok);
+  assert.equal(await bal(w, OWNER), ownerStart, "100% refunded under rule when never delivered");
 });
 
 test("reputation registry records category-scoped stats and rejects duplicate evidence", async () => {

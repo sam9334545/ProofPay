@@ -52,6 +52,8 @@ export function splitAmounts(amount: number, vendorPct: number) {
   return { pct, vendorBps, vendorPayout, ownerRefund };
 }
 
+export const DISPUTE_RESPONSE_WINDOW_MS = 48 * 3_600_000;
+
 export function createDisputeRecord(
   order: Order,
   raisedBy: "owner" | "vendor",
@@ -64,6 +66,7 @@ export function createDisputeRecord(
     stage: "RAISED",
     raisedBy,
     openedAt: now,
+    responseDeadline: now + DISPUTE_RESPONSE_WINDOW_MS,
     claim: cleanText(claim, 300) || "Quality or scope disagreement escalated to Negotiation Court.",
     proposedVendorPct: clampPct(proposedVendorPct, ruleEvaluation.suggestedVendorPct),
     ruleEvaluation,

@@ -239,28 +239,28 @@ export const txBuilders = {
       args: [missionId],
     }),
   }),
-  raiseDispute: (escrowAddress: Hex, onChainOrderId: bigint, evidenceText: string) => ({
+  raiseDispute: (escrowAddress: Hex, onChainOrderId: bigint, proposedVendorBps: number, evidenceText: string) => ({
     to: escrowAddress,
     data: encodeFunctionData({
       abi: CONTRACT_ABIS.ProofPayEscrow,
       functionName: "raiseDispute",
-      args: [onChainOrderId, taskHashOf(evidenceText)],
+      args: [onChainOrderId, proposedVendorBps, taskHashOf(evidenceText)],
     }),
   }),
-  respondToDispute: (escrowAddress: Hex, onChainOrderId: bigint, evidenceText: string) => ({
+  respondToDispute: (escrowAddress: Hex, onChainOrderId: bigint, proposedVendorBps: number, evidenceText: string) => ({
     to: escrowAddress,
     data: encodeFunctionData({
       abi: CONTRACT_ABIS.ProofPayEscrow,
       functionName: "respondToDispute",
-      args: [onChainOrderId, taskHashOf(evidenceText)],
+      args: [onChainOrderId, proposedVendorBps, taskHashOf(evidenceText)],
     }),
   }),
-  resolveDispute: (escrowAddress: Hex, onChainOrderId: bigint, vendorBps: number, rationaleText: string) => ({
+  resolveDispute: (escrowAddress: Hex, onChainOrderId: bigint, rationaleText: string) => ({
     to: escrowAddress,
     data: encodeFunctionData({
       abi: CONTRACT_ABIS.ProofPayEscrow,
       functionName: "resolveDispute",
-      args: [onChainOrderId, vendorBps, taskHashOf(rationaleText)],
+      args: [onChainOrderId, taskHashOf(rationaleText)],
     }),
   }),
   activateKillSwitch: (registryAddress: Hex, missionIds: Hex[]) => ({

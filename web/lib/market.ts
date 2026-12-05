@@ -73,6 +73,7 @@ export type DisputeRecord = {
   stage: "RAISED" | "SELLER_RESPONDED" | "SETTLED";
   raisedBy: "owner" | "vendor";
   openedAt: number;
+  responseDeadline?: number;
   claim: string;
   proposedVendorPct: number;
   sellerResponse?: string;
@@ -141,7 +142,8 @@ export type OnChainEscrowState = {
   tx?: string;
   block?: number;
   network?: "base-sepolia" | "local-evm";
-  status: "SIMULATED" | "FUNDED" | "SUBMITTED" | "RELEASED" | "REFUNDED" | "REVERTED";
+  status: "SIMULATED" | "FUNDED" | "SUBMITTED" | "RELEASED" | "REFUNDED" | "SPLIT_SETTLED" | "REVERTED";
+  verified?: boolean;
   revertReason?: string;
   errorName?: string;
 };

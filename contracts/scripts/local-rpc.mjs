@@ -19,7 +19,8 @@ const CHAIN_ID = 84532;
 const DEPLOYER_PK = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"; // hardhat #0 test-only
 const OWNER_PK = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"; // hardhat #1 test-only
 const VENDOR_PK = "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a"; // hardhat #2 test-only
-const RELAYER_PK = "0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6"; // hardhat #3 test-only
+const RELAYER_PK = "0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6"; // hardhat #3 relayer test-only
+const GUARDIAN_PK = "0x8b3a350cf5c34c9194ca85829a2df0ec3153be0318b5e2d3348e872092edffba"; // hardhat #5 dedicated Guardian signer test-only
 
 const art = (n) => JSON.parse(readFileSync(join(root, "build", `${n}.json`), "utf8"));
 const common = Common.custom({ chainId: CHAIN_ID }, { baseChain: "mainnet", hardfork: Hardfork.Shanghai });
@@ -80,7 +81,8 @@ async function execLocal(from, to, data, value = 0n) {
 }
 
 const deployer = privateKeyToAccount(DEPLOYER_PK).address;
-const guardianSigner = privateKeyToAccount(RELAYER_PK).address;
+const relayerAddress = privateKeyToAccount(RELAYER_PK).address;
+const guardianSigner = privateKeyToAccount(GUARDIAN_PK).address;
 
 async function deployLocal(name, args = []) {
   const a = art(name);
@@ -96,6 +98,7 @@ const esc = await deployLocal("ProofPayEscrow", [usd.address, reg.address, agent
 const log = await deployLocal("AnchorLog");
 const rep = await deployLocal("ReputationRegistry");
 await execLocal(deployer, reg.address, encodeFunctionData({ abi: reg.abi, functionName: "setEscrow", args: [esc.address] }));
+await execLocal(deployer, esc.address, encodeFunctionData({ abi: esc.abi, functionName: "setReputationRegistry", args: [rep.address] }));
 
 const deployment = {
   chainId: CHAIN_ID,
@@ -103,7 +106,7 @@ const deployment = {
   rpcUrl: `http://127.0.0.1:${PORT}`,
   deployer,
   guardianSigner,
-  relayerAddress: guardianSigner,
+  relayerAddress,
   at: new Date().toISOString(),
   DemoUSD: usd.address,
   AgentRegistry: agentReg.address,

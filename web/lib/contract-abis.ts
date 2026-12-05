@@ -1943,6 +1943,18 @@ export const CONTRACT_ABIS = {
         },
         {
           "indexed": false,
+          "internalType": "uint16",
+          "name": "proposedVendorBps",
+          "type": "uint16"
+        },
+        {
+          "indexed": false,
+          "internalType": "uint16",
+          "name": "ruleVendorBps",
+          "type": "uint16"
+        },
+        {
+          "indexed": false,
           "internalType": "bytes32",
           "name": "evidenceHash",
           "type": "bytes32"
@@ -1980,6 +1992,12 @@ export const CONTRACT_ABIS = {
         },
         {
           "indexed": false,
+          "internalType": "bool",
+          "name": "mutual",
+          "type": "bool"
+        },
+        {
+          "indexed": false,
           "internalType": "bytes32",
           "name": "rationaleHash",
           "type": "bytes32"
@@ -2000,8 +2018,14 @@ export const CONTRACT_ABIS = {
         {
           "indexed": true,
           "internalType": "address",
-          "name": "vendor",
+          "name": "responder",
           "type": "address"
+        },
+        {
+          "indexed": false,
+          "internalType": "uint16",
+          "name": "proposedVendorBps",
+          "type": "uint16"
         },
         {
           "indexed": false,
@@ -2174,6 +2198,19 @@ export const CONTRACT_ABIS = {
       "inputs": [
         {
           "indexed": true,
+          "internalType": "address",
+          "name": "registry",
+          "type": "address"
+        }
+      ],
+      "name": "ReputationRegistrySet",
+      "type": "event"
+    },
+    {
+      "anonymous": false,
+      "inputs": [
+        {
+          "indexed": true,
           "internalType": "uint256",
           "name": "id",
           "type": "uint256"
@@ -2196,6 +2233,19 @@ export const CONTRACT_ABIS = {
           "internalType": "bytes32",
           "name": "",
           "type": "bytes32"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
+      "inputs": [],
+      "name": "DISPUTE_RESPONSE_WINDOW",
+      "outputs": [
+        {
+          "internalType": "uint256",
+          "name": "",
+          "type": "uint256"
         }
       ],
       "stateMutability": "view",
@@ -2486,6 +2536,21 @@ export const CONTRACT_ABIS = {
         },
         {
           "internalType": "uint16",
+          "name": "buyerProposedBps",
+          "type": "uint16"
+        },
+        {
+          "internalType": "uint16",
+          "name": "sellerProposedBps",
+          "type": "uint16"
+        },
+        {
+          "internalType": "uint16",
+          "name": "ruleVendorBps",
+          "type": "uint16"
+        },
+        {
+          "internalType": "uint16",
           "name": "vendorBps",
           "type": "uint16"
         },
@@ -2619,6 +2684,11 @@ export const CONTRACT_ABIS = {
         },
         {
           "internalType": "bytes32",
+          "name": "category",
+          "type": "bytes32"
+        },
+        {
+          "internalType": "bytes32",
           "name": "taskHash",
           "type": "bytes32"
         },
@@ -2637,6 +2707,11 @@ export const CONTRACT_ABIS = {
           "internalType": "uint256",
           "name": "id",
           "type": "uint256"
+        },
+        {
+          "internalType": "uint16",
+          "name": "proposedVendorBps",
+          "type": "uint16"
         },
         {
           "internalType": "bytes32",
@@ -2707,16 +2782,24 @@ export const CONTRACT_ABIS = {
       "type": "function"
     },
     {
+      "inputs": [],
+      "name": "reputation",
+      "outputs": [
+        {
+          "internalType": "contract ReputationRegistry",
+          "name": "",
+          "type": "address"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
       "inputs": [
         {
           "internalType": "uint256",
           "name": "id",
           "type": "uint256"
-        },
-        {
-          "internalType": "uint16",
-          "name": "vendorBps",
-          "type": "uint16"
         },
         {
           "internalType": "bytes32",
@@ -2737,8 +2820,13 @@ export const CONTRACT_ABIS = {
           "type": "uint256"
         },
         {
+          "internalType": "uint16",
+          "name": "proposedVendorBps",
+          "type": "uint16"
+        },
+        {
           "internalType": "bytes32",
-          "name": "sellerEvidenceHash",
+          "name": "counterEvidenceHash",
           "type": "bytes32"
         }
       ],
@@ -2756,6 +2844,19 @@ export const CONTRACT_ABIS = {
         }
       ],
       "name": "setGuardianSigner",
+      "outputs": [],
+      "stateMutability": "nonpayable",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "contract ReputationRegistry",
+          "name": "rep_",
+          "type": "address"
+        }
+      ],
+      "name": "setReputationRegistry",
       "outputs": [],
       "stateMutability": "nonpayable",
       "type": "function"
