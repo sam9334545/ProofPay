@@ -7,28 +7,224 @@ ProofPay lets an organisation create AI agents with scoped spending budgets, sig
 > [!IMPORTANT]
 > **Simulated vs. Real Guarantees:**
 > - **Simulated:** Token balances, escrow accounting (`DemoUSD`, 6 decimals), the Digital Immune System anomaly detector (`SIMULATED · ADVISORY ONLY`), Time Machine historical replay, and local EVM JSON-RPC (`http://127.0.0.1:8545`) when run without live Base Sepolia credentials. `DemoUSD` has zero real-world monetary value.
-> - **Real:** EIP-712 typed-data signatures (`MissionCapsule` v2, `PurchaseIntent`, `GuardianAttestation`, `AgentRegistration`), deterministic Guardian policy enforcement, Solidity contract reverts (`MissionRegistry`, `ProofPayEscrow`, `AgentRegistry`, `AnchorLog`), SHA-256 hash-chained activity logs, client-side cryptographic verification on `/verify/[token]`, and PostgreSQL/PGlite persistence.
+> - **Real:** EIP-712 typed-data signatures (`MissionCapsule` v2, `PurchaseIntent`, `GuardianAttestation`, `AgentRegistration`), deterministic Guardian policy enforcement, Solidity contract reverts (`MissionRegistry`, `ProofPayEscrow`, `AgentRegistry`, `AnchorLog`, `ReputationRegistry`), SHA-256 hash-chained activity logs, client-side cryptographic verification on `/verify/[token]`, and PostgreSQL/PGlite persistence.
 
-![ProofPay Landing Page](docs/screenshots/01-landing.png)
+![ProofPay Interactive 3D Landing Page](docs/screenshots/01-landing.png)
+
+*Editorial 3D scroll experience (`/`) pairing a signed `mission-capsule.json` preview with an animated Guardian delegation tree (`Agent A` `5,000 DemoUSD` → `Helper B` `1,500 DemoUSD`), vertical depth rail navigation, and session-aware routing to Owner/Vendor workspaces.*
 
 ---
 
 ## Table of Contents
 
-1. [Why ProofPay?](#why-proofpay)
-2. [Key Features](#key-features)
-3. [System Architecture](#system-architecture)
-4. [Tech Stack](#tech-stack)
-5. [Project Structure](#project-structure)
-6. [Local Setup & Environment Variables](#local-setup--environment-variables)
-7. [Smart Contracts](#smart-contracts)
-8. [API Reference](#api-reference)
-9. [Security Model & Invariants](#security-model--invariants)
-10. [Testing & Verification Results](#testing--verification-results)
-11. [Detailed Feature Walkthrough & Visual Showcase](#detailed-feature-walkthrough--visual-showcase)
+1. [Visual Feature Walkthrough (Live Screenshots)](#visual-feature-walkthrough)
+2. [Why ProofPay?](#why-proofpay)
+3. [Key Features Summary](#key-features-summary)
+4. [System Architecture & Sequence Flows](#system-architecture)
+5. [Tech Stack](#tech-stack)
+6. [Project Structure](#project-structure)
+7. [Local Setup & Environment Variables](#local-setup--environment-variables)
+8. [Smart Contracts](#smart-contracts)
+9. [API Reference](#api-reference)
+10. [Security Model & Invariants](#security-model--invariants)
+11. [Testing & Verification Results](#testing--verification-results)
 12. [Current Status, Limitations & Manual MetaMask Guide](#current-status-limitations--manual-metamask-guide)
 13. [Roadmap & Contributing](#roadmap--contributing)
 14. [License](#license)
+
+---
+
+## Visual Feature Walkthrough
+
+All screenshots below were captured live from ProofPay running at `http://localhost:3000` against the local EVM JSON-RPC node (`http://127.0.0.1:8545`, Chain ID `84532`), demonstrating every user workflow end to end.
+
+---
+
+### 1. Passwordless Wallet Authentication & Multi-Role Onboarding (`/welcome`)
+
+![Passwordless Wallet Authentication & Multi-Role Onboarding](docs/screenshots/02-welcome-login.png)
+
+Authentication uses cryptographic wallet signatures instead of passwords, supporting both browser extensions (MetaMask via EIP-1193) and an explicit browser-local **Demo Wallet (`SIMULATED`)** for rapid evaluation without risking real funds.
+- **How it works:** `/api/auth/challenge` issues a single-use cryptographic challenge nonce tied to the wallet address and requested role (`owner` or `vendor`). `/api/auth/verify` verifies the signed personal message with Viem and issues an HMAC-signed HTTP-only JWT cookie (`pp_session` via `jose`).
+- **Dual-Persona Wallet:** The same wallet address can act as both an **Owner** (buying services with agents) and a **Vendor** (publishing services and fulfilling escrows) with isolated profile states via `/api/auth/switch` (`RoleSwitch`).
+
+---
+
+### 2. EIP-712 v2 Mission Capsules & Dual-Signed Agent Identities
+
+![EIP-712 v2 Mission Capsule Signing Modal](docs/screenshots/03-sign-capsule-v2.png)
+
+An autonomous agent cannot spend a single cent until its human owner signs an **EIP-712 v2 Mission Capsule** specifying exact, immutable authority bounds.
+- **How it works:** `/api/market/agents/[id]/register` and `/api/market/agents/[id]/sign` build typed data bound to `domainV2(verifyingContract)` (`ProofPay`, version `"2"`, `chainId: 84532`, `verifyingContract: MissionRegistry`). The signed struct includes `owner`, `agentId`, deterministic `agentWallet`, `category`, `budgetCents`, `perTxCapCents`, `reviewAboveCents`, `allowedVendors`, `expiresAt`, `parentCapsuleHash`, `delegationAllowed`, a random anti-replay `nonce`, and `capsuleHash` (keeping raw private task text off-chain).
+- **What you see in the screenshot:** Before clicking **Register wallet & sign v2 limits**, the modal presents a plain-English summary alongside every raw EIP-712 field, registers the dual-signed (`ownerSig` + `agentSig`) identity on `AgentRegistry.sol`, and records the Mission Capsule in `MissionRegistry.sol`.
+
+---
+
+### 3. Deterministic Guardian Engine, AI Scope-Drift Advisory & On-Chain EVM Reverts
+
+![Deterministic Guardian Block & Real EVM Revert](docs/screenshots/04-blocked-evm-revert.png)
+
+Every proposed purchase passes through a defense-in-depth gate before escrow funds are locked: off-chain deterministic policy validation (`guardianCheck`), optional escalate-only AI scope-drift classification (`scope-drift-ai.ts`), and independent smart contract verification (`MissionRegistry` + `ProofPayEscrow`).
+- **How it works:** In the screenshot above, **Helper B** (`DATA_PROCESSING` mandate) attempts a prompt-injected purchase of **4K Streaming Team Bundle** (`Entertainment`, `1,500 DemoUSD`) from StreamFlix. The Guardian immediately marks the order `BLOCKED BY GUARDIAN` with an explicit rule failure and logs the attempt in the SHA-256 audit chain. Clicking **Verify real EVM revert** calls `/api/market/contracts` (`action: "simulate_revert"`), executing an actual `eth_call` against the EVM node using the agent's signed `PurchaseIntent` and Guardian `GuardianAttestation`—returning **`REAL EVM REVERT (local-evm): CategoryNotAllowed`**.
+- **Strict AI Invariant:** Even when `OPENAI_API_KEY` is configured (`gpt-4o-mini`), `applyScopeDriftAdvisory()` may only escalate `APPROVE` → `REVIEW`/`BLOCK` or `REVIEW` → `BLOCK`. It can **never** weaken a deterministic `BLOCK`.
+
+---
+
+### 4. Escrow State Machine, Deliverable Checks & 4-Minute Guided Demo (`Acme Scenario`)
+
+![Escrow Delivery, Verification & 4-Min Guided Demo](docs/screenshots/05-order-escrow-delivered.png)
+
+Money moves strictly through an explicit, state-checked escrow pipeline (`PROPOSED` → `PENDING` → `ACCEPTED` → `SUBMITTED` → `RELEASED`, or failure states `BLOCKED`, `DISPUTED`, `SPLIT_SETTLED`, `DECLINED`, `CANCELLED`, `REJECTED`, `EXPIRED`, `REFUNDED`).
+- **How it works:** Inside `/dashboard`, clicking **4-min guided demo** (`GuidedDemo`) walks owners through all 7 end-to-end steps while keeping every money-moving control strictly manual (signing agents, revoking helpers, locking escrow, inspecting deliverables, releasing payouts, and anchoring proofs).
+- **Delivery Verification:** When CleanCo delivers `Q3 Customer Dataset Cleaning` (`1,400 DemoUSD`), the UI runs structural format/size checks (`SHA-256` hash + character count + format criteria) while requiring the human owner to review the preview and explicitly click **Release 1,400 DemoUSD to CleanCo**.
+
+---
+
+### 5. Owner Control Plane, Agent Hierarchy & Cryptographic Trust Badges
+
+![Owner Dashboard Agents & Trust Badges](docs/screenshots/06-dashboard-agents.png)
+
+The **My agents** workspace tracks live budget allocation (`Total budget`, `Given to helpers`, `Spent on orders`, `Still free`), delegation depth (`D0` root vs. `D1..D3` helpers), expiration timers, and real-time cryptographic status badges alongside `Export W3C VC`, `Pause`, and cascading `Revoke` controls.
+- **How it works:** Each agent card in `AgentTree` surfaces verifiable badges tied directly to database and contract state:
+  - **`ACTIVE` / `SUSPENDED` / `REVOKED` / `EXPIRED`** lifecycle status.
+  - **`SIGNED V2 ✓`** confirming a valid `verifyingContract`-bound EIP-712 Mission Capsule (legacy v1 capsules are explicitly flagged `Legacy v1 · Re-sign v2`).
+  - **`WALLET ID ✓`** confirming dual-signed registration in `AgentRegistry.sol`.
+  - **`ON-CHAIN ✓`** confirming the capsule is registered inside `MissionRegistry.sol`.
+  - **`AUTONOMOUS`** vs. **`ASK OWNER`** mode plus per-tx caps and remaining spend bars.
+
+---
+
+### 6. Interactive Delegation Lineage Graph & Attenuation Visualization
+
+![Delegation Lineage Graph](docs/screenshots/07-lineage-graph.png)
+
+Toggling from **List** to **Map** renders `LineageMap` (`web/lib/lineage.ts` + `lineage-map.tsx`), a structured SVG graph mapping parent-to-child spending delegation, remaining budgets, blocked attempts, and cascading revocations.
+- **How it works:** `validateDelegationRules()` enforces monotonic attenuation up to `MAX_DEPTH = 3`: a helper cannot exceed its parent's remaining balance, expiration timestamp, allowed category, per-tx cap, or approval threshold (`reviewAbove`), and must stay inside a subset of the parent's allowed vendor wallets.
+- **What you see in the screenshot:** **Agent A (`D0`, `5,000`)** branches cleanly into **Helper B (`D1`, `1,500`, `REVOKED`)** with its dashed red edge pointing to the blocked **4K Streaming Team Bundle** attempt, alongside the green **Q3 Customer Dataset (`1,400`, `PAID`)** branch.
+
+---
+
+### 7. Zero-Login Public Proof Verifier (`/verify/[token]`)
+
+![Public Proof Verification Page](docs/screenshots/08-verify-public.png)
+
+Anyone given an order's share link (`/verify/[token]`) can independently verify its complete cryptographic integrity in their browser without logging in or trusting the ProofPay server.
+- **How it works:** `/api/verify/[token]` strips participant names and vendor wallet privacy fields (`privacy-preserving receipt`), returning only the hash-chained event sequence, public EIP-712 `MissionCapsule` parameters + signature, and recorded blockchain `PPA1` anchor metadata.
+- **Client-Side Verification:** `VerifyPage` and `VerifyProofs` recompute SHA-256 hashes over every event (`seq`, `at`, `actor`, `type`, `payload`, `prevHash`), recover the EIP-712 signing wallet locally via Viem, and verify the **72-byte `PPA1`** calldata commitment against the configured EVM RPC. A Python standalone CLI (`python tests/verify_chain.py --url ...`) reproduces the exact same check outside the browser.
+
+---
+
+### 8. Interactive Tamper Simulation & Hash-Chain Break Detection
+
+![Client-Side Tampering Detection](docs/screenshots/09-verify-tamper.png)
+
+The public verification page lets auditors actively test ProofPay's tamper-evident guarantees in-browser without mutating server records.
+- **How it works:** Clicking **Change an amount** adds `1` DemoUSD to an event (`amount 1400 became 1401`) or clicking **Delete the newest entry** / **Try raising the budget ×10** perturbs a local copy and re-runs the hash-chain and EIP-712 verifiers immediately.
+- **What you see in the screenshot:** Because changing even `1` DemoUSD breaks the SHA-256 digest link to every subsequent event, the banner flips immediately to **`✗ Tampering detected — This event's content does not match its hash, so it was changed.`**
+
+---
+
+### 9. Voice Guardian Assistant & Vendor Marketplace
+
+![Voice Guardian Assistant & Vendor Marketplace](docs/screenshots/10-marketplace-voice.png)
+
+A persistent **Talk to your Guardian** assistant (`VoiceAgent` on the left) works alongside the filterable **Marketplace** (`SearchControls` + service cards on the right) to translate natural-language goals into policy-compliant agents.
+- **How it works:** Owners click the microphone (`MediaRecorder` -> `/api/voice/transcribe` using Gnani `prisma-v3.0` or OpenAI) or type a goal such as `"I need research done, budget 2000"`. If execution mode or priority is ambiguous, the Guardian asks clarifying follow-ups (*"Should this agent act autonomously within its signed limits, or ask you before every purchase? Also tell me if speed, price, or quality matters most."*) before generating an agent draft validated by `validateDraft()`. When cloud keys are unset, the deterministic local parser (`voice-parse.ts`) handles intent extraction cleanly without failing.
+- **Marketplace Search:** `/api/market/search` filters vendor services across canonical categories (`DATA_PROCESSING`, `RESEARCH`, `DESIGN`, `MARKETING`, `ENGINEERING`, `LANGUAGE`, `ENTERTAINMENT`, `GENERAL`), price bounds, delivery SLA, and rating sorts while hiding vendors' private negotiation floors (`floorPrice`).
+
+---
+
+### 10. Owner Spend Review, Negotiation Savings & Audit Trail
+
+![Owner Spend Review Tab](docs/screenshots/11-spend-review.png)
+
+The **Spend review** tab (`/api/market/review`) gives finance owners a consolidated post-purchase audit view of settled spend, negotiation savings, purchase counts, and flagged items (`WORTH A LOOK`).
+- **How it works:** Each line item pairs the paid `DemoUSD` amount with the agent's stated purpose (`Why`), executing agent (`Agent A (Acme)`), final settlement state (`Paid`), and vendor track record (`1 finished job, 100% accepted`). Full account records are downloadable in JSON or CSV via `/api/market/export`.
+
+---
+
+### 11. Transaction Time Machine (Historical Policy Replay)
+
+![Transaction Time Machine Replay](docs/screenshots/12-time-machine.png)
+
+**Time Machine** (`/api/market/time-machine`) answers compliance and post-mortem questions such as *"Would this purchase have been approved 10 minutes ago before the owner updated limits or revoked a helper?"*
+- **How it works:** Reconstructs each agent's exact historical existence, signed capsule, allocation, `ESCROW_FUNDED`/`REFUNDED` spend balance, revocation timestamp, and kill-switch state at any chosen `atTime` from persisted Black Box audit records (`agentSpentAtTime()`), then evaluates `guardianCheck()` at both `atTime` and `now` side-by-side without ever creating orders or moving funds.
+- **What you see in the screenshot:** At `8:08:00 AM` (prior to Acme setup), replay accurately reports `not_created, 0 DemoUSD free` vs. `Now (active, 3,600 DemoUSD free)` alongside an itemized diff explaining why historical vs. current policy verdicts differ.
+
+---
+
+### 12. Digital Immune System (`SIMULATED · ADVISORY ONLY`)
+
+![Digital Immune System Panel](docs/screenshots/13-immune-system.png)
+
+The **Immune (SIM)** tab (`/api/market/immune`) aggregates rule-based behavioral anomaly signals from real Guardian blocks and order events to surface risky agents and potential blast radiuses.
+- **How it works:** `computeImmuneSystem()` scores each agent (`0–100`) based on total blocked attempts (`+15` per block up to `40`), burst probing (`>= 2` blocks within 15 minutes, `+25`), scope/vendor policy violations (`+20`), revoked/expired/paused attempts (`+25`), high 5-minute velocity (`>= 4` attempts, `+15`), and frequent rejections/declines (`+10`). It calculates severity (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`), descendant & open-escrow **blast radius**, and recommends `MONITOR`, `PAUSE_AGENT`, `REVOKE_AGENT`, or `KILL_SWITCH`.
+- **Advisory Boundary:** Strictly labeled **`SIMULATED · ADVISORY ONLY`**—this module never alters or overrides deterministic Guardian verdicts automatically.
+
+---
+
+### 13. Scoped Dataset Sharing Permissions & Instant Revocation
+
+![Dataset Sharing Permissions Panel](docs/screenshots/14-datasets.png)
+
+The **Datasets** tab (`/api/market/datasets`) lets owners grant vendors explicit, field-scoped dataset access permissions tied to an active agent, target vendor wallet, and optional escrow order.
+- **How it works:** Authorizing a share records allowed column names (`fieldsAllowed`, e.g., `customer_id, email_domain, region`), scope notes, payload byte count, and a `SHA-256` payload fingerprint (`7a32790e7ce3c976...`). Vendors querying `/api/market/datasets` only see `ACTIVE` shares explicitly authorized for their wallet; clicking **Revoke access** flips the state to `REVOKED` and immediately removes vendor visibility while logging the authorization event.
+
+---
+
+### 14. Emergency Kill Switch & Cascading Revocation
+
+![Emergency Kill Switch Confirmation Modal](docs/screenshots/15-kill-switch-modal.png)
+
+When an owner suspects prompt injection, compromised credentials, or runaway agent behavior, clicking **Kill switch** triggers an account-wide emergency halt (`/api/market/kill-switch`).
+- **How it works:** Confirming the modal marks `db.killSwitch[owner].paused = true` with an audit-logged reason, cascades immediate `revoked` status across every active root agent and descendant sub-agent, cancels all open negotiations (`AGREED`, `ESCALATED`, `QUESTIONS` → `CANCELLED`), and relays `activateKillSwitch()` on `MissionRegistry.sol` when contracts are active.
+- **Irreversible Agent Safety:** Even after clicking **Resume account** to clear the global pause (`paused = false`), previously revoked agents **remain permanently revoked** so compromised mandates cannot silently reactivate.
+
+---
+
+### 15. Vendor Desk, Service Catalog & Reverse-Auction Negotiation (`/vendor`)
+
+![Vendor Dashboard & Service Catalog](docs/screenshots/16-vendor-dashboard.png)
+
+Switching role via **Switch to Vendor** opens `/vendor` (`VendorDashboard`), giving service providers dedicated KPIs (`Waiting for you`, `In escrow`, `Paid to you`, `Your track record`), an order fulfillment workflow (`New requests` → `In progress` → `Delivered` → `Finished`), a **NegotiationInbox**, pricing **Insights** (`/api/market/insights`), and catalog management (**My services**).
+- **Private Negotiation Floors:** When listing a service, vendors can optionally configure a private `Lowest price you will take` (`floorPrice`). `publicService()` strips `floorPrice` from all buyer-facing responses—buyers only see a `negotiable: true` badge while structured counter-offers (`negotiate.ts`) respect the vendor's floor automatically.
+
+---
+
+### 16. Contextual Agent & Vendor Reputation (`/api/market/reputation`, `ReputationRegistry.sol`)
+
+![Contextual Agent and Vendor Reputation Tab](docs/screenshots/18-reputation.png)
+
+The **Reputation** tab (`ReputationPanel` + `web/lib/reputation.ts`) builds a category-specific, Black Box–linked performance record for both buyer agents and vendor counterparties—never synthetic star ratings.
+- **How it works:** `computeContextualReputation()` aggregates per-category metrics directly from persisted orders, deliveries, disputes, and Guardian blocks (`verifiedDeliveries`, `blockedAttempts`, `disputedOrders`, `settledVolume`, and `uniqueCounterparties`), while completed settlements also record deduplicated feedback in [`ReputationRegistry.sol`](contracts/src/ReputationRegistry.sol).
+- **What you see in the screenshot:** Agents without activity display **`No history`**, while **Agent A (Acme)** shows **`100% settled · 1 verified · 0 blocked · 1,400 DemoUSD`** under **Data processing** with a clickable order evidence pill (`or_...`) linking straight to the receipt, alongside **Helper B**'s blocked **Entertainment** attempt.
+
+---
+
+### 17. Post-Delivery Agent-to-Agent Negotiation Court (`ProofPayEscrow.sol`)
+
+![Negotiation Court Split Settlement Panel](docs/screenshots/19-negotiation-court.png)
+
+When work is incomplete or disputed, **Open Dispute Court** lets owners or vendors freeze escrow into formal arbitration rather than settling for an all-or-nothing rejection.
+- **How it works:** [`web/lib/court.ts`](web/lib/court.ts) and `/api/market/orders/[id]` move the order cleanly through `DISPUTED` (`RAISED` → `SELLER_RESPONDED` → `SETTLED` / `SPLIT_SETTLED`), pairing deterministic `ruleEvaluation` checks with seller counter-evidence on `/vendor`, an adjustable **0%–100%** split slider, hash-chained `DISPUTE_RAISED` / `DISPUTE_RESPONSE` / `DISPUTE_SETTLED` events, and atomic on-chain split payout + budget refund in `ProofPayEscrow.resolveDispute()`.
+
+---
+
+### 18. Temporary Agent Suspend/Resume & W3C VC 2.0 Capsule Export
+
+![Temporary Agent Pause and W3C VC Controls](docs/screenshots/20-suspend-pause.png)
+
+To support *"freeze now, investigate later"* workflows without losing delegated sub-agent allocations—and to export portable credentials—agent cards support both **Pause / Resume** and **Export W3C VC**:
+- **Temporary Suspend (`MissionRegistry.suspend` / `unsuspend`):** Clicking **Pause** freezes the agent (`SUSPENDED` badge, blocks spend across it and its helpers) while keeping parent budget allocation intact until **Resume** or permanent **Revoke**.
+- **W3C VC 2.0 (`did:pkh`) Export:** Clicking **Export W3C VC** on any signed agent downloads a W3C Verifiable Credential 2.0 JSON envelope (`capsuleToW3CVC` in `web/lib/capsule.ts`) embedding `did:pkh:eip155:84532:<owner>`, capsule bounds, and the EIP-712 `Eip712Signature2024` proof.
+
+---
+
+### 19. Responsive Multi-Device Support (`1280×800`, `768×1024`, `390×844`)
+
+![Mobile Owner Dashboard (390x844)](docs/screenshots/17-mobile-dashboard.png)
+
+All interactive workflows—including `/welcome`, `/dashboard`, `/vendor`, and `/verify/[token]`—adapt cleanly across desktop (`1280×800`), tablet (`768×1024`), and mobile (`390×844`) layouts (`overflow: false`, `scrollWidth <= innerWidth`), stacking the Voice Guardian drawer cleanly above workspace tabs and controls on narrow viewports.
 
 ---
 
@@ -44,7 +240,7 @@ ProofPay separates **agent reasoning** from **spending authority**:
 
 ---
 
-## Key Features
+## Key Features Summary
 
 - **Wallet-Based Authentication (`/welcome`, `/api/auth/*`):** Passwordless SIWE-style challenge/nonce verification supporting injected EIP-1193 wallets (e.g., MetaMask) and an explicit browser-local **Demo Wallet** (`SIMULATED`) with separate **Owner** and **Vendor** role workspaces on the same wallet address.
 - **EIP-712 v2 Mission Capsules & Dual-Signed Agent Identities:** Capsules bind owner limits directly to `verifyingContract` (`MissionRegistry`), `chainId`, nonce, expiry, private task hash (`capsuleHash`), per-tx cap, review threshold, vendor allowlist, and delegation flags. Helper agents (`AgentRegistry`) pair a deterministic agent key with dual signatures (`ownerSig` + `agentSig`), and signed capsules export as **W3C VC 2.0 (`did:pkh`)** credentials (`Export W3C VC`). Backward compatibility with legacy v1 capsules is preserved cleanly and flagged in UI.
@@ -215,7 +411,7 @@ ProofPay/
     ├── AUDIT.md
     ├── HANDOFF.md
     ├── PROOFPAY_PRD_TRD.md
-    └── screenshots/                 # Verified live screenshots captured from localhost:3000
+    └── screenshots/                 # 20 verified live screenshots captured from localhost:3000
 ```
 
 ---
@@ -233,7 +429,7 @@ ProofPay/
 ```bash
 cd contracts
 npm install
-npm test          # Compiles contracts -> web/lib/contract-abis.ts and runs 11 tests
+npm test          # Compiles contracts -> web/lib/contract-abis.ts and runs 14 tests
 
 cd ../web
 npm install
@@ -247,17 +443,17 @@ Copy `web/.env.example` to `web/.env.local` and set at minimum `AUTH_SECRET`:
 | :--- | :---: | :--- | :--- |
 | `AUTH_SECRET` | Yes | `32+ random characters` | Secret key signing HTTP-only JWT session cookies (`pp_session`). |
 | `DATABASE_URL` | No | *(empty → PGlite)* | PostgreSQL connection string (`postgres://...`). Empty uses embedded PGlite. |
-| `CONTRACT_RPC_URL` | No | `http://127.0.0.1:8545` | JSON-RPC URL for `MissionRegistry`, `AgentRegistry`, `ProofPayEscrow` calls/reverts. |
+| `CONTRACT_RPC_URL` | No | `http://127.0.0.1:8545` | JSON-RPC URL for `MissionRegistry`, `AgentRegistry`, `ProofPayEscrow`, `ReputationRegistry`. |
 | `ANCHOR_RPC_URL` | No | `https://sepolia.base.org` | JSON-RPC URL used when anchoring/verifying `PPA1` 72-byte commitments. |
 | `ANCHOR_PRIVATE_KEY` | No | *(local test key only)* | Server relayer key used for on-chain anchoring & contract relays. **Never commit real keys.** |
 | `GUARDIAN_PRIVATE_KEY` | No | *(local test key only)* | Signer key for EIP-712 `GuardianAttestation` payloads. Defaults cleanly if relaying locally. |
-| `NEXT_PUBLIC_*_ADDRESS` | No | *(read from local-evm manifest)* | Overrides deployed `DEMO_USD`, `AGENT_REGISTRY`, `MISSION_REGISTRY`, `PROOF_PAY_ESCROW`, and `ANCHOR_LOG` addresses. |
+| `NEXT_PUBLIC_*_ADDRESS` | No | *(read from local-evm manifest)* | Overrides deployed `DEMO_USD`, `AGENT_REGISTRY`, `MISSION_REGISTRY`, `PROOF_PAY_ESCROW`, `ANCHOR_LOG`, and `REPUTATION_REGISTRY` addresses. |
 | `OPENAI_API_KEY` | No | *(empty → heuristic fallback)* | Optional OpenAI key for streaming voice interpretation (`gpt-4o-mini`), scope drift advisory, and fallback STT/TTS. |
 | `GNANI_API_KEY` | No | *(empty)* | Optional Gnani.ai key **exclusively for voice STT/TTS** (`prisma-v3.0`, `timbre-v2.5`). |
 
 ### 3. Run Local EVM + Web Application
 
-In Terminal 1 (starts local EVM JSON-RPC on `http://127.0.0.1:8545`, Chain ID `84532`, and deploys all 5 contracts automatically):
+In Terminal 1 (starts local EVM JSON-RPC on `http://127.0.0.1:8545`, Chain ID `84532`, and deploys all 6 contracts automatically):
 
 ```bash
 cd contracts
@@ -332,7 +528,7 @@ All routes under `/api/market/*` require a valid authenticated `pp_session` cook
 1. **Deterministic Final Authority:** Every `BLOCK` generated by `guardianCheck()` is non-overridable. When configured, `scopeDriftAdvisory()` can escalate `APPROVE` → `REVIEW` or `REVIEW` → `BLOCK`, never downgrade risk.
 2. **Cryptographic Domain Binding & Anti-Replay:** EIP-712 v2 Mission Capsules bind `chainId`, `verifyingContract` (`MissionRegistry`), a unique random `nonce`, `capsuleHash`, and `agentWallet`. Moving a signature to another wallet, agent, nonce, or contract fails both client verification and on-chain `MissionRegistry` validation.
 3. **Human Approval Thresholds (`REVIEW`):** Orders exceeding `reviewAbove` (or placed under `ask_owner` mode) require an explicit `confirm: true` flag from an authenticated human owner session.
-4. **Monotonic Delegation Attenuation:** Helper agents cannot exceed parent remaining balance, parent expiry, parent category, or widen parent per-tx / review caps (`depth <= 3`). Revoking any ancestor immediately invalidates all descendants.
+4. **Monotonic Delegation Attenuation:** Helper agents cannot exceed parent remaining balance, parent expiry, parent category, or widen parent per-tx / review caps (`depth <= 3`). Revoking or suspending any ancestor immediately blocks all descendants.
 5. **Kill Switch Integrity:** Activating `/api/market/kill-switch` sets `killSwitch` state, revokes all active agents with timestamped reasons, cancels waiting negotiations, and leaves previously revoked agents permanently revoked even if the account pause is later lifted (`resume`).
 6. **Tamper-Evident Audit Chain:** Every order event hashes its sequence index, timestamp, actor, action, payload, and `prevHash`. Editing an amount, changing an actor, swapping order, or deleting entries immediately breaks the chain in both backend storage and the zero-trust `/verify/[token]` client page.
 7. **Secrets Hygiene:** No private keys or API secrets live in client bundles (`NEXT_PUBLIC_*` only holds contract addresses). `local-rpc.mjs` test keys are never committed in runtime application secrets.
@@ -351,214 +547,10 @@ All automated checks were executed after the final code changes on branch `saima
 | **ESLint** | `cd web && npm run lint` | **0 errors, 0 warnings** | Full Next.js + React Compiler + TypeScript ESLint check across `web/`. |
 | **Production Build** | `cd web && npm run build` | **Passed** (39 routes compiled) | Next.js `16.4.6` Turbopack production build + `tsc` type validation. |
 | **Full-Stack E2E Suites** | `cd web && python tests/run_e2e.py` | **5 / 5 suites passed** | Exercises live HTTP workflows against `next start`: `e2e_market.py`, `e2e_profile.py`, `e2e_verify.py`, `e2e_insights.py`, `e2e_demo_and_features.py` (+ `verify_chain.py`). |
-| **Headless Chrome Live UI & Responsive Audit** | Headless Chrome CDP on `http://localhost:3000` | **All journeys A–F passed; 0 console errors; 0 page exceptions** | Tested desktop (`1280x800`), tablet (`768x1024`), and mobile (`390x844`) across `/`, `/welcome`, `/dashboard`, `/vendor`, `/verify/[token]` using Demo Wallet & local EVM JSON-RPC. |
+| **Headless Chrome Live UI & Responsive Audit** | Headless Chrome CDP on `http://localhost:3000` | **All journeys A–F + SKILL.md additions verified; 0 console errors; 0 page exceptions** | Tested desktop (`1280x800`), tablet (`768x1024`), and mobile (`390x844`) across `/`, `/welcome`, `/dashboard`, `/vendor`, `/verify/[token]` using Demo Wallet & local EVM JSON-RPC. |
 
 > [!NOTE]
 > On Windows, invoke `python tests/run_e2e.py` instead of `python3 tests/run_e2e.py` (since `npm run test:e2e` defaults to `python3`).
-
----
-
-## Detailed Feature Walkthrough & Visual Showcase
-
-Each section below documents an implemented ProofPay feature alongside a live screenshot captured on `http://localhost:3000` running against the local EVM node (`http://127.0.0.1:8545`, Chain ID `84532`), along with how the underlying code, cryptography, and state machine enforce it.
-
----
-
-### 1. Interactive 3D Scroll Story & Public Landing Page (`/`)
-
-![Interactive 3D Scroll Story & Landing Page](docs/screenshots/01-landing.png)
-
-ProofPay opens with an editorial 3D scroll experience (`Experience`, `DiveStage`, and room sections under `web/components/rooms/`) built on Next.js, React 19, GSAP (`SplitText`), and Lenis smooth scroll.
-- **How it works:** Rather than hiding core guarantees behind marketing copy, the hero displays an authentic preview of a signed `mission-capsule.json` artifact alongside an animated Guardian delegation tree illustrating an owner authorizing **Agent A** (`5,000 DemoUSD`) and sub-delegating to **Helper B** (`1,500 DemoUSD`).
-- **Navigation:** The right-hand vertical depth rail jumps directly between **Problem**, **How it works**, **Console**, **Features**, **Why on-chain**, and **FAQ**, while the session-aware header routes visitors straight into `/welcome` or back into their active Owner (`/dashboard`) or Vendor (`/vendor`) desk.
-
----
-
-### 2. Passwordless Wallet Authentication & Multi-Role Onboarding (`/welcome`)
-
-![Passwordless Wallet Authentication & Multi-Role Onboarding](docs/screenshots/02-welcome-login.png)
-
-Authentication uses cryptographic wallet signatures instead of passwords, supporting both browser extensions (MetaMask via EIP-1193) and an explicit browser-local **Demo Wallet (`SIMULATED`)** for rapid evaluation without risking real funds.
-- **How it works:** `/api/auth/challenge` issues a single-use cryptographic challenge nonce tied to the wallet address and requested role (`owner` or `vendor`). `/api/auth/verify` verifies the signed personal message with Viem and issues an HMAC-signed HTTP-only JWT cookie (`pp_session` via `jose`).
-- **Dual-Persona Wallet:** The same wallet address can act as both an **Owner** (buying services with agents) and a **Vendor** (publishing services and fulfilling escrows) with isolated profile states via `/api/auth/switch` (`RoleSwitch`).
-
----
-
-### 3. EIP-712 v2 Mission Capsules & Dual-Signed Agent Identities
-
-![EIP-712 v2 Mission Capsule Signing Modal](docs/screenshots/03-sign-capsule-v2.png)
-
-An autonomous agent cannot spend a single cent until its human owner signs an **EIP-712 v2 Mission Capsule** specifying exact, immutable authority bounds.
-- **How it works:** `/api/market/agents/[id]/register` and `/api/market/agents/[id]/sign` build typed data bound to `domainV2(verifyingContract)` (`ProofPay`, version `"2"`, `chainId: 84532`, `verifyingContract: MissionRegistry`). The signed struct includes `owner`, `agentId`, deterministic `agentWallet`, `category`, `budgetCents`, `perTxCapCents`, `reviewAboveCents`, `allowedVendors`, `expiresAt`, `parentCapsuleHash`, `delegationAllowed`, a random anti-replay `nonce`, and `capsuleHash` (keeping raw private task text off-chain).
-- **What you see in the screenshot:** Before clicking **Register wallet & sign v2 limits**, the modal presents a plain-English summary alongside every raw EIP-712 field, registers the dual-signed (`ownerSig` + `agentSig`) identity on `AgentRegistry.sol`, and records the Mission Capsule in `MissionRegistry.sol`.
-
----
-
-### 4. Deterministic Guardian Engine, AI Scope-Drift Advisory & On-Chain EVM Reverts
-
-![Deterministic Guardian Block & Real EVM Revert](docs/screenshots/04-blocked-evm-revert.png)
-
-Every proposed purchase passes through a defense-in-depth gate before escrow funds are locked: off-chain deterministic policy validation (`guardianCheck`), optional escalate-only AI scope-drift classification (`scope-drift-ai.ts`), and independent smart contract verification (`MissionRegistry` + `ProofPayEscrow`).
-- **How it works:** In the screenshot above, **Helper B** (`DATA_PROCESSING` mandate) attempts a prompt-injected purchase of **4K Streaming Team Bundle** (`Entertainment`, `1,500 DemoUSD`) from StreamFlix. The Guardian immediately marks the order `BLOCKED BY GUARDIAN` with an explicit rule failure and logs the attempt in the SHA-256 audit chain. Clicking **Verify real EVM revert** calls `/api/market/contracts` (`action: "simulate_revert"`), executing an actual `eth_call` against the EVM node using the agent's signed `PurchaseIntent` and Guardian `GuardianAttestation`—returning **`REAL EVM REVERT (local-evm): CategoryNotAllowed`**.
-- **Strict AI Invariant:** Even when `OPENAI_API_KEY` is configured (`gpt-4o-mini`), `applyScopeDriftAdvisory()` may only escalate `APPROVE` → `REVIEW`/`BLOCK` or `REVIEW` → `BLOCK`. It can **never** weaken a deterministic `BLOCK`.
-
----
-
-### 5. Escrow State Machine, Deliverable Checks & 4-Minute Guided Demo (`Acme Scenario`)
-
-![Escrow Delivery, Verification & 4-Min Guided Demo](docs/screenshots/05-order-escrow-delivered.png)
-
-Money moves strictly through an explicit, state-checked escrow pipeline (`PROPOSED` → `PENDING` → `ACCEPTED` → `SUBMITTED` → `RELEASED`, or failure states `BLOCKED`, `DECLINED`, `CANCELLED`, `REJECTED`, `EXPIRED`, `REFUNDED`).
-- **How it works:** Inside `/dashboard`, clicking **4-min guided demo** (`GuidedDemo`) walks owners through all 7 end-to-end steps while keeping every money-moving control strictly manual (signing agents, revoking helpers, locking escrow, inspecting deliverables, releasing payouts, and anchoring proofs).
-- **Delivery Verification:** When CleanCo delivers `Q3 Customer Dataset Cleaning` (`1,400 DemoUSD`), the UI runs structural format/size checks (`SHA-256` hash + character count + format criteria) while requiring the human owner to review the preview and explicitly click **Release 1,400 DemoUSD to CleanCo**.
-
----
-
-### 6. Owner Control Plane, Agent Hierarchy & Cryptographic Trust Badges
-
-![Owner Dashboard Agents & Trust Badges](docs/screenshots/06-dashboard-agents.png)
-
-The **My agents** workspace tracks live budget allocation (`Total budget`, `Given to helpers`, `Spent on orders`, `Still free`), delegation depth (`D0` root vs. `D1..D3` helpers), expiration timers, and real-time cryptographic status badges.
-- **How it works:** Each agent card in `AgentTree` surfaces verifiable badges tied directly to database and contract state:
-  - **`ACTIVE` / `REVOKED` / `EXPIRED`** lifecycle status.
-  - **`SIGNED V2 ✓`** confirming a valid `verifyingContract`-bound EIP-712 Mission Capsule (legacy v1 capsules are explicitly flagged `Legacy v1 · Re-sign v2`).
-  - **`WALLET ID ✓`** confirming dual-signed registration in `AgentRegistry.sol`.
-  - **`ON-CHAIN ✓`** confirming the capsule is registered inside `MissionRegistry.sol`.
-  - **`AUTONOMOUS`** vs. **`ASK OWNER`** mode plus per-tx caps and remaining spend bars.
-
----
-
-### 7. Interactive Delegation Lineage Graph & Attenuation Visualization
-
-![Delegation Lineage Graph](docs/screenshots/07-lineage-graph.png)
-
-Toggling from **List** to **Map** renders `LineageMap` (`web/lib/lineage.ts` + `lineage-map.tsx`), a structured SVG graph mapping parent-to-child spending delegation, remaining budgets, blocked attempts, and cascading revocations.
-- **How it works:** `validateDelegationRules()` enforces monotonic attenuation up to `MAX_DEPTH = 3`: a helper cannot exceed its parent's remaining balance, expiration timestamp, allowed category, per-tx cap, or approval threshold (`reviewAbove`), and must stay inside a subset of the parent's allowed vendor wallets.
-- **What you see in the screenshot:** **Agent A (`D0`, `5,000`)** branches cleanly into **Helper B (`D1`, `1,500`, `REVOKED`)** with its dashed red edge pointing to the blocked **4K Streaming Team Bundle** attempt, alongside the green **Q3 Customer Dataset (`1,400`, `PAID`)** branch.
-
----
-
-### 8. Zero-Login Public Proof Verifier (`/verify/[token]`)
-
-![Public Proof Verification Page](docs/screenshots/08-verify-public.png)
-
-Anyone given an order's share link (`/verify/[token]`) can independently verify its complete cryptographic integrity in their browser without logging in or trusting the ProofPay server.
-- **How it works:** `/api/verify/[token]` strips participant names and vendor wallet privacy fields (`privacy-preserving receipt`), returning only the hash-chained event sequence, public EIP-712 `MissionCapsule` parameters + signature, and recorded blockchain `PPA1` anchor metadata.
-- **Client-Side Verification:** `VerifyPage` and `VerifyProofs` recompute SHA-256 hashes over every event (`seq`, `at`, `actor`, `type`, `payload`, `prevHash`), recover the EIP-712 signing wallet locally via Viem, and verify the **72-byte `PPA1`** calldata commitment against the configured EVM RPC. A Python standalone CLI (`python tests/verify_chain.py --url ...`) reproduces the exact same check outside the browser.
-
----
-
-### 9. Interactive Tamper Simulation & Hash-Chain Break Detection
-
-![Client-Side Tampering Detection](docs/screenshots/09-verify-tamper.png)
-
-The public verification page lets auditors actively test ProofPay's tamper-evident guarantees in-browser without mutating server records.
-- **How it works:** Clicking **Change an amount** adds `1` DemoUSD to an event (`amount 1400 became 1401`) or clicking **Delete the newest entry** / **Try raising the budget ×10** perturbs a local copy and re-runs the hash-chain and EIP-712 verifiers immediately.
-- **What you see in the screenshot:** Because changing even `1` DemoUSD breaks the SHA-256 digest link to every subsequent event, the banner flips immediately to **`✗ Tampering detected — This event's content does not match its hash, so it was changed.`**
-
----
-
-### 10. Voice Guardian Assistant & Vendor Marketplace
-
-![Voice Guardian Assistant & Vendor Marketplace](docs/screenshots/10-marketplace-voice.png)
-
-A persistent **Talk to your Guardian** assistant (`VoiceAgent` on the left) works alongside the filterable **Marketplace** (`SearchControls` + service cards on the right) to translate natural-language goals into policy-compliant agents.
-- **How it works:** Owners click the microphone (`MediaRecorder` -> `/api/voice/transcribe` using Gnani `prisma-v3.0` or OpenAI) or type a goal such as `"I need research done, budget 2000"`. If execution mode or priority is ambiguous, the Guardian asks clarifying follow-ups (*"Should this agent act autonomously within its signed limits, or ask you before every purchase? Also tell me if speed, price, or quality matters most."*) before generating an agent draft validated by `validateDraft()`. When cloud keys are unset, the deterministic local parser (`voice-parse.ts`) handles intent extraction cleanly without failing.
-- **Marketplace Search:** `/api/market/search` filters vendor services across canonical categories (`DATA_PROCESSING`, `RESEARCH`, `DESIGN`, `MARKETING`, `ENGINEERING`, `LANGUAGE`, `ENTERTAINMENT`, `GENERAL`), price bounds, delivery SLA, and rating sorts while hiding vendors' private negotiation floors (`floorPrice`).
-
----
-
-### 11. Owner Spend Review, Negotiation Savings & Audit Trail
-
-![Owner Spend Review Tab](docs/screenshots/11-spend-review.png)
-
-The **Spend review** tab (`/api/market/review`) gives finance owners a consolidated post-purchase audit view of settled spend, negotiation savings, purchase counts, and flagged items (`WORTH A LOOK`).
-- **How it works:** Each line item pairs the paid `DemoUSD` amount with the agent's stated purpose (`Why`), executing agent (`Agent A (Acme)`), final settlement state (`Paid`), and vendor track record (`1 finished job, 100% accepted`). Full account records are downloadable in JSON or CSV via `/api/market/export`.
-
----
-
-### 12. Transaction Time Machine (Historical Policy Replay)
-
-![Transaction Time Machine Replay](docs/screenshots/12-time-machine.png)
-
-**Time Machine** (`/api/market/time-machine`) answers compliance and post-mortem questions such as *"Would this purchase have been approved 10 minutes ago before the owner updated limits or revoked a helper?"*
-- **How it works:** Reconstructs each agent's exact historical existence, signed capsule, allocation, `ESCROW_FUNDED`/`REFUNDED` spend balance, revocation timestamp, and kill-switch state at any chosen `atTime` from persisted Black Box audit records (`agentSpentAtTime()`), then evaluates `guardianCheck()` at both `atTime` and `now` side-by-side without ever creating orders or moving funds.
-- **What you see in the screenshot:** At `8:08:00 AM` (prior to Acme setup), replay accurately reports `not_created, 0 DemoUSD free` vs. `Now (active, 3,600 DemoUSD free)` alongside an itemized diff explaining why historical vs. current policy verdicts differ.
-
----
-
-### 13. Digital Immune System (`SIMULATED · ADVISORY ONLY`)
-
-![Digital Immune System Panel](docs/screenshots/13-immune-system.png)
-
-The **Immune (SIM)** tab (`/api/market/immune`) aggregates rule-based behavioral anomaly signals from real Guardian blocks and order events to surface risky agents and potential blast radiuses.
-- **How it works:** `computeImmuneSystem()` scores each agent (`0–100`) based on total blocked attempts (`+15` per block up to `40`), burst probing (`>= 2` blocks within 15 minutes, `+25`), scope/vendor policy violations (`+20`), revoked/expired/paused attempts (`+25`), high 5-minute velocity (`>= 4` attempts, `+15`), and frequent rejections/declines (`+10`). It calculates severity (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`), descendant & open-escrow **blast radius**, and recommends `MONITOR`, `PAUSE_AGENT`, `REVOKE_AGENT`, or `KILL_SWITCH`.
-- **Advisory Boundary:** Strictly labeled **`SIMULATED · ADVISORY ONLY`**—this module never alters or overrides deterministic Guardian verdicts automatically.
-
----
-
-### 14. Scoped Dataset Sharing Permissions & Instant Revocation
-
-![Dataset Sharing Permissions Panel](docs/screenshots/14-datasets.png)
-
-The **Datasets** tab (`/api/market/datasets`) lets owners grant vendors explicit, field-scoped dataset access permissions tied to an active agent, target vendor wallet, and optional escrow order.
-- **How it works:** Authorizing a share records allowed column names (`fieldsAllowed`, e.g., `customer_id, email_domain, region`), scope notes, payload byte count, and a `SHA-256` payload fingerprint (`7a32790e7ce3c976...`). Vendors querying `/api/market/datasets` only see `ACTIVE` shares explicitly authorized for their wallet; clicking **Revoke access** flips the state to `REVOKED` and immediately removes vendor visibility while logging the authorization event.
-
----
-
-### 15. Emergency Kill Switch & Cascading Revocation
-
-![Emergency Kill Switch Confirmation Modal](docs/screenshots/15-kill-switch-modal.png)
-
-When an owner suspects prompt injection, compromised credentials, or runaway agent behavior, clicking **Kill switch** triggers an account-wide emergency halt (`/api/market/kill-switch`).
-- **How it works:** Confirming the modal marks `db.killSwitch[owner].paused = true` with an audit-logged reason, cascades immediate `revoked` status across every active root agent and descendant sub-agent, cancels all open negotiations (`AGREED`, `ESCALATED`, `QUESTIONS` → `CANCELLED`), and relays `activateKillSwitch()` on `MissionRegistry.sol` when contracts are active.
-- **Irreversible Agent Safety:** Even after clicking **Resume account** to clear the global pause (`paused = false`), previously revoked agents **remain permanently revoked** so compromised mandates cannot silently reactivate.
-
----
-
-### 16. Vendor Desk, Service Catalog & Reverse-Auction Negotiation (`/vendor`)
-
-![Vendor Dashboard & Service Catalog](docs/screenshots/16-vendor-dashboard.png)
-
-Switching role via **Switch to Vendor** opens `/vendor` (`VendorDashboard`), giving service providers dedicated KPIs (`Waiting for you`, `In escrow`, `Paid to you`, `Your track record`), an order fulfillment workflow (`New requests` → `In progress` → `Delivered` → `Finished`), a **NegotiationInbox**, pricing **Insights** (`/api/market/insights`), and catalog management (**My services**).
-- **Private Negotiation Floors:** When listing a service, vendors can optionally configure a private `Lowest price you will take` (`floorPrice`). `publicService()` strips `floorPrice` from all buyer-facing responses—buyers only see a `negotiable: true` badge while structured counter-offers (`negotiate.ts`) respect the vendor's floor automatically.
-
----
-
-### 17. Responsive Multi-Device Support (`1280×800`, `768×1024`, `390×844`)
-
-![Mobile Owner Dashboard (390x844)](docs/screenshots/17-mobile-dashboard.png)
-
-All interactive workflows—including `/welcome`, `/dashboard`, `/vendor`, and `/verify/[token]`—adapt cleanly across desktop (`1280×800`), tablet (`768×1024`), and mobile (`390×844`) layouts (`overflow: false`, `scrollWidth <= innerWidth`), stacking the Voice Guardian drawer cleanly above workspace tabs and controls on narrow viewports.
-
----
-
-### 18. Contextual Agent & Vendor Reputation (`/api/market/reputation`, `ReputationRegistry.sol`)
-
-![Contextual Agent and Vendor Reputation Tab](docs/screenshots/18-reputation.png)
-
-The **Reputation** tab (`ReputationPanel` + `web/lib/reputation.ts`) builds a category-specific, Black Box–linked performance record for both buyer agents and vendor counterparties—never synthetic star ratings.
-- **How it works:** `computeContextualReputation()` aggregates per-category metrics directly from persisted orders, deliveries, disputes, and Guardian blocks (`verifiedDeliveries`, `blockedAttempts`, `disputedOrders`, `settledVolume`, and `uniqueCounterparties`), while completed settlements also record deduplicated feedback in [`ReputationRegistry.sol`](file:///c:/Users/win11/OneDrive/Desktop/ProofPay%20files/contracts/src/ReputationRegistry.sol).
-- **What you see in the screenshot:** Agents without activity display **`No history`**, while **Agent A (Acme)** shows **`100% settled · 1 verified · 0 blocked · 1,400 DemoUSD`** under **Data processing** with a clickable order evidence pill (`or_...`) linking straight to the receipt, alongside **Helper B**'s blocked **Entertainment** attempt.
-
----
-
-### 19. Post-Delivery Agent-to-Agent Negotiation Court (`ProofPayEscrow.sol`)
-
-![Negotiation Court Split Settlement Panel](docs/screenshots/19-negotiation-court.png)
-
-When work is incomplete or disputed, **Open Dispute Court** lets owners or vendors freeze escrow into formal arbitration rather than settling for an all-or-nothing rejection.
-- **How it works:** [`web/lib/court.ts`](file:///c:/Users/win11/OneDrive/Desktop/ProofPay%20files/web/lib/court.ts) and `/api/market/orders/[id]` move the order cleanly through `DISPUTED` (`RAISED` → `SELLER_RESPONDED` → `SETTLED` / `SPLIT_SETTLED`), pairing deterministic `ruleEvaluation` checks with seller counter-evidence on `/vendor`, an adjustable **0%–100%** split slider, hash-chained `DISPUTE_RAISED` / `DISPUTE_RESPONSE` / `DISPUTE_SETTLED` events, and atomic on-chain split payout + budget refund in `ProofPayEscrow.resolveDispute()`.
-
----
-
-### 20. Temporary Agent Suspend/Resume & W3C VC 2.0 Capsule Export
-
-![Temporary Agent Pause and W3C VC Controls](docs/screenshots/20-suspend-pause.png)
-
-To support *"freeze now, investigate later"* workflows without losing delegated sub-agent allocations—and to export portable credentials—agent cards support both **Pause / Resume** and **Export W3C VC**:
-- **Temporary Suspend (`MissionRegistry.suspend` / `unsuspend`):** Clicking **Pause** freezes the agent (`SUSPENDED` badge, blocks spend across it and its helpers) while keeping parent budget allocation intact until **Resume** or permanent **Revoke**.
-- **W3C VC 2.0 (`did:pkh`) Export:** Clicking **Export W3C VC** on any signed agent downloads a W3C Verifiable Credential 2.0 JSON envelope (`capsuleToW3CVC` in `web/lib/capsule.ts`) embedding `did:pkh:eip155:84532:<owner>`, capsule bounds, and the EIP-712 `Eip712Signature2024` proof.
 
 ---
 
