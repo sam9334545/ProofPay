@@ -36,6 +36,7 @@ export function ManualForm({
   const [category, setCategory] = useState<Category>("GENERAL");
   const [budget, setBudget] = useState("");
   const [ttlHours, setTtlHours] = useState(24);
+  const [mode, setMode] = useState<"autonomous" | "ask_owner">("autonomous");
   const [capText, setCapText] = useState("");
   const [reviewText, setReviewText] = useState("");
   const [vendorText, setVendorText] = useState("");
@@ -53,6 +54,7 @@ export function ManualForm({
       budget: Number(budget),
       parentId,
       ttlHours,
+      mode,
       policy: {
         perTxCap: capText ? Number(capText) : undefined,
         reviewAbove: reviewText ? Number(reviewText) : undefined,
@@ -146,16 +148,25 @@ export function ManualForm({
         </p>
       )}
 
-      <label className="mt-4 block text-sm font-medium text-ink">
-        How long does it last?
-        <select className={field} value={ttlHours} onChange={(e) => setTtlHours(Number(e.target.value))}>
-          {TTL_OPTIONS.map((t) => (
-            <option key={t.hours} value={t.hours}>
-              {t.label}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <label className="block text-sm font-medium text-ink">
+          How long does it last?
+          <select className={field} value={ttlHours} onChange={(e) => setTtlHours(Number(e.target.value))}>
+            {TTL_OPTIONS.map((t) => (
+              <option key={t.hours} value={t.hours}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block text-sm font-medium text-ink">
+          Approval mode
+          <select className={field} value={mode} onChange={(e) => setMode(e.target.value as "autonomous" | "ask_owner")}>
+            <option value="autonomous">Autonomous (within signed limits)</option>
+            <option value="ask_owner">Ask owner before every purchase</option>
+          </select>
+        </label>
+      </div>
 
       <details className="mt-4 border-2 border-line px-3 py-2">
         <summary className="cursor-pointer text-sm font-medium text-ink">Spending rules (optional)</summary>

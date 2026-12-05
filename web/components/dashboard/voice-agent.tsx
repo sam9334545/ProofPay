@@ -20,8 +20,18 @@ import { guessCategory } from "@/lib/voice-parse";
 import { createSpeaker, interpretStream, micSupported, say, startRecording, stopSpeaking, transcribe } from "@/lib/voice";
 
 type Result = { ok: true; agent: Agent } | { ok: false; error: string };
-type Pending = { kind: "root" | "helper"; task?: string; category?: Category; budget?: number; parentName?: string; ttlHours?: number };
-type Proposal = { draft: Draft; name: string; parentName: string | null };
+type Pending = {
+  kind: "root" | "helper";
+  task?: string;
+  category?: Category;
+  budget?: number;
+  parentName?: string;
+  ttlHours?: number;
+  mode?: "autonomous" | "ask_owner";
+  priority?: "speed" | "price" | "quality";
+  askedFollowup?: boolean;
+};
+type Proposal = { draft: Draft; name: string; parentName: string | null; priority?: "speed" | "price" | "quality" };
 type Line = { who: "you" | "guardian"; text: string };
 type Status = "idle" | "listening" | "thinking" | "speaking";
 
@@ -49,26 +59,28 @@ export function VoiceAgent({
   const [log, setLog] = useState<Line[]>([]);
   const [proposal, setProposalState] = useState<Proposal | null>(null);
   const [typed, setTyped] = useState("");
-  const [muted, setMuted] = useState(false);
+  const [muted, setMuted] = useState(() => {
+    try {
+      return typeof window !== "undefined" && localStorage.getItem("pp_sound") === "off";
+    } catch {
+      return false;
+    }
+  });
   const rec = useRef<{ stop: () => Promise<Blob> } | null>(null);
   const busy = useRef(false);
 
   // The conversation outlives any single render, so keep the latest values in refs.
   const agentsRef = useRef(agents);
-  agentsRef.current = agents;
   const pendingRef = useRef<Pending | null>(null);
   const proposalRef = useRef<Proposal | null>(null);
   const mutedRef = useRef(muted);
-  mutedRef.current = muted;
 
-  // Respect the sound preference chosen on the profile page.
   useEffect(() => {
-    try {
-      if (localStorage.getItem("pp_sound") === "off") setMuted(true);
-    } catch {
-      /* storage blocked: stay on the default */
-    }
-  }, []);
+    agentsRef.current = agents;
+  }, [agents]);
+  useEffect(() => {
+    mutedRef.current = muted;
+  }, [muted]);
 
   const setProposal = (p: Proposal | null) => {
     proposalRef.current = p;
@@ -160,11 +172,18 @@ export function VoiceAgent({
         budget: it.budget ?? before?.budget,
         parentName: it.parentName ?? before?.parentName,
         ttlHours: it.ttlHours ?? before?.ttlHours,
+        mode: it.mode ?? before?.mode,
+        priority: it.priority ?? before?.priority,
+        askedFollowup: before?.askedFollowup,
       };
       pendingRef.current = merged;
 
       if (!merged.task) return await speak("What job should this agent do?");
       if (!merged.budget) return await speak("What budget should I give it?");
+      if (!merged.mode && !merged.askedFollowup) {
+        pendingRef.current = { ...merged, askedFollowup: true };
+        return await speak("Should this agent act autonomously within its signed limits, or ask you before every purchase? Also tell me if speed, price, or quality matters most.");
+      }
 
       let parent: Agent | undefined;
       if (merged.kind === "helper") {
@@ -181,6 +200,7 @@ export function VoiceAgent({
         budget: merged.budget,
         parentId: parent?.id ?? null,
         ttlHours: merged.ttlHours ?? 24,
+        mode: merged.mode ?? "autonomous",
       };
       const problem = validateDraft(agentsRef.current, draft);
       if (problem) {
@@ -190,9 +210,9 @@ export function VoiceAgent({
       }
       const name = nextName(agentsRef.current);
       pendingRef.current = null;
-      setProposal({ draft, name, parentName: parent?.name ?? null });
+      setProposal({ draft, name, parentName: parent?.name ?? null, priority: merged.priority });
       await speak(
-        `I can create ${name}${parent ? ` as a helper under ${parent.name}` : ""} for ${draft.task}, with ${money(draft.budget)} ${CURRENCY}, lasting ${ttlLabel(draft.ttlHours)}. Say yes to confirm.`
+        `I can create ${name}${parent ? ` as a helper under ${parent.name}` : ""} for ${draft.task}, with ${money(draft.budget)} ${CURRENCY}, in ${draft.mode === "ask_owner" ? "ask-owner" : "autonomous"} mode, lasting ${ttlLabel(draft.ttlHours)}. Say yes to confirm, then sign with your wallet.`
       );
     } catch {
       await speak("Something went wrong. Please try again.");
@@ -313,6 +333,8 @@ export function VoiceAgent({
             <div className="flex justify-between gap-4"><dt className="text-ink-soft">Job</dt><dd className="text-right">{proposal.draft.task}</dd></div>
             <div className="flex justify-between gap-4"><dt className="text-ink-soft">Category</dt><dd>{categoryLabel(parentOf ? parentOf.category : proposal.draft.category)}</dd></div>
             <div className="flex justify-between gap-4"><dt className="text-ink-soft">Budget</dt><dd className="font-mono">{money(proposal.draft.budget)} {CURRENCY}</dd></div>
+            <div className="flex justify-between gap-4"><dt className="text-ink-soft">Mode</dt><dd>{proposal.draft.mode === "ask_owner" ? "Ask owner first" : "Autonomous (within limits)"}</dd></div>
+            {proposal.priority && <div className="flex justify-between gap-4"><dt className="text-ink-soft">Priority</dt><dd className="capitalize">{proposal.priority}</dd></div>}
             <div className="flex justify-between gap-4"><dt className="text-ink-soft">Lasts</dt><dd>{ttlLabel(proposal.draft.ttlHours)}</dd></div>
           </dl>
           <div className="mt-4 flex gap-3">

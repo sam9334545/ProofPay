@@ -1,4 +1,4 @@
-import { cleanText, isCategory, type Category } from "@/lib/agents";
+import { cleanText, isCategory, normalizeCategory, type AgentMode, type Category } from "@/lib/agents";
 
 /** What a spoken or typed sentence means. Produced by OpenAI when a key is set, or by parseLocal when it is not. */
 export type Interpretation = {
@@ -8,6 +8,8 @@ export type Interpretation = {
   budget: number | null;
   parentName: string | null;
   ttlHours: number | null;
+  mode?: AgentMode | null;
+  priority?: "speed" | "price" | "quality" | null;
   reply: string;
 };
 
@@ -98,7 +100,20 @@ export function parseLocal(input: string): Interpretation {
   const text = input.trim();
   const lower = text.toLowerCase();
   const words = lower.split(/\s+/).filter(Boolean);
-  const base = { task: null, category: null, budget: null, parentName: null, ttlHours: null, reply: "" };
+  const base = { task: null, category: null, budget: null, parentName: null, ttlHours: null, mode: null, priority: null, reply: "" };
+
+  const mode: AgentMode | null = /\b(ask me|ask owner|ask the owner|manual|confirm each|approve each)\b/.test(lower)
+    ? "ask_owner"
+    : /\b(autonom\w*|auto|on its own|within limits)\b/.test(lower)
+      ? "autonomous"
+      : null;
+  const priority: "speed" | "price" | "quality" | null = /\b(fast|speed|quick\w*)\b/.test(lower)
+    ? "speed"
+    : /\b(cheap\w*|price|cost|low cost|budget[- ]?friendly)\b/.test(lower)
+      ? "price"
+      : /\b(quality|best|accurate|reliable)\b/.test(lower)
+        ? "quality"
+        : null;
 
   if (words.length <= 6 && /^(yes|yeah|yep|yup|confirm|go ahead|do it|ok|okay|sure|correct|approve)\b/.test(lower)) {
     return { ...base, intent: "confirm" };
@@ -116,7 +131,7 @@ export function parseLocal(input: string): Interpretation {
   const task = parseTask(text);
   const category = guessCategory(text);
 
-  if (budget === null && !task) {
+  if (budget === null && !task && mode === null && priority === null && ttlHours === null) {
     return { ...base, intent: "chat", reply: "Tell me the job and the budget. For example: I need data cleaning, budget 5000." };
   }
   return {
@@ -126,6 +141,8 @@ export function parseLocal(input: string): Interpretation {
     budget,
     parentName: parent ? `Agent ${parent.toUpperCase()}` : null,
     ttlHours,
+    mode,
+    priority,
     reply: "",
   };
 }
@@ -139,13 +156,17 @@ export function sanitizeInterpretation(raw: Record<string, unknown>): Interpreta
   const intent = INTENTS.find((i) => i === raw.intent) ?? "chat";
   const budget = typeof raw.budget === "number" && Number.isFinite(raw.budget) && raw.budget > 0 ? raw.budget : null;
   const ttl = typeof raw.ttl_hours === "number" ? raw.ttl_hours : null;
+  const mode: AgentMode | null = raw.mode === "autonomous" || raw.mode === "ask_owner" ? raw.mode : null;
+  const priority = raw.priority === "speed" || raw.priority === "price" || raw.priority === "quality" ? raw.priority : null;
   return {
     intent,
     task: typeof raw.task === "string" && raw.task.trim() ? cleanText(raw.task, 120) : null,
-    category: isCategory(raw.category) ? raw.category : null,
+    category: normalizeCategory(raw.category) ?? (isCategory(raw.category) ? raw.category : null),
     budget,
     parentName: typeof raw.parent_name === "string" ? cleanText(raw.parent_name, 30) : null,
     ttlHours: ttl === 1 || ttl === 24 || ttl === 168 ? ttl : null,
+    mode,
+    priority,
     reply: cleanText(typeof raw.reply === "string" ? raw.reply : "", 200),
   };
 }

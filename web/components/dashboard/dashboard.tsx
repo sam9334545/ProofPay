@@ -5,12 +5,16 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityFeed } from "@/components/activity-feed";
 import { AgentTree } from "@/components/dashboard/agent-tree";
+import { DatasetsPanel } from "@/components/dashboard/datasets-panel";
+import { GuidedDemo } from "@/components/dashboard/guided-demo";
+import { ImmunePanel } from "@/components/dashboard/immune-panel";
 import { ManualForm } from "@/components/dashboard/manual-form";
 import { SignCapsule } from "@/components/dashboard/sign-capsule";
 import { Marketplace } from "@/components/dashboard/marketplace";
 import { LineageMap } from "@/components/dashboard/lineage-map";
 import { OrdersPanel } from "@/components/dashboard/orders-panel";
 import { SpendReview } from "@/components/dashboard/spend-review";
+import { TimeMachinePanel } from "@/components/dashboard/time-machine";
 import { VoiceAgent } from "@/components/dashboard/voice-agent";
 import { GuardianBot } from "@/components/guardian-bot";
 import { ProfileMenu } from "@/components/profile-menu";
@@ -20,7 +24,9 @@ import { api } from "@/lib/market-client";
 import { isFinal, STATUS_LABEL, type Account, type Order, type Service } from "@/lib/market";
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
-type Tab = "agents" | "market" | "orders" | "review" | "activity";
+type Tab = "agents" | "market" | "orders" | "review" | "activity" | "timemachine" | "immune" | "datasets";
+type KillState = { paused: boolean; at: number | null; reason: string | null; activeAgentsCount: number; revokedAgentsCount: number };
+type ContractInfo = { network: string; deployed: boolean; rpcReachable: boolean; addresses: Record<string, string | null> };
 
 function Stat({ label, value, tone = "text-ink" }: { label: string; value: string; tone?: string }) {
   return (
@@ -48,18 +54,27 @@ export function Dashboard() {
   const [tick, setTick] = useState(0);
   const [signing, setSigning] = useState<Agent | null>(null);
   const [form, setForm] = useState<{ open: boolean; parentId: string | null }>({ open: false, parentId: null });
+  const [killState, setKillState] = useState<KillState | null>(null);
+  const [killModal, setKillModal] = useState(false);
+  const [killReason, setKillReason] = useState("");
+  const [demoOpen, setDemoOpen] = useState(false);
+  const [contracts, setContracts] = useState<ContractInfo | null>(null);
   const statuses = useRef<Map<string, string> | null>(null);
 
   const refresh = useCallback(async () => {
-    const [a, o, s] = await Promise.all([
+    const [a, o, s, k, c] = await Promise.all([
       api<{ agents: Agent[] }>("/api/market/agents"),
       api<{ orders: Order[] }>("/api/market/orders"),
       api<{ services: Service[] }>("/api/market/services"),
+      api<KillState>("/api/market/kill-switch"),
+      api<ContractInfo>("/api/market/contracts"),
     ]);
     setNow(Date.now());
     setTick((t) => t + 1);
     if (a.ok) setAgents(a.data.agents);
     if (s.ok) setServices(s.data.services);
+    if (k.ok) setKillState(k.data);
+    if (c.ok) setContracts(c.data);
     if (o.ok) {
       setOrders(o.data.orders);
       const prev = statuses.current;
@@ -130,6 +145,29 @@ export function Dashboard() {
     else setNotice(r.error);
   };
 
+  const triggerKillSwitch = async () => {
+    const r = await api<KillState & { agents: Agent[] }>("/api/market/kill-switch", {
+      body: { action: "activate", confirm: true, reason: killReason },
+    });
+    if (r.ok) {
+      setKillState(r.data);
+      setAgents(r.data.agents);
+      setKillModal(false);
+      setKillReason("");
+      setToast("Emergency Kill Switch activated. All active agents have been revoked.");
+      void refresh();
+    } else setNotice(r.error);
+  };
+
+  const resumeKillSwitch = async () => {
+    const r = await api<KillState & { agents: Agent[] }>("/api/market/kill-switch", { body: { action: "resume" } });
+    if (r.ok) {
+      setKillState(r.data);
+      setToast("Account resumed. Create & sign new agents to resume spending.");
+      void refresh();
+    } else setNotice(r.error);
+  };
+
   const upsertOrder = (o: Order) => {
     setOrders((list) => (list.some((x) => x.id === o.id) ? list.map((x) => (x.id === o.id ? o : x)) : [o, ...list]));
     void refresh();
@@ -154,6 +192,9 @@ export function Dashboard() {
     { id: "orders", label: "Orders", n: openCount },
     { id: "review", label: "Spend review", n: 0 },
     { id: "activity", label: "Activity", n: 0 },
+    { id: "timemachine", label: "Time Machine", n: 0 },
+    { id: "immune", label: "Immune (SIM)", n: 0 },
+    { id: "datasets", label: "Datasets", n: 0 },
   ];
 
   return (
@@ -173,11 +214,39 @@ export function Dashboard() {
         <div className="flex flex-wrap items-center gap-3 font-mono text-[0.7rem] text-ink-soft">
           <span className="border border-ink px-2.5 py-1 text-ink">OWNER</span>
           <RoleSwitch role="owner" />
-          <span className="border border-line px-2.5 py-1">TESTNET · DemoUSD has no value</span>
+          <span className="border border-line px-2.5 py-1">
+            {contracts?.deployed && contracts.rpcReachable
+              ? `CHAIN: ${contracts.network.toUpperCase()} · DemoUSD`
+              : "TESTNET · DemoUSD has no value"}
+          </span>
           <span className="border border-line px-2.5 py-1 text-ink">{short(address)}</span>
           <ProfileMenu role="owner" />
         </div>
       </header>
+
+      {killModal && (
+        <div role="dialog" aria-modal="true" aria-label="Confirm Emergency Kill Switch" className="fixed inset-0 z-[95] grid place-items-center bg-ink/50 px-4">
+          <div className="sketch-card w-full max-w-md bg-paper-raised p-6">
+            <p className="font-mono text-[0.7rem] text-blocked uppercase">Emergency Kill Switch</p>
+            <h2 className="mt-1 font-display text-2xl font-semibold text-ink">Revoke all active agents immediately?</h2>
+            <p className="mt-2 text-sm text-ink-soft">
+              This will immediately revoke every active agent and sub-agent, cancel waiting negotiations, and block all new purchases on your account. Funds already released cannot be reversed.
+            </p>
+            <label className="mt-4 block text-xs font-medium text-ink">
+              Reason (recorded in audit state)
+              <input className="mt-1 w-full border-2 border-ink bg-paper px-3 py-2 text-sm" value={killReason} onChange={(e) => setKillReason(e.target.value)} placeholder="Suspected scope drift or prompt injection" maxLength={160} />
+            </label>
+            <div className="mt-5 flex gap-3">
+              <button type="button" onClick={() => void triggerKillSwitch()} className="flex-1 border-2 border-blocked bg-blocked px-4 py-2.5 text-sm font-medium text-paper">
+                Confirm Kill Switch
+              </button>
+              <button type="button" onClick={() => setKillModal(false)} className="border-2 border-ink bg-paper px-4 py-2.5 text-sm font-medium text-ink">
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {signing && (
         <SignCapsule
@@ -214,10 +283,43 @@ export function Dashboard() {
               <p className="mt-1 text-sm text-ink-soft">Create agents, give each a budget, and let them buy from vendors. You approve every payment.</p>
               <p className="mt-2 inline-block border border-line-strong px-2 py-1 font-mono text-[0.68rem] text-ink-soft"><strong className="text-ink">SIMULATED:</strong> money and escrow are DemoUSD, nothing real moves. <strong className="text-ink">REAL:</strong> wallet signatures, the Guardian rules, the hash-chained record and on-chain anchors.</p>
             </div>
-            <button type="button" onClick={() => { setTab("agents"); setForm({ open: true, parentId: null }); }} className="border-2 border-ink bg-ink px-4 py-2.5 text-sm font-medium text-paper transition-colors hover:bg-authority">
-              + New agent
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => setDemoOpen((v) => !v)} className="border-2 border-ink bg-paper-raised px-3.5 py-2.5 text-sm font-medium text-ink hover:bg-paper">
+                {demoOpen ? "Hide 4-min demo" : "4-min guided demo"}
+              </button>
+              {killState?.paused ? (
+                <button type="button" onClick={() => void resumeKillSwitch()} className="border-2 border-verified bg-verified px-3.5 py-2.5 text-sm font-medium text-paper">
+                  Resume account
+                </button>
+              ) : (
+                <button type="button" onClick={() => setKillModal(true)} className="border-2 border-blocked bg-paper-raised px-3.5 py-2.5 text-sm font-medium text-blocked hover:bg-blocked hover:text-paper">
+                  Kill switch
+                </button>
+              )}
+              <button type="button" onClick={() => { setTab("agents"); setForm({ open: true, parentId: null }); }} className="border-2 border-ink bg-ink px-4 py-2.5 text-sm font-medium text-paper transition-colors hover:bg-authority">
+                + New agent
+              </button>
+            </div>
           </div>
+
+          {killState?.paused && (
+            <div role="alert" className="border-[3px] border-blocked bg-paper-raised p-4 text-sm text-blocked">
+              <strong>EMERGENCY KILL SWITCH ACTIVE:</strong> All active agents were revoked and new purchases are blocked.
+              {killState.reason ? ` Reason: ${killState.reason}` : ""}
+            </div>
+          )}
+
+          {demoOpen && (
+            <GuidedDemo
+              agents={agents}
+              orders={orders}
+              services={services}
+              onSignAgent={(a) => setSigning(a)}
+              onRevokeAgent={revoke}
+              onRefresh={refresh}
+              onOpenOrder={(id) => { setOpenOrder(id); setTab("orders"); }}
+            />
+          )}
 
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat label="Total budget" value={money(total)} />
@@ -241,7 +343,7 @@ export function Dashboard() {
           <div role="tablist" aria-label="Workspace" className="flex flex-wrap gap-2 border-b-2 border-ink pb-3">
             {TABS.map((t) => (
               <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)} className={`border-2 border-ink px-4 py-2 text-sm font-medium ${tab === t.id ? "bg-ink text-paper" : "bg-paper-raised text-ink hover:bg-paper"}`}>
-                {t.label} {t.id !== "activity" && <span className="ml-1 font-mono text-xs opacity-70">{t.n}</span>}
+                {t.label} {["agents", "market", "orders"].includes(t.id) && <span className="ml-1 font-mono text-xs opacity-70">{t.n}</span>}
               </button>
             ))}
           </div>
@@ -349,6 +451,12 @@ export function Dashboard() {
           {tab === "review" && <SpendReview now={now} refreshKey={tick} />}
 
           {tab === "orders" && <OrdersPanel orders={orders} now={now} openId={openOrder} onOpen={setOpenOrder} onChange={upsertOrder} />}
+
+          {tab === "timemachine" && <TimeMachinePanel agents={agents} services={services} />}
+
+          {tab === "immune" && <ImmunePanel refreshKey={tick} onRevoke={revoke} onKillSwitch={() => setKillModal(true)} />}
+
+          {tab === "datasets" && <DatasetsPanel agents={agents} orders={orders} services={services} />}
         </section>
       </main>
     </>

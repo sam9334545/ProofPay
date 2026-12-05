@@ -1,6 +1,6 @@
 import { makeChainEvent, sha256, verifyEventsSync } from "@/lib/hashchain-sync";
 import { canonical } from "@/lib/hashchain";
-import { capsuleIntact, type CapsuleFields } from "@/lib/capsule";
+import { capsuleIntact, defaultVerifyingContract, isLegacyCapsule, type CapsuleFields } from "@/lib/capsule";
 import { CURRENCY, MAX_BUDGET, categoryLabel, money, type Agent, type Category } from "@/lib/agents";
 import type { Role } from "@/lib/auth";
 import type { Anchor } from "@/lib/anchor";
@@ -48,7 +48,15 @@ export type Service = {
 
 export type Check = { id: string; ok: boolean; label: string };
 /** REVIEW means every hard rule passed but the owner must approve this one by hand. */
-export type Verdict = { decision: "APPROVE" | "REVIEW" | "BLOCK"; checks: Check[]; reasons: string[]; /** Soft warnings. They never change the decision. */ advisories?: string[] };
+export type Verdict = {
+  decision: "APPROVE" | "REVIEW" | "BLOCK";
+  checks: Check[];
+  reasons: string[];
+  /** Soft warnings. They never change the decision. */
+  advisories?: string[];
+  /** Optional AI advisory (may only escalate APPROVE -> REVIEW/BLOCK, never weaken BLOCK). */
+  aiAdvisory?: { drift: "low" | "medium" | "high"; why: string; source: "openai" | "deterministic"; escalatedFrom?: "APPROVE" | "REVIEW" };
+};
 
 export type Criteria = { format: "any" | "csv" | "json" | "txt"; minChars: number; notes: string };
 
@@ -79,7 +87,39 @@ export const FINAL: OrderStatus[] = ["BLOCKED", "RELEASED", "DECLINED", "CANCELL
 export const LOCKED: OrderStatus[] = ["PENDING", "ACCEPTED", "SUBMITTED", "REJECTED"];
 export const isFinal = (s: OrderStatus) => FINAL.includes(s);
 
-export type Mandate = { category: Category; budget: number; left: number; expiresAt: number; hash: string; capsuleHash?: string; signer?: string };
+export type Mandate = { category: Category; budget: number; left: number; expiresAt: number; hash: string; capsuleHash?: string; signer?: string; version?: "1" | "2" };
+
+export type SignedPurchaseIntent = {
+  missionId: string;
+  agentWallet: string;
+  vendor: string;
+  amountCents: string;
+  category: string;
+  taskHash: string;
+  nonce: string;
+  deadline: string;
+  signature: string;
+};
+
+export type SignedGuardianAttestation = {
+  intentHash: string;
+  missionId: string;
+  decision: 0 | 1 | 2;
+  validUntil: string;
+  guardianNonce: string;
+  signature: string;
+  signer: string;
+};
+
+export type OnChainEscrowState = {
+  escrowId?: string;
+  tx?: string;
+  block?: number;
+  network?: "base-sepolia" | "local-evm";
+  status: "SIMULATED" | "FUNDED" | "SUBMITTED" | "RELEASED" | "REFUNDED" | "REVERTED";
+  revertReason?: string;
+  errorName?: string;
+};
 
 export type Order = {
   id: string;
@@ -114,6 +154,14 @@ export type Order = {
   sharedAt?: number;
   /** Where this order's record was written on a public chain. Newest last. */
   anchors?: Anchor[];
+  /** Automatic milestone anchoring status. */
+  anchorStatus?: { state: "NONE" | "PENDING" | "VERIFIED" | "FAILED"; lastError?: string; attempts: number; lastMilestone?: string };
+  /** Agent-signed PurchaseIntent (EIP-712) for ProofPayEscrow.createEscrowWithIntent. */
+  intent?: SignedPurchaseIntent;
+  /** Guardian EIP-712 attestation countersigning the PurchaseIntent. */
+  attestation?: SignedGuardianAttestation;
+  /** Actual on-chain escrow or revert state (when executed on Base Sepolia or local EVM). */
+  onChainEscrow?: OnChainEscrowState;
   /** Set when the price came from a completed negotiation. floor is the lowest price the vendor agreed to for this order. */
   negotiation?: { id: string; floor: number };
   reason?: string;
@@ -145,21 +193,35 @@ export { sha256 } from "@/lib/hashchain-sync";
 
 export function mandateOf(agent: Agent, owner: string, left: number): Mandate {
   const hash = sha256(canonical({ agent: agent.id, owner, category: agent.category, budget: agent.budget, expiresAt: agent.expiresAt }));
-  return { category: agent.category, budget: agent.budget, left, expiresAt: agent.expiresAt, hash, ...(agent.capsule ? { capsuleHash: agent.capsule.hash, signer: agent.capsule.signer } : {}) };
+  return {
+    category: agent.category,
+    budget: agent.budget,
+    left,
+    expiresAt: agent.expiresAt,
+    hash,
+    ...(agent.capsule ? { capsuleHash: agent.capsule.hash, signer: agent.capsule.signer, version: isLegacyCapsule(agent.capsule) ? "1" : "2" } : {}),
+  };
 }
 
 /** What the owner's signature covers, rebuilt from the agent as it is stored right now. */
-export const capsuleFields = (agent: Agent, owner: string): CapsuleFields => ({
-  owner,
-  id: agent.id,
-  name: agent.name,
-  task: agent.task,
-  category: agent.category,
-  budget: agent.budget,
-  expiresAt: agent.expiresAt,
-  parentHash: agent.capsule?.parentHash ?? null,
-  ...(agent.policy ? { policy: agent.policy } : {}),
-});
+export const capsuleFields = (agent: Agent, owner: string): CapsuleFields => {
+  const legacy = isLegacyCapsule(agent.capsule);
+  return {
+    owner,
+    id: agent.id,
+    name: agent.name,
+    task: agent.task,
+    category: agent.category,
+    budget: agent.budget,
+    expiresAt: agent.expiresAt,
+    parentHash: agent.capsule?.parentHash ?? null,
+    ...(agent.policy ? { policy: agent.policy } : {}),
+    ...(agent.agentWallet || agent.capsule?.agentWallet ? { agentWallet: agent.capsule?.agentWallet ?? agent.agentWallet } : {}),
+    delegationAllowed: true,
+    version: legacy ? "1" : "2",
+    ...(legacy ? {} : { verifyingContract: agent.capsule?.verifyingContract ?? defaultVerifyingContract() }),
+  };
+};
 
 const STOP = new Set(["need", "want", "with", "from", "that", "this", "have", "please", "some", "the", "and", "for", "get", "done", "work", "your", "budget", "service", "services"]);
 const words = (t: string) => new Set(t.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !STOP.has(w)).map((w) => w.replace(/(ing|ed|es|s)$/, "")));
@@ -176,14 +238,41 @@ export function scopeDrift(agent: Pick<Agent, "task" | "name">, service: Pick<Se
   return `"${service.title}" does not look related to ${agent.name}'s job ("${agent.task}"). Check this is what you meant to buy.`;
 }
 
+function ancestorsActive(agent: Agent, allAgents: Agent[] | undefined, now: number): { ok: boolean; why?: string } {
+  if (!allAgents?.length) return { ok: true };
+  let curId = agent.parentId;
+  let hops = 0;
+  while (curId && hops < 10) {
+    const p = allAgents.find((a) => a.id === curId);
+    if (!p) return { ok: false, why: "Parent agent is missing." };
+    if (p.status !== "active") return { ok: false, why: `Parent agent (${p.name}) has been revoked.` };
+    if (p.expiresAt <= now) return { ok: false, why: `Parent agent (${p.name}) has expired.` };
+    curId = p.parentId;
+    hops += 1;
+  }
+  return { ok: true };
+}
+
 /** The Guardian: deterministic rules decide. Nothing here can be talked into approving. */
-export function guardianCheck(input: { agent: Agent; owner: string; left: number; service: Service; amount: number; now: number; floor?: number }): Verdict {
+export function guardianCheck(input: {
+  agent: Agent;
+  owner: string;
+  left: number;
+  service: Service;
+  amount: number;
+  now: number;
+  floor?: number;
+  killSwitchPaused?: boolean;
+  agents?: Agent[];
+}): Verdict {
   const { agent, owner, left, service, amount, now } = input;
   // Only a server-validated negotiation may lower the minimum, and never below the vendor's own floor.
   const minPrice = input.floor !== undefined && service.floorPrice !== undefined && input.floor >= service.floorPrice ? input.floor : service.price;
   const validAmount = Number.isFinite(amount) && amount > 0 && amount <= MAX_BUDGET;
+  const anc = ancestorsActive(agent, input.agents, now);
   const checks: Check[] = [
-    { id: "AGENT_ACTIVE", ok: agent.status === "active", label: "The agent has not been revoked" },
+    { id: "KILL_SWITCH_CLEAR", ok: !input.killSwitchPaused, label: "Owner emergency kill switch is not active" },
+    { id: "AGENT_ACTIVE", ok: agent.status === "active" && anc.ok, label: "The agent and all parent agents are active" },
     { id: "CAPSULE_SIGNED", ok: !!agent.capsule, label: "The owner signed this agent's limits with their wallet" },
     { id: "CAPSULE_UNCHANGED", ok: !agent.capsule || capsuleIntact(capsuleFields(agent, owner), agent.capsule).ok, label: "The limits are exactly what the owner signed" },
     { id: "NOT_EXPIRED", ok: agent.expiresAt > now, label: "The agent's authority has not expired" },
@@ -197,20 +286,38 @@ export function guardianCheck(input: { agent: Agent; owner: string; left: number
   const pol = agent.policy;
   if (pol?.vendors?.length) checks.push({ id: "VENDOR_ALLOWED", ok: pol.vendors.includes(service.vendor), label: "The vendor is on the owner's approved list" });
   if (pol?.perTxCap !== undefined) checks.push({ id: "PER_TX_CAP", ok: validAmount && amount <= pol.perTxCap, label: `The purchase is within the per-purchase cap (${money(pol.perTxCap)} ${CURRENCY})` });
-  const reasons = checks.filter((c) => !c.ok).map((c) => failText(c.id, { agent, left, service, amount }));
+  const reasons = checks.filter((c) => !c.ok).map((c) => failText(c.id, { agent, left, service, amount, ancestorWhy: anc.why }));
   const drift = scopeDrift(agent, service);
   const advisories = drift ? [drift] : [];
+  if (isLegacyCapsule(agent.capsule)) {
+    advisories.push("Legacy EIP-712 v1 capsule: re-sign with v2 to enforce cap, approval threshold, and vendor allowlist on-chain.");
+  }
   if (reasons.length) return { decision: "BLOCK", checks, reasons, ...(advisories.length ? { advisories } : {}) };
   if (pol?.reviewAbove !== undefined && amount > pol.reviewAbove) {
-    return { decision: "REVIEW", checks, reasons: [`Needs your approval: ${money(amount)} ${CURRENCY} is above the ${money(pol.reviewAbove)} ${CURRENCY} you set for ${agent.name}.`], ...(advisories.length ? { advisories } : {}) };
+    return {
+      decision: "REVIEW",
+      checks,
+      reasons: [`Needs your approval: ${money(amount)} ${CURRENCY} is above the ${money(pol.reviewAbove)} ${CURRENCY} you set for ${agent.name}.`],
+      ...(advisories.length ? { advisories } : {}),
+    };
+  }
+  if (agent.mode === "ask_owner") {
+    return {
+      decision: "REVIEW",
+      checks,
+      reasons: [`Needs your approval: ${agent.name} is in Ask-the-Owner mode.`],
+      ...(advisories.length ? { advisories } : {}),
+    };
   }
   return { decision: "APPROVE", checks, reasons: [], ...(advisories.length ? { advisories } : {}) };
 }
 
-function failText(id: string, c: { agent: Agent; left: number; service: Service; amount: number }) {
+function failText(id: string, c: { agent: Agent; left: number; service: Service; amount: number; ancestorWhy?: string }) {
   switch (id) {
+    case "KILL_SWITCH_CLEAR":
+      return "Blocked: the owner emergency kill switch is active. Resume your account before spending.";
     case "AGENT_ACTIVE":
-      return `Blocked: ${c.agent.name} has been revoked.`;
+      return c.ancestorWhy ? `Blocked: ${c.ancestorWhy}` : `Blocked: ${c.agent.name} has been revoked.`;
     case "CAPSULE_SIGNED":
       return `Blocked: the owner has not signed ${c.agent.name}'s limits yet. Sign them with your wallet first.`;
     case "CAPSULE_UNCHANGED":

@@ -23,6 +23,47 @@ export type Category = (typeof CATEGORIES)[number]["id"];
 export const categoryLabel = (c: Category) => CATEGORIES.find((x) => x.id === c)?.label ?? c;
 export const isCategory = (v: unknown): v is Category => CATEGORIES.some((c) => c.id === v);
 
+const CATEGORY_ALIASES: Record<string, Category> = {
+  data_processing: "DATA_PROCESSING",
+  "data processing": "DATA_PROCESSING",
+  "data-processing": "DATA_PROCESSING",
+  data: "DATA_PROCESSING",
+  "data cleaning": "DATA_PROCESSING",
+  etl: "DATA_PROCESSING",
+  research: "RESEARCH",
+  analysis: "RESEARCH",
+  analytics: "RESEARCH",
+  design: "DESIGN",
+  "ui/ux": "DESIGN",
+  branding: "DESIGN",
+  marketing: "MARKETING",
+  seo: "MARKETING",
+  advertising: "MARKETING",
+  engineering: "ENGINEERING",
+  software: "ENGINEERING",
+  development: "ENGINEERING",
+  coding: "ENGINEERING",
+  language: "LANGUAGE",
+  "language and writing": "LANGUAGE",
+  writing: "LANGUAGE",
+  translation: "LANGUAGE",
+  entertainment: "ENTERTAINMENT",
+  streaming: "ENTERTAINMENT",
+  media: "ENTERTAINMENT",
+  general: "GENERAL",
+  other: "GENERAL",
+};
+
+/** Normalizes any category string into a canonical Category ID, or null if unknown. Prevents category-naming bypasses. */
+export function normalizeCategory(v: unknown): Category | null {
+  if (typeof v !== "string") return null;
+  const trimmed = v.trim();
+  if (isCategory(trimmed)) return trimmed;
+  const upper = trimmed.toUpperCase().replace(/[\s-]+/g, "_");
+  if (isCategory(upper)) return upper;
+  return CATEGORY_ALIASES[trimmed.toLowerCase().replace(/\s+/g, " ")] ?? null;
+}
+
 export const TTL_OPTIONS = [
   { hours: 1, label: "1 hour" },
   { hours: 24, label: "24 hours" },
@@ -45,6 +86,29 @@ export type Policy = {
 export const MAX_DEPTH = 3;
 export const MAX_VENDORS = 10;
 
+export type AgentMode = "autonomous" | "ask_owner";
+
+export type AgentRegistration = {
+  agentWallet: string;
+  nonce: string;
+  deadline: number;
+  ownerSig: string;
+  agentSig: string;
+  registeredAt: number;
+  verifyingContract?: string;
+  onChainTx?: string;
+};
+
+export type OnChainMission = {
+  missionId: string;
+  verifyingContract: string;
+  tx?: string;
+  block?: number;
+  status: "PENDING" | "REGISTERED" | "FAILED";
+  network?: "base-sepolia" | "local-evm";
+  error?: string;
+};
+
 export type Agent = {
   id: string;
   name: string;
@@ -56,14 +120,25 @@ export type Agent = {
   spent: number;
   expiresAt: number;
   status: "active" | "revoked";
+  revokedAt?: number;
   via: "voice" | "manual";
   createdAt: number;
+  /** Interaction mode: autonomous executes within limits; ask_owner always requires explicit owner confirmation. */
+  mode?: AgentMode;
+  /** Agent's own signing wallet address (private key stays server-side only). */
+  agentWallet?: string;
+  /** Owner + agent dual-signed registration proof for AgentRegistry. */
+  agentRegistration?: AgentRegistration;
+  /** On-chain MissionRegistry registration state. */
+  onChainMission?: OnChainMission;
   /** The owner's signed statement of this agent's limits. Without it the agent cannot spend. */
   capsule?: StoredCapsule;
   /** Signed spending rules beyond category, budget and expiry. */
   policy?: Policy;
   /** Nonce handed out for the signature that is being collected right now. */
   pendingNonce?: string;
+  /** Pending registration nonce/deadline handed out alongside capsule signing. */
+  pendingReg?: { nonce: string; deadline: number; agentSig: string; verifyingContract: string };
 };
 
 export type Draft = {
@@ -74,6 +149,7 @@ export type Draft = {
   parentId: string | null;
   ttlHours: number;
   policy?: Policy;
+  mode?: AgentMode;
 };
 
 /** Cleans untrusted policy input into a stable shape, or undefined when nothing is set. */
@@ -210,6 +286,7 @@ export function createAgent(
     spent: 0,
     expiresAt: parent ? Math.min(own, parent.expiresAt) : own,
     ...policyField(attenuate(parent?.policy, cleanPolicy(draft.policy))),
+    ...(draft.mode === "ask_owner" ? { mode: "ask_owner" as const } : parent?.mode === "ask_owner" ? { mode: "ask_owner" as const } : {}),
     status: "active",
     via,
     createdAt: now,
@@ -218,9 +295,9 @@ export function createAgent(
 }
 
 /** Revoking an agent revokes every helper under it. Its parent and siblings are untouched. */
-export function revokeCascade(agents: Agent[], id: string): Agent[] {
+export function revokeCascade(agents: Agent[], id: string, now = Date.now()): Agent[] {
   const gone = new Set([id, ...descendantIds(agents, id)]);
-  return agents.map((a) => (gone.has(a.id) ? { ...a, status: "revoked" as const } : a));
+  return agents.map((a) => (gone.has(a.id) ? { ...a, status: "revoked" as const, revokedAt: a.revokedAt ?? now } : a));
 }
 
 const key = (address: string) => `pp_agents_v1_${address.toLowerCase()}`;

@@ -50,6 +50,7 @@ function Card({ order, now, open, onToggle, onChange }: { order: Order; now: num
   const [rejecting, setRejecting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [revertCheck, setRevertCheck] = useState<{ executed: boolean; ok?: boolean; errorName?: string; reason?: string; network?: string } | null>(null);
 
   const act = async (action: string, extra: Record<string, unknown> = {}) => {
     setBusy(true);
@@ -61,6 +62,25 @@ function Card({ order, now, open, onToggle, onChange }: { order: Order; now: num
       setRejecting(false);
       setReason("");
     } else setError(r.error);
+  };
+
+  const checkOnChainRevert = async () => {
+    setBusy(true);
+    setRevertCheck(null);
+    const r = await api<{ executed: boolean; ok?: boolean; errorName?: string; reason?: string; network?: string }>("/api/market/contracts", {
+      body: { action: "simulate_revert", agentId: order.agentId, serviceId: order.serviceId, amount: order.amount, task: order.task },
+    });
+    setBusy(false);
+    if (r.ok) setRevertCheck(r.data);
+    else setError(r.error);
+  };
+
+  const retryAnchor = async () => {
+    setBusy(true);
+    await api(`/api/market/anchors/retry?orderId=${encodeURIComponent(order.id)}`, { body: {} });
+    setBusy(false);
+    const r = await api<{ order: Order }>(`/api/market/orders/${order.id}`);
+    if (r.ok) onChange(r.data.order);
   };
 
   return (
@@ -85,6 +105,52 @@ function Card({ order, now, open, onToggle, onChange }: { order: Order; now: num
             {categoryLabel(order.category)} · asked for {order.criteria.format === "any" ? "any format" : order.criteria.format.toUpperCase()}
             {order.criteria.minChars ? `, at least ${order.criteria.minChars} characters` : ""} · “{order.task}”
           </p>
+
+          {(order.verdict.aiAdvisory || order.intent || order.attestation || order.onChainEscrow) && (
+            <div className="space-y-2 border-2 border-line bg-paper p-3 text-xs">
+              {order.verdict.aiAdvisory && (
+                <p className="text-ink">
+                  <span className="mr-2 border border-ink px-1.5 py-0.5 font-mono text-[0.65rem] uppercase">
+                    AI Advisory · {order.verdict.aiAdvisory.drift} ({order.verdict.aiAdvisory.source})
+                  </span>
+                  {order.verdict.aiAdvisory.why}{" "}
+                  <span className="text-ink-soft">(AI advises; deterministic Guardian code decides.)</span>
+                </p>
+              )}
+              {order.intent && (
+                <p className="font-mono text-[0.68rem] text-ink-soft">
+                  Agent PurchaseIntent signed by {order.intent.agentWallet.slice(0, 10)}… · nonce {order.intent.nonce.slice(0, 10)}…
+                  {order.attestation ? ` · Guardian Attestation (${order.attestation.signer.slice(0, 10)}…)` : ""}
+                </p>
+              )}
+              {order.onChainEscrow && (
+                <p className="font-mono text-[0.68rem] text-verified">
+                  REAL ON-CHAIN ({order.onChainEscrow.network}): {order.onChainEscrow.status}
+                  {order.onChainEscrow.tx ? ` · tx ${order.onChainEscrow.tx.slice(0, 14)}…` : ""}
+                </p>
+              )}
+            </div>
+          )}
+
+          {order.status === "BLOCKED" && (
+            <div className="space-y-2 border-2 border-dashed border-blocked p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-mono text-[0.7rem] text-blocked uppercase">Contract enforcement check</span>
+                <button type="button" disabled={busy} onClick={() => void checkOnChainRevert()} className="border-2 border-ink bg-paper-raised px-3 py-1 text-xs font-medium text-ink hover:bg-ink hover:text-paper disabled:opacity-50">
+                  {busy ? "Checking EVM…" : "Verify real EVM revert"}
+                </button>
+              </div>
+              {revertCheck && (
+                <p role="status" className={`text-xs ${revertCheck.executed && !revertCheck.ok ? "text-blocked" : "text-ink-soft"}`}>
+                  {!revertCheck.executed
+                    ? revertCheck.reason
+                    : revertCheck.ok
+                      ? `EVM call succeeded on ${revertCheck.network}.`
+                      : `REAL EVM REVERT (${revertCheck.network}): ${revertCheck.errorName} — ${revertCheck.reason}`}
+                </p>
+              )}
+            </div>
+          )}
 
           {order.status === "SUBMITTED" && order.deliverable && (
             <section className="border-2 border-ink p-3">
@@ -157,6 +223,22 @@ function Card({ order, now, open, onToggle, onChange }: { order: Order; now: num
             </p>
           )}
           <Log id={order.id} now={now} />
+          {order.anchorStatus && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border border-line bg-paper px-3 py-2 font-mono text-[0.7rem] text-ink-soft">
+              <span>
+                Auto-anchor ({order.anchorStatus.lastMilestone ?? "MILESTONE"}):{" "}
+                <strong className={order.anchorStatus.state === "VERIFIED" ? "text-verified" : order.anchorStatus.state === "FAILED" ? "text-review" : "text-ink"}>
+                  {order.anchorStatus.state}
+                </strong>
+                {order.anchorStatus.lastError ? ` · ${order.anchorStatus.lastError}` : ""}
+              </span>
+              {order.anchorStatus.state === "FAILED" && (
+                <button type="button" disabled={busy} onClick={() => void retryAnchor()} className="underline text-ink">
+                  Retry auto-anchor
+                </button>
+              )}
+            </div>
+          )}
           {order.fundedAt && <AnchorButton order={order} onChange={onChange} />}
           <ShareReceipt orderId={order.id} token={order.shareToken} onChange={(t) => onChange({ ...order, shareToken: t ?? undefined })} />
         </div>

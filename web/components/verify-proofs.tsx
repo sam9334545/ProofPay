@@ -18,7 +18,10 @@ export function VerifyProofs({ orderId, anchors, capsule, liveHead, liveCount, t
   useEffect(() => {
     if (!capsule) return;
     let live = true;
-    const td: WireTypedData = budgetEdit ? { ...capsule.typedData, message: { ...capsule.typedData.message, budgetCents: String(Number(capsule.typedData.message.budgetCents) * 10) } } : capsule.typedData;
+    const baseMsg = capsule.typedData.message as Record<string, unknown>;
+    const td = (budgetEdit
+      ? { ...capsule.typedData, message: { ...baseMsg, budgetCents: String(Number(baseMsg.budgetCents) * 10) } }
+      : capsule.typedData) as WireTypedData;
     void recoverSigner(td, capsule.signature).then((s) => live && setSig({ ok: !!s && s === capsule.signer.toLowerCase(), signer: s }));
     return () => {
       live = false;
@@ -53,6 +56,15 @@ export function VerifyProofs({ orderId, anchors, capsule, liveHead, liveCount, t
               <div><dt>Category</dt><dd className="text-ink">{capsule.typedData.message.category}</dd></div>
               <div><dt>Budget (DemoUSD)</dt><dd className="text-ink">{(Number(budgetEdit ? Number(capsule.typedData.message.budgetCents) * 10 : Number(capsule.typedData.message.budgetCents)) / 100).toLocaleString("en-US")}</dd></div>
               <div><dt>Valid until</dt><dd className="text-ink">{new Date(Number(capsule.typedData.message.expiresAt) * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC</dd></div>
+              {"perTxCapCents" in capsule.typedData.message && Number(capsule.typedData.message.perTxCapCents) > 0 && (
+                <div><dt>Per-purchase cap</dt><dd className="text-ink">{(Number(capsule.typedData.message.perTxCapCents) / 100).toLocaleString("en-US")} DemoUSD</dd></div>
+              )}
+              {"agentWallet" in capsule.typedData.message && (
+                <div><dt>Agent wallet</dt><dd className="text-ink">{short(String(capsule.typedData.message.agentWallet))}</dd></div>
+              )}
+              {"verifyingContract" in capsule.typedData.domain && capsule.typedData.domain.verifyingContract && (
+                <div><dt>Verifying contract</dt><dd className="text-ink">{short(String(capsule.typedData.domain.verifyingContract))}</dd></div>
+              )}
             </dl>
             <button type="button" onClick={() => setBudgetEdit((v) => !v)} className="mt-3 border-2 border-ink bg-paper-raised px-4 py-2 text-sm font-medium text-ink hover:bg-ink hover:text-paper">
               {budgetEdit ? "Undo" : "Try raising the budget ×10"}

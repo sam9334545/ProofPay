@@ -6,11 +6,13 @@ import {
   allocated,
   categoryLabel,
   childrenOf,
+  depthOf,
   isExpired,
   money,
   remaining,
   type Agent,
 } from "@/lib/agents";
+import { isLegacyCapsule } from "@/lib/capsule";
 
 function timeLeft(ms: number) {
   if (ms <= 0) return "Expired";
@@ -51,24 +53,42 @@ function Node({
   const free = remaining(agents, agent);
   const pct = Math.min(100, (given / agent.budget) * 100);
   const kids = childrenOf(agents, agent.id);
+  const depth = depthOf(agents, agent.id);
+  const legacy = isLegacyCapsule(agent.capsule);
 
   return (
     <li>
-      <div className={`sketch-card sketch-card-sm bg-paper-raised p-4 sm:p-5 ${live ? "" : "opacity-60"}`}>
+      <div className={`sketch-card sketch-card-sm bg-paper-raised p-4 sm:p-5 transition-opacity duration-300 ${live ? "" : "opacity-60"}`}>
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="font-display text-lg font-semibold tracking-[-0.02em] text-ink">{agent.name}</h3>
           <Pill agent={agent} now={now} />
           {live && (
-            <span className={`border px-2 py-0.5 font-mono text-[0.68rem] uppercase ${agent.capsule ? "border-verified text-verified" : "border-review text-review"}`} title={agent.capsule ? `Signed by ${agent.capsule.signer}` : "The owner has not signed this agent's limits"}>
-              {agent.capsule ? "Signed ✓" : "Needs signature"}
+            <span className={`border px-2 py-0.5 font-mono text-[0.68rem] uppercase ${!agent.capsule ? "border-review text-review" : legacy ? "border-review text-review" : "border-verified text-verified"}`} title={agent.capsule ? `Signed by ${agent.capsule.signer}` : "The owner has not signed this agent's limits"}>
+              {!agent.capsule ? "Needs signature" : legacy ? "Legacy v1 · Re-sign v2" : "Signed v2 ✓"}
             </span>
           )}
+          {agent.agentRegistration && (
+            <span className="border border-verified px-2 py-0.5 font-mono text-[0.68rem] text-verified uppercase" title={`Agent wallet ${agent.agentWallet}`}>
+              Wallet ID ✓
+            </span>
+          )}
+          {agent.onChainMission?.status === "REGISTERED" && (
+            <span className="border border-ink bg-[#e3f4ec] px-2 py-0.5 font-mono text-[0.68rem] text-ink uppercase">
+              On-Chain ✓
+            </span>
+          )}
+          <span className="border border-line px-2 py-0.5 font-mono text-[0.68rem] text-ink-soft uppercase">
+            {agent.mode === "ask_owner" ? "Ask owner" : "Autonomous"}
+          </span>
           <span className="font-mono text-[0.68rem] text-ink-soft uppercase">
-            {agent.parentId ? "Helper" : "Main"} · {agent.via === "voice" ? "Voice" : "Manual"}
+            {agent.parentId ? `Helper (D${depth})` : "Main (D0)"} · {agent.via === "voice" ? "Voice" : "Manual"}
           </span>
         </div>
         <p className="mt-2 text-sm text-ink">{agent.task}</p>
-        <p className="mt-1 font-mono text-[0.72rem] text-ink-soft">{categoryLabel(agent.category)}</p>
+        <p className="mt-1 font-mono text-[0.72rem] text-ink-soft">
+          {categoryLabel(agent.category)}
+          {agent.agentWallet ? ` · wallet ${agent.agentWallet.slice(0, 8)}…${agent.agentWallet.slice(-4)}` : ""}
+        </p>
 
         <div className="mt-4" aria-label={`${money(given)} of ${money(agent.budget)} given to helpers`}>
           <div className="h-2.5 w-full border-2 border-ink bg-paper">
@@ -90,9 +110,9 @@ function Node({
           </span>
           {live && (
             <div className="ml-auto flex flex-wrap gap-2">
-              {!agent.capsule && (
+              {(!agent.capsule || legacy) && (
                 <button type="button" onClick={() => onSign(agent.id)} className="border-2 border-ink bg-verified px-3 py-1.5 text-xs font-medium text-paper hover:brightness-95">
-                  Sign limits
+                  {legacy ? "Re-sign v2" : "Sign limits"}
                 </button>
               )}
               <button

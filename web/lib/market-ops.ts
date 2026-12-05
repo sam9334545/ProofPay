@@ -1,6 +1,11 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { ANCHOR_CHAIN_ID, type Anchor } from "@/lib/anchor";
-import { capsuleHash, capsuleJson, newNonce, plainSummary, typedDataFor, typedDataWithHash, verifyCapsule, type StoredCapsule, type WireTypedData } from "@/lib/capsule";
+import { sendAnchor } from "@/lib/anchor-relay";
+import { capsuleHash, capsuleJson, defaultVerifyingContract, isLegacyCapsule, newNonce, plainSummary, recoverSigner, toViem, typedDataFor, typedDataWithHash, verifyCapsule, type StoredCapsule, type WireTypedData } from "@/lib/capsule";
+import { resolveContracts, signGuardianAttestation } from "@/lib/contract-relay";
+import { decisionCodeOf, purchaseIntentTypedData, registerAgentTypedData } from "@/lib/intents";
+import { applyScopeDriftAdvisory, evaluateScopeDrift } from "@/lib/scope-drift-ai";
 import {
   CATEGORIES,
   CURRENCY,
@@ -12,9 +17,11 @@ import {
   createAgent,
   isCategory,
   isLive,
+  normalizeCategory,
   remaining,
   revokeCascade,
   type Agent,
+  type AgentRegistration,
   type Category,
   type Draft,
 } from "@/lib/agents";
@@ -137,6 +144,83 @@ function refund(db: Db, o: Order, status: OrderStatus, now: number, actor: Event
   o.closedAt = now;
   if (why) o.reason = why;
   event(db, o, status === "EXPIRED" ? "EXPIRED_REFUNDED" : "REFUNDED", actor, { amount: o.amount, reasonSha256: why ? sha256(why) : null }, now);
+  queueMilestoneAnchor(db, o, status === "EXPIRED" ? "EXPIRED_REFUNDED" : "REFUNDED", now);
+}
+
+/** Queues an automatic milestone anchor job without duplicate (orderId, headHash) entries. */
+export function queueMilestoneAnchor(db: Db, o: Order, milestone: string, now: number) {
+  if (!o.headHash || !o.eventCount) return;
+  const alreadyAnchored = o.anchors?.some((a) => a.headHash === o.headHash);
+  const jobs = (db.anchorJobs ??= []);
+  const alreadyQueued = jobs.some((j) => j.orderId === o.id && j.headHash === o.headHash && j.status !== "FAILED");
+  if (alreadyAnchored || alreadyQueued) return;
+  jobs.push({
+    id: `aj_${randomUUID().slice(0, 10)}`,
+    orderId: o.id,
+    milestone,
+    headHash: o.headHash,
+    count: o.eventCount,
+    status: "PENDING",
+    attempts: 0,
+    createdAt: now,
+    updatedAt: now,
+  });
+  o.anchorStatus = { state: "PENDING", attempts: 0, lastMilestone: milestone };
+}
+
+/** Best-effort automatic anchor processor. Failures never block or fail an order. */
+export async function processAnchorJobs(db: Db, orderId?: string, now = Date.now()): Promise<boolean> {
+  const jobs = (db.anchorJobs ??= []);
+  const targets = jobs.filter((j) => (!orderId || j.orderId === orderId) && (j.status === "PENDING" || (j.status === "FAILED" && j.attempts < 3)));
+  let changed = false;
+  for (const job of targets) {
+    const o = db.orders.find((x) => x.id === job.orderId);
+    if (!o || !o.headHash || !o.eventCount) continue;
+    const events = db.events.filter((e) => e.orderId === o.id);
+    if (!verifyChain(events, { headHash: job.headHash, count: job.count })) {
+      job.status = "FAILED";
+      job.lastError = "Chain verification failed before anchor.";
+      job.updatedAt = now;
+      changed = true;
+      continue;
+    }
+    if (o.anchors?.some((a) => a.headHash === job.headHash)) {
+      job.status = "VERIFIED";
+      job.updatedAt = now;
+      o.anchorStatus = { state: "VERIFIED", attempts: job.attempts, lastMilestone: job.milestone };
+      changed = true;
+      continue;
+    }
+    job.attempts += 1;
+    job.updatedAt = now;
+    changed = true;
+    try {
+      const sent = await sendAnchor(o.id, job.headHash, job.count);
+      (o.anchors ??= []).push({
+        tx: sent.tx,
+        ...(sent.block ? { block: sent.block } : {}),
+        headHash: job.headHash,
+        count: job.count,
+        at: now,
+        chainId: ANCHOR_CHAIN_ID,
+        milestone: job.milestone,
+        method: sent.method,
+        network: sent.network,
+      });
+      if (o.anchors.length > 20) o.anchors = o.anchors.slice(-20);
+      job.status = "VERIFIED";
+      job.tx = sent.tx;
+      job.block = sent.block;
+      delete job.lastError;
+      o.anchorStatus = { state: "VERIFIED", attempts: job.attempts, lastMilestone: job.milestone };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Anchor failed.";
+      job.status = "FAILED";
+      job.lastError = msg;
+      o.anchorStatus = { state: "FAILED", attempts: job.attempts, lastMilestone: job.milestone, lastError: msg };
+    }
+  }
+  return changed;
 }
 
 /** Time-based rules, applied whenever data is read: orders nobody answered or delivered expire and refund. */
@@ -186,22 +270,41 @@ export function createAccount(db: Db, s: Session, input: { org?: string; contact
 
 /* ---------------------------------------------------------------- agents */
 
+function ensureAgentWallet(db: Db, agent: OwnedAgent): string {
+  db.agentKeys ??= {};
+  if (agent.agentWallet && db.agentKeys[agent.id]) return agent.agentWallet;
+  const pk = generatePrivateKey();
+  const addr = privateKeyToAccount(pk).address.toLowerCase();
+  agent.agentWallet = addr;
+  db.agentKeys[agent.id] = pk;
+  return addr;
+}
+
 export const listAgents = (db: Db, owner: string) => ownerAgents(db, owner);
 
 export function addAgent(db: Db, owner: string, draft: Draft, via: Agent["via"], now: number): Res<Agent> {
-  const res = createAgent(ownerAgents(db, owner), draft, via, now);
+  if (db.killSwitch?.[owner]?.paused) {
+    return fail(409, "Your emergency kill switch is active. Resume your account before creating new agents.");
+  }
+  const normCat = normalizeCategory(draft.category) ?? draft.category;
+  const res = createAgent(ownerAgents(db, owner), { ...draft, category: normCat }, via, now);
   if ("error" in res) return fail(400, res.error);
-  db.agents.push({ ...res.agent, owner });
-  return ok(res.agent);
+  const owned: OwnedAgent = { ...res.agent, owner };
+  ensureAgentWallet(db, owned);
+  db.agents.push(owned);
+  return ok(strip(owned));
 }
 
-export function revokeAgent(db: Db, owner: string, id: string): Res<Agent[]> {
+export function revokeAgent(db: Db, owner: string, id: string, now = Date.now()): Res<Agent[]> {
   const mine = ownerAgents(db, owner);
   if (!mine.some((a) => a.id === id)) return fail(404, "Agent not found.");
-  const next = revokeCascade(mine, id);
+  const next = revokeCascade(mine, id, now);
   for (const a of next) {
     const stored = db.agents.find((x) => x.id === a.id && x.owner === owner);
-    if (stored) stored.status = a.status;
+    if (stored) {
+      stored.status = a.status;
+      if (a.revokedAt) stored.revokedAt = a.revokedAt;
+    }
   }
   // Kill switch: an agent that is switched off cannot have deals waiting.
   const off = new Set(db.agents.filter((a) => a.owner === owner && a.status !== "active").map((a) => a.id));
@@ -258,7 +361,8 @@ export function saveService(
   const title = cleanText(input.title ?? "", 60);
   const description = cleanText(input.description ?? "", 300);
   if (title.length < 3) return fail(400, "Give the service a name (at least 3 letters).");
-  if (!isCategory(input.category) || !CATEGORIES.some((c) => c.id === input.category)) return fail(400, "Pick a category.");
+  const normCat = normalizeCategory(input.category);
+  if (!normCat || !CATEGORIES.some((c) => c.id === normCat)) return fail(400, "Pick a category.");
   const price = Number(input.price);
   if (!Number.isFinite(price) || price <= 0 || price > MAX_BUDGET) return fail(400, "Enter a price above zero.");
   const turnaroundHours = Math.round(Number(input.turnaroundHours));
@@ -274,11 +378,11 @@ export function saveService(
   if (input.id) {
     const existing = db.services.find((s) => s.id === input.id && s.vendor === vendor.address);
     if (!existing) return fail(404, "Service not found.");
-    Object.assign(existing, { title, description, category: input.category as Category, price: Math.round(price * 100) / 100, turnaroundHours, active, floorPrice, autoNegotiate, questions });
+    Object.assign(existing, { title, description, category: normCat, price: Math.round(price * 100) / 100, turnaroundHours, active, floorPrice, autoNegotiate, questions });
     return ok(existing);
   }
   if (db.services.filter((s) => s.vendor === vendor.address).length >= MAX_SERVICES_PER_VENDOR) return fail(409, "That is the most services this demo holds.");
-  const svc: Service = { id: `sv_${randomUUID().slice(0, 8)}`, vendor: vendor.address, vendorName: vendor.org, title, description, category: input.category as Category, price: Math.round(price * 100) / 100, turnaroundHours, active, createdAt: now, ...(floorPrice !== undefined ? { floorPrice, autoNegotiate } : {}), ...(questions.length ? { questions } : {}) };
+  const svc: Service = { id: `sv_${randomUUID().slice(0, 8)}`, vendor: vendor.address, vendorName: vendor.org, title, description, category: normCat, price: Math.round(price * 100) / 100, turnaroundHours, active, createdAt: now, ...(floorPrice !== undefined ? { floorPrice, autoNegotiate } : {}), ...(questions.length ? { questions } : {}) };
   db.services.push(svc);
   return ok(svc);
 }
@@ -295,8 +399,19 @@ function parseCriteria(raw: unknown): Criteria {
 }
 
 function newOrder(db: Db, owner: Account, agent: Agent, svc: Service, amount: number, task: string, criteria: Criteria, now: number, negotiation?: { id: string; floor: number }): Order {
-  const left = remaining(ownerAgents(db, owner.address), agent);
-  const verdict = guardianCheck({ agent, owner: owner.address, left, service: svc, amount, now, floor: negotiation?.floor });
+  const mine = ownerAgents(db, owner.address);
+  const left = remaining(mine, agent);
+  const verdict = guardianCheck({
+    agent,
+    owner: owner.address,
+    left,
+    service: svc,
+    amount,
+    now,
+    floor: negotiation?.floor,
+    killSwitchPaused: !!db.killSwitch?.[owner.address]?.paused,
+    agents: mine,
+  });
   const order: Order = {
     id: `or_${randomUUID().slice(0, 10)}`,
     owner: owner.address,
@@ -361,9 +476,85 @@ function find(db: Db, s: Session, id: string): Order | null {
   return o;
 }
 
+export async function enrichOrderAsync(db: Db, ownerAddress: string, order: Order, now: number): Promise<void> {
+  const agent = db.agents.find((a) => a.id === order.agentId && a.owner === ownerAddress);
+  const svc = db.services.find((s) => s.id === order.serviceId);
+  if (!agent || !svc) return;
+
+  // 1. Optional AI scope-drift advisory (may only escalate APPROVE -> REVIEW/BLOCK; never weakens BLOCK).
+  const adv = await evaluateScopeDrift(agent, svc, order.task);
+  const nextVerdict = applyScopeDriftAdvisory(order.verdict, adv);
+  const escalated = nextVerdict.decision !== order.verdict.decision;
+  order.verdict = nextVerdict;
+  if (nextVerdict.decision === "BLOCK" && order.status !== "BLOCKED") {
+    order.status = "BLOCKED";
+  }
+  if (escalated) {
+    event(db, order, "AI_SCOPE_ADVISORY", "guardian", { drift: adv.drift, escalatedTo: nextVerdict.decision, source: adv.source }, now);
+  }
+
+  // 2. Agent-signed PurchaseIntent + Guardian EIP-712 attestation (only when agent has a key & signed capsule).
+  const pk = db.agentKeys?.[agent.id];
+  if (agent.agentWallet && pk && agent.capsule?.hash) {
+    const cfg = resolveContracts();
+    const deadlineSec = Math.floor(now / 1000) + 24 * 3600;
+    const intentNonce = newNonce();
+    const intentTd = purchaseIntentTypedData({
+      missionId: agent.capsule.hash,
+      agentWallet: agent.agentWallet,
+      vendor: svc.vendor,
+      amountCents: BigInt(Math.round(order.amount * 100)),
+      category: svc.category,
+      task: order.task,
+      nonce: intentNonce,
+      deadlineSec,
+      verifyingContract: cfg.ProofPayEscrow,
+    });
+    const agentAccount = privateKeyToAccount(pk as `0x${string}`);
+    const agentSig = await agentAccount.signTypedData(toViem(intentTd) as Parameters<typeof agentAccount.signTypedData>[0]);
+    order.intent = {
+      missionId: intentTd.message.missionId,
+      agentWallet: intentTd.message.agentWallet,
+      vendor: intentTd.message.vendor,
+      amountCents: intentTd.message.amountCents,
+      category: intentTd.message.category,
+      taskHash: intentTd.message.taskHash,
+      nonce: intentTd.message.nonce,
+      deadline: intentTd.message.deadline,
+      signature: agentSig,
+    };
+
+    const gNonce = newNonce();
+    const validUntilSec = Math.floor(now / 1000) + 3600;
+    const att = await signGuardianAttestation({
+      intent: intentTd.message,
+      decision: order.verdict.decision,
+      validUntilSec,
+      guardianNonce: gNonce,
+      verifyingContract: cfg.ProofPayEscrow,
+    });
+    order.attestation = {
+      intentHash: att.attestation.intentHash,
+      missionId: att.attestation.missionId,
+      decision: decisionCodeOf(order.verdict.decision),
+      validUntil: att.attestation.validUntil,
+      guardianNonce: att.attestation.guardianNonce,
+      signature: att.signature,
+      signer: att.signer,
+    };
+  }
+}
+
 export type Action = "fund" | "cancel" | "accept" | "decline" | "submit" | "release" | "reject";
 
-export function actOnOrder(db: Db, s: Session, id: string, action: Action, body: { reason?: string; name?: string; text?: string; confirm?: boolean }, now: number): Res<Order> {
+export function actOnOrder(
+  db: Db,
+  s: Session,
+  id: string,
+  action: Action,
+  body: { reason?: string; name?: string; text?: string; confirm?: boolean; onChainEscrow?: Order["onChainEscrow"] },
+  now: number
+): Res<Order> {
   const o = find(db, s, id);
   if (!o) return fail(404, "Order not found.");
   const ownerOnly: Action[] = ["fund", "cancel", "release", "reject"];
@@ -376,21 +567,39 @@ export function actOnOrder(db: Db, s: Session, id: string, action: Action, body:
       const agent = db.agents.find((a) => a.id === o.agentId && a.owner === o.owner);
       const svc = db.services.find((x) => x.id === o.serviceId);
       if (!agent || !svc) return fail(404, "The agent or service is gone.");
-      const left = remaining(ownerAgents(db, o.owner), agent);
-      const verdict = guardianCheck({ agent, owner: o.owner, left, service: svc, amount: o.amount, now, floor: o.negotiation?.floor });
-      o.verdict = verdict;
-      if (verdict.decision === "BLOCK") {
-        o.status = "BLOCKED";
-        event(db, o, "GUARDIAN_DECISION", "guardian", { decision: "BLOCK", failedChecks: verdict.checks.filter((c) => !c.ok).map((c) => c.id).join("|"), at: "funding" }, now);
-        return fail(409, verdict.reasons[0] ?? "Blocked by the Guardian.");
+      const mine = ownerAgents(db, o.owner);
+      const left = remaining(mine, agent);
+      const verdict = guardianCheck({
+        agent,
+        owner: o.owner,
+        left,
+        service: svc,
+        amount: o.amount,
+        now,
+        floor: o.negotiation?.floor,
+        killSwitchPaused: !!db.killSwitch?.[o.owner]?.paused,
+        agents: mine,
+      });
+      // Never let a re-check relax an AI escalation from proposal time.
+      if (o.verdict.aiAdvisory && o.verdict.decision === "BLOCK" && verdict.decision !== "BLOCK") {
+        o.verdict = { ...verdict, decision: "BLOCK", reasons: o.verdict.reasons, aiAdvisory: o.verdict.aiAdvisory };
+      } else {
+        o.verdict = o.verdict.aiAdvisory ? applyScopeDriftAdvisory(verdict, o.verdict.aiAdvisory) : verdict;
       }
-      if (verdict.decision === "REVIEW" && !body.confirm) return fail(409, `${verdict.reasons[0]} Confirm to go ahead.`);
+      if (o.verdict.decision === "BLOCK") {
+        o.status = "BLOCKED";
+        event(db, o, "GUARDIAN_DECISION", "guardian", { decision: "BLOCK", failedChecks: o.verdict.checks.filter((c) => !c.ok).map((c) => c.id).join("|"), at: "funding" }, now);
+        return fail(409, o.verdict.reasons[0] ?? "Blocked by the Guardian.");
+      }
+      if (o.verdict.decision === "REVIEW" && !body.confirm) return fail(409, `${o.verdict.reasons[0]} Confirm to go ahead.`);
       agent.spent = (agent.spent ?? 0) + o.amount;
       o.mandate = mandateOf(agent, o.owner, left);
       o.status = "PENDING";
       o.fundedAt = now;
       o.acceptBy = now + ACCEPT_WINDOW;
-      event(db, o, "ESCROW_FUNDED", "owner", { amount: o.amount, ...(verdict.decision === "REVIEW" ? { approvedByOwner: true } : {}) }, now);
+      if (body.onChainEscrow) o.onChainEscrow = body.onChainEscrow;
+      event(db, o, "ESCROW_FUNDED", "owner", { amount: o.amount, ...(o.verdict.decision === "REVIEW" ? { approvedByOwner: true } : {}), ...(body.onChainEscrow?.tx ? { tx: body.onChainEscrow.tx } : {}) }, now);
+      queueMilestoneAnchor(db, o, "ESCROW_FUNDED", now);
       return ok(o);
     }
     case "cancel": {
@@ -431,14 +640,18 @@ export function actOnOrder(db: Db, s: Session, id: string, action: Action, body:
       o.deliverable = { name, size: text.length, sha256: sha256(text), text, submittedAt: now, checks };
       o.submittedAt = now;
       o.status = "SUBMITTED";
+      if (body.onChainEscrow) o.onChainEscrow = { ...o.onChainEscrow, ...body.onChainEscrow };
       event(db, o, "DELIVERED", "vendor", { sha256: o.deliverable.sha256, size: text.length, passed: checks.every((c) => c.ok) }, now);
+      queueMilestoneAnchor(db, o, "DELIVERED", now);
       return ok(o);
     }
     case "release": {
       if (o.status !== "SUBMITTED") return fail(409, "There is nothing delivered to pay for yet.");
       o.status = "RELEASED";
       o.closedAt = now;
+      if (body.onChainEscrow) o.onChainEscrow = { ...o.onChainEscrow, ...body.onChainEscrow };
       event(db, o, "PAYMENT_RELEASED", "owner", { amount: o.amount, deliverable: o.deliverable?.sha256 ?? null }, now);
+      queueMilestoneAnchor(db, o, "PAYMENT_RELEASED", now);
       record(db, { at: now, type: "paid", category: o.category, amount: o.amount, vendor: o.vendor });
       return ok(o);
     }
@@ -510,38 +723,158 @@ const parentHashOf = (db: Db, agent: OwnedAgent): string | null | "missing" => {
   return parent?.capsule?.hash ?? "missing";
 };
 
-/** Step 1 of signing: the exact typed data the owner's wallet will be asked to sign. */
-export function signingRequest(db: Db, s: Session, id: string, now: number): Res<{ agentId: string; nonce: string; typedData: WireTypedData; summary: string }> {
-  void now;
+/** Step 1 of signing: the exact EIP-712 v2 typed data (plus optional AgentRegistry registration) for the owner's wallet. */
+export function signingRequest(
+  db: Db,
+  s: Session,
+  id: string,
+  now: number
+): Res<{
+  agentId: string;
+  nonce: string;
+  typedData: WireTypedData;
+  summary: string;
+  registration?: { typedData: ReturnType<typeof registerAgentTypedData>; agentWallet: string; nonce: string; deadline: number };
+}> {
   const agent = db.agents.find((a) => a.id === id && a.owner === s.address);
   if (!agent) return fail(404, "Agent not found.");
   if (agent.status !== "active") return fail(409, "This agent was revoked, so there is nothing to sign.");
-  if (agent.capsule) return fail(409, "This agent's limits are already signed.");
+  if (agent.capsule && !isLegacyCapsule(agent.capsule)) return fail(409, "This agent's limits are already signed.");
   const parentHash = parentHashOf(db, agent);
   if (parentHash === "missing") return fail(409, "Sign the parent agent first. A helper can only be signed after its parent.");
+
+  const cfg = resolveContracts();
+  const agentWallet = ensureAgentWallet(db, agent);
   const nonce = newNonce();
   agent.pendingNonce = nonce;
-  const fields = { ...capsuleFields(agent, s.address), parentHash };
-  return ok({ agentId: agent.id, nonce, typedData: typedDataFor(fields, nonce), summary: plainSummary(fields, categoryLabel(agent.category), `${money(agent.budget)} ${CURRENCY}`) });
+  const vc = cfg.MissionRegistry ?? defaultVerifyingContract();
+  const fields = { ...capsuleFields(agent, s.address), parentHash, agentWallet, version: "2" as const, verifyingContract: vc };
+
+  let registration: { typedData: ReturnType<typeof registerAgentTypedData>; agentWallet: string; nonce: string; deadline: number } | undefined;
+  if (!agent.agentRegistration) {
+    const regNonce = newNonce();
+    const deadlineSec = Math.floor(now / 1000) + 3600;
+    const regVc = cfg.AgentRegistry ?? defaultVerifyingContract();
+    const regTd = registerAgentTypedData({ owner: s.address, agentId: agent.id, agentWallet, nonce: regNonce, deadlineSec, verifyingContract: regVc });
+    agent.pendingReg = { nonce: regNonce, deadline: deadlineSec, agentSig: "", verifyingContract: regVc };
+    registration = { typedData: regTd, agentWallet, nonce: regNonce, deadline: deadlineSec };
+  }
+
+  return ok({
+    agentId: agent.id,
+    nonce,
+    typedData: typedDataFor(fields, nonce),
+    summary: plainSummary(fields, categoryLabel(agent.category), `${money(agent.budget)} ${CURRENCY}`),
+    ...(registration ? { registration } : {}),
+  });
 }
 
-/** Step 2: check the signature really comes from the owner's wallet over exactly those limits, then record it. */
-export async function submitSignature(db: Db, s: Session, id: string, signature: string, now: number): Promise<Res<Agent>> {
+/** Step 2: verify the owner's EIP-712 v2 MissionCapsule signature (and optional AgentRegistry registration) then save it. */
+export async function submitSignature(
+  db: Db,
+  s: Session,
+  id: string,
+  signature: string,
+  now: number,
+  registrationSignature?: string
+): Promise<Res<Agent>> {
   const agent = db.agents.find((a) => a.id === id && a.owner === s.address);
   if (!agent) return fail(404, "Agent not found.");
-  if (agent.capsule) return fail(409, "This agent's limits are already signed.");
+  if (agent.capsule && !isLegacyCapsule(agent.capsule)) return fail(409, "This agent's limits are already signed.");
   if (!agent.pendingNonce) return fail(409, "Ask for the signing request first.");
   if (!SIG.test(signature)) return fail(400, "That is not a valid signature.");
   const parentHash = parentHashOf(db, agent);
   if (parentHash === "missing") return fail(409, "Sign the parent agent first.");
-  const fields = { ...capsuleFields(agent, s.address), parentHash };
+
+  const cfg = resolveContracts();
+  const agentWallet = ensureAgentWallet(db, agent);
+  const vc = cfg.MissionRegistry ?? defaultVerifyingContract();
+  const fields = { ...capsuleFields(agent, s.address), parentHash, agentWallet, version: "2" as const, verifyingContract: vc };
   const json = capsuleJson(fields, agent.pendingNonce);
-  const stored: StoredCapsule = { json, hash: capsuleHash(json), signature, signer: s.address.toLowerCase(), nonce: agent.pendingNonce, signedAt: now, parentHash };
+  const stored: StoredCapsule = {
+    json,
+    hash: capsuleHash(json),
+    signature,
+    signer: s.address.toLowerCase(),
+    nonce: agent.pendingNonce,
+    signedAt: now,
+    parentHash,
+    version: "2",
+    verifyingContract: vc,
+    agentWallet,
+  };
   const check = await verifyCapsule(fields, stored);
   if (!check.ok) return fail(400, check.reason ?? "The signature does not match.");
+
+  if (registrationSignature && agent.pendingReg) {
+    const regCheck = await verifyAndStoreRegistration(db, agent, s.address, registrationSignature, now);
+    if (!regCheck.ok) return regCheck;
+  }
+
   agent.capsule = stored;
   delete agent.pendingNonce;
-  return ok(agent);
+  delete agent.pendingReg;
+  return ok(strip(agent));
+}
+
+async function verifyAndStoreRegistration(db: Db, agent: OwnedAgent, owner: string, ownerSig: string, now: number): Promise<Res<AgentRegistration>> {
+  if (!SIG.test(ownerSig)) return fail(400, "That is not a valid agent registration signature.");
+  const pending = agent.pendingReg;
+  const pk = db.agentKeys?.[agent.id];
+  if (!pending || !agent.agentWallet || !pk) return fail(409, "Agent wallet registration request is missing.");
+  const regTd = registerAgentTypedData({
+    owner,
+    agentId: agent.id,
+    agentWallet: agent.agentWallet,
+    nonce: pending.nonce,
+    deadlineSec: pending.deadline,
+    verifyingContract: pending.verifyingContract,
+  });
+  const recoveredOwner = await recoverSigner(regTd, ownerSig);
+  if (recoveredOwner !== owner.toLowerCase()) return fail(400, "Agent registration signature was not made by the owner.");
+  const agentAccount = privateKeyToAccount(pk as `0x${string}`);
+  const agentSig = await agentAccount.signTypedData(toViem(regTd) as Parameters<typeof agentAccount.signTypedData>[0]);
+  const reg: AgentRegistration = {
+    agentWallet: agent.agentWallet,
+    nonce: pending.nonce,
+    deadline: pending.deadline,
+    ownerSig,
+    agentSig,
+    registeredAt: now,
+    verifyingContract: pending.verifyingContract,
+  };
+  agent.agentRegistration = reg;
+  return ok(reg);
+}
+
+/** Standalone agent identity registration request & submission (for existing agents or explicit registration UI). */
+export function agentRegistrationRequest(db: Db, s: Session, id: string, now: number) {
+  const agent = db.agents.find((a) => a.id === id && a.owner === s.address);
+  if (!agent) return fail(404, "Agent not found.");
+  if (agent.status !== "active") return fail(409, "Revoked agents cannot be registered.");
+  const cfg = resolveContracts();
+  const agentWallet = ensureAgentWallet(db, agent);
+  const nonce = newNonce();
+  const deadline = Math.floor(now / 1000) + 3600;
+  const vc = cfg.AgentRegistry ?? defaultVerifyingContract();
+  agent.pendingReg = { nonce, deadline, agentSig: "", verifyingContract: vc };
+  return ok({
+    agentId: agent.id,
+    agentWallet,
+    nonce,
+    deadline,
+    typedData: registerAgentTypedData({ owner: s.address, agentId: agent.id, agentWallet, nonce, deadlineSec: deadline, verifyingContract: vc }),
+  });
+}
+
+export async function submitAgentRegistration(db: Db, s: Session, id: string, ownerSig: string, now: number): Promise<Res<Agent>> {
+  const agent = db.agents.find((a) => a.id === id && a.owner === s.address);
+  if (!agent) return fail(404, "Agent not found.");
+  if (!agent.pendingReg) return fail(409, "Ask for a registration challenge first.");
+  const r = await verifyAndStoreRegistration(db, agent, s.address, ownerSig, now);
+  if (!r.ok) return r;
+  delete agent.pendingReg;
+  return ok(strip(agent));
 }
 
 export const roleOk = (s: Session, role: Role) => s.role === role;
@@ -647,11 +980,28 @@ export function anchorPlan(db: Db, s: Session, id: string): Res<{ orderId: strin
 }
 
 /** Step 2 (after the transaction was sent): remember where it went. */
-export function anchorRecord(db: Db, s: Session, id: string, a: { tx: string; block?: number; headHash: string; count: number }, now: number): Res<Order> {
+export function anchorRecord(
+  db: Db,
+  s: Session,
+  id: string,
+  a: { tx: string; block?: number; headHash: string; count: number; milestone?: string; method?: "calldata" | "anchor-log"; network?: "base-sepolia" | "local-evm" },
+  now: number
+): Res<Order> {
   const o = find(db, s, id);
   if (!o) return fail(404, "Order not found.");
-  (o.anchors ??= []).push({ tx: a.tx, ...(a.block ? { block: a.block } : {}), headHash: a.headHash, count: a.count, at: now, chainId: ANCHOR_CHAIN_ID });
+  (o.anchors ??= []).push({
+    tx: a.tx,
+    ...(a.block ? { block: a.block } : {}),
+    headHash: a.headHash,
+    count: a.count,
+    at: now,
+    chainId: ANCHOR_CHAIN_ID,
+    ...(a.milestone ? { milestone: a.milestone } : {}),
+    ...(a.method ? { method: a.method } : {}),
+    ...(a.network ? { network: a.network } : {}),
+  });
   if (o.anchors.length > 20) o.anchors = o.anchors.slice(-20);
+  o.anchorStatus = { state: "VERIFIED", attempts: (o.anchorStatus?.attempts ?? 0) + 1, lastMilestone: a.milestone ?? "MANUAL" };
   return ok(o);
 }
 
@@ -667,7 +1017,27 @@ export function publicReceipt(db: Db, token: string) {
   const cap = agent?.capsule;
   // Only the hash of the private task text is shared, never the text itself.
   const capsule = agent && cap
-    ? { signer: cap.signer, signature: cap.signature, typedData: typedDataWithHash({ owner: o.owner, id: agent.id, name: agent.name, category: agent.category, budget: agent.budget, expiresAt: agent.expiresAt, parentHash: cap.parentHash }, cap.nonce, cap.hash) }
+    ? {
+        signer: cap.signer,
+        signature: cap.signature,
+        typedData: typedDataWithHash(
+          {
+            owner: o.owner,
+            id: agent.id,
+            name: agent.name,
+            category: agent.category,
+            budget: agent.budget,
+            expiresAt: agent.expiresAt,
+            parentHash: cap.parentHash,
+            ...(agent.policy ? { policy: agent.policy } : {}),
+            ...(cap.agentWallet ?? agent.agentWallet ? { agentWallet: cap.agentWallet ?? agent.agentWallet } : {}),
+            version: isLegacyCapsule(cap) ? "1" : "2",
+            ...(isLegacyCapsule(cap) ? {} : { verifyingContract: cap.verifyingContract ?? defaultVerifyingContract() }),
+          },
+          cap.nonce,
+          cap.hash
+        ),
+      }
     : null;
   return {
     orderId: o.id,

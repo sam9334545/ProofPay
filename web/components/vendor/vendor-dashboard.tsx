@@ -15,6 +15,7 @@ import { ServicesPanel } from "@/components/vendor/services-panel";
 import { CATEGORIES, categoryLabel, type Category } from "@/lib/agents";
 import { api, amountText, timeLeft } from "@/lib/market-client";
 import type { Account, Order, Service } from "@/lib/market";
+import type { DatasetShare } from "@/lib/market-store";
 
 type Stats = {
   locked: number;
@@ -64,13 +65,15 @@ export function VendorDashboard() {
   const [toast, setToast] = useState("");
   const [tick, setTick] = useState(0);
   const [marketQuery, setMarketQuery] = useState("");
+  const [datasets, setDatasets] = useState<DatasetShare[]>([]);
   const seen = useRef<Set<string> | null>(null);
 
   const refresh = useCallback(async () => {
-    const [o, s, st] = await Promise.all([
+    const [o, s, st, ds] = await Promise.all([
       api<{ orders: Order[] }>("/api/market/orders"),
       api<{ services: Service[] }>("/api/market/services?mine=1"),
       api<Stats>("/api/market/stats"),
+      api<{ datasets: DatasetShare[] }>("/api/market/datasets"),
     ]);
     setNow(Date.now());
     setTick((t) => t + 1);
@@ -85,6 +88,7 @@ export function VendorDashboard() {
     }
     if (s.ok) setServices(s.data.services);
     if (st.ok) setStats(st.data);
+    if (ds.ok) setDatasets(ds.data.datasets);
   }, []);
 
   useEffect(() => {
@@ -259,6 +263,20 @@ export function VendorDashboard() {
               </button>
             </div>
             <ActivityFeed role="vendor" now={now} limit={5} refreshKey={tick} onOpen={(id) => { setTab("all"); setOpen(id); }} />
+          </section>
+        )}
+
+        {datasets.length > 0 && (
+          <section aria-label="Authorized datasets" className="border-2 border-ink bg-paper-raised p-4">
+            <h2 className="font-mono text-[0.7rem] text-ink-soft uppercase">Authorized dataset shares from buyers</h2>
+            <ul className="mt-2 space-y-2 text-sm">
+              {datasets.map((d) => (
+                <li key={d.id} className="border border-line bg-paper p-3">
+                  <p className="font-medium text-ink">{d.title}</p>
+                  <p className="text-xs text-ink-soft">Permitted fields: {d.fieldsAllowed.join(", ")} · SHA-256 #{d.sha256.slice(0, 12)}…</p>
+                </li>
+              ))}
+            </ul>
           </section>
         )}
 
