@@ -1,5 +1,4 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { privateKeyToAccount } from "viem/accounts";
 import { authed, bad, needAccount, readJson, run } from "@/lib/market-api";
 import { actOnOrder, addAgent, createAccount, enrichOrderAsync, proposeOrder, saveService } from "@/lib/market-ops";
 import { LOCKED } from "@/lib/market";
@@ -7,12 +6,12 @@ import { allow } from "@/lib/rate-limit";
 
 /**
  * Guided 4-Minute Acme Demo Scenario API.
- * Uses real test-wallet addresses, real Account/Service/Agent/Order APIs, and leaves all
+ * Uses dedicated testnet public vendor addresses, real Account/Service/Agent/Order APIs, and leaves all
  * owner-controlled steps (signing, funding, revoking, releasing) to explicit manual owner actions.
  */
 
-const CLEANCO_ADDR = privateKeyToAccount("0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a").address.toLowerCase();
-const STREAMFLIX_ADDR = privateKeyToAccount("0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6").address.toLowerCase();
+const CLEANCO_ADDR = "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc";
+const STREAMFLIX_ADDR = "0x90f79bf6eb2c4f870365e785982e1f101e93b906";
 
 export async function POST(req: NextRequest) {
   const s = await authed(req, "owner");
