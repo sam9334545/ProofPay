@@ -79,7 +79,7 @@ export function HeroRoom() {
       ref={root}
       className="grid grid-cols-[minmax(0,1fr)] items-center gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] lg:gap-16"
     >
-      <div>
+      <div className="min-w-0">
         <h1
           data-hero-title
           className="max-w-[16ch] font-display text-[clamp(2.75rem,5.6vw,5.4rem)] leading-[0.98] font-semibold tracking-[-0.045em] text-ink"
@@ -110,7 +110,7 @@ export function HeroRoom() {
         </div>
       </div>
 
-      <div data-hero-visual className="relative">
+      <div data-hero-visual className="relative min-w-0">
         <GuardianBot className="pointer-events-none absolute right-4 bottom-full z-10 -mb-3 hidden h-[17vh] min-h-[120px] xl:block" />
         <DoodleStrip className="pointer-events-none absolute top-full right-0 left-0 mt-3 hidden h-[15vh] max-h-[170px] [@media(min-height:900px)]:xl:block" />
         {/* Own wrapper so the slow CSS breath never fights the GSAP entrance on the parent. */}

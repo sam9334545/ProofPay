@@ -1133,6 +1133,7 @@ const median = (xs: number[]) => {
 export function publicService<T extends Service>(svc: T, viewer?: string): T {
   if (viewer && svc.vendor === viewer) return svc;
   const { floorPrice, autoNegotiate, ...rest } = svc;
+  void autoNegotiate;
   return { ...rest, negotiable: floorPrice !== undefined } as unknown as T;
 }
 

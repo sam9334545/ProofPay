@@ -18,7 +18,8 @@ export function GetStartedLink({ className, children }: { className?: string; ch
   // This page stays mounted while /welcome is open. Clear the black wipe whenever the route
   // changes (and when the page is revealed again), or "Back to site" lands on a stuck overlay.
   useEffect(() => {
-    setWipe(null);
+    const frame = requestAnimationFrame(() => setWipe(null));
+    return () => cancelAnimationFrame(frame);
   }, [pathname]);
 
   useEffect(() => {

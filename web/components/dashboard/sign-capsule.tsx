@@ -88,8 +88,8 @@ export function SignCapsule({ agent, address, onSigned, onClose }: { agent: Agen
   const vendors = Array.isArray(m?.allowedVendors) ? (m.allowedVendors as string[]) : [];
 
   return (
-    <div role="dialog" aria-modal="true" aria-label={`Sign ${agent.name}'s limits`} className="fixed inset-0 z-[90] grid place-items-center overflow-y-auto bg-ink/40 px-4 py-8">
-      <div className="sketch-card w-full max-w-lg bg-paper-raised p-6 font-sans">
+    <div role="dialog" aria-modal="true" aria-label={`Sign ${agent.name}'s limits`} className="fixed inset-0 z-[90] flex items-start justify-center overflow-y-auto bg-ink/40 px-4 py-6 sm:items-center">
+      <div className="sketch-card my-auto w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto bg-paper-raised p-5 sm:p-6 font-sans">
         <p className="font-mono text-[0.7rem] text-ink-soft uppercase">EIP-712 v2 · Sign with your wallet</p>
         <h2 className="mt-1 font-display text-2xl font-semibold tracking-[-0.03em] text-ink">Sign {agent.name}&apos;s limits</h2>
         {req && <p className="mt-3 border-l-4 border-verified bg-[#e3f4ec] px-3 py-2 text-sm text-ink">{req.summary}</p>}

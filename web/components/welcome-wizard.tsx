@@ -70,8 +70,10 @@ export function WelcomeWizard() {
     const q = new URLSearchParams(window.location.search);
     const wantsLogin = q.get("mode") === "login";
     const wantedRole: Role = q.get("role") === "vendor" ? "vendor" : "owner";
-    setRole(wantedRole);
-    if (wantsLogin) setMode("login");
+    const frame = requestAnimationFrame(() => {
+      setRole(wantedRole);
+      if (wantsLogin) setMode("login");
+    });
     fetch("/api/auth/session")
       .then((r) => r.json())
       .then(async (d: { address: string | null; role: Role | null }) => {
@@ -85,6 +87,7 @@ export function WelcomeWizard() {
         setStep(1);
       })
       .catch(() => {});
+    return () => cancelAnimationFrame(frame);
   }, [router]);
 
   const urlFor = (m: Mode, r: Role) => {

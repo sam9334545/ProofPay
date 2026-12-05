@@ -41,7 +41,7 @@ export function ShareReceipt({ orderId, token, onChange }: { orderId: string; to
             <a href={url} target="_blank" rel="noreferrer" className="underline">Open the check</a>
             <button type="button" disabled={busy} onClick={() => void act("revoke")} className="text-ink-soft underline">Turn the link off</button>
           </div>
-          <p className="mt-2 text-[0.7rem] text-ink-soft">Anyone with this link can see the steps and amounts of this order and the owner's signing wallet (needed to check the signature), but no names.</p>
+          <p className="mt-2 text-[0.7rem] text-ink-soft">Anyone with this link can see the steps and amounts of this order and the owner&apos;s signing wallet (needed to check the signature), but no names.</p>
         </>
       ) : (
         <>
