@@ -9,7 +9,7 @@ import {
   stringToHex,
   type Hex,
 } from "viem";
-import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { privateKeyToAccount } from "viem/accounts";
 import { baseSepolia } from "viem/chains";
 import { ANCHOR_RPC } from "@/lib/anchor";
 import { CONTRACT_ABIS } from "@/lib/contract-abis";
@@ -28,7 +28,12 @@ import { guardianAttestationTypedData, intentStructHash } from "@/lib/intents";
  * Never exposes private keys. Never fakes on-chain confirmations when RPC is unreachable.
  */
 
-const EPHEMERAL_GUARDIAN_KEY: Hex = generatePrivateKey();
+export class GuardianConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GuardianConfigError";
+  }
+}
 
 function readJsonFile(p: string): Record<string, unknown> | null {
   try {
@@ -107,10 +112,91 @@ function relayerAccount() {
   return privateKeyToAccount(k as Hex);
 }
 
+export function guardianKeyStatus() {
+  const k = process.env.GUARDIAN_PRIVATE_KEY;
+  if (!k || !k.trim()) {
+    return {
+      ok: false as const,
+      configured: false as const,
+      address: null as string | null,
+      reason: "Guardian signing key is not configured (set dedicated GUARDIAN_PRIVATE_KEY).",
+    };
+  }
+  if (!/^0x[0-9a-fA-F]{64}$/.test(k.trim())) {
+    return {
+      ok: false as const,
+      configured: false as const,
+      address: null as string | null,
+      reason: "GUARDIAN_PRIVATE_KEY is malformed (expected 0x-prefixed 64-character hex key).",
+    };
+  }
+  const acc = privateKeyToAccount(k.trim() as Hex);
+  const rel = relayerAccount();
+  if (rel && rel.address.toLowerCase() === acc.address.toLowerCase()) {
+    return {
+      ok: false as const,
+      configured: false as const,
+      address: acc.address.toLowerCase(),
+      reason: "GUARDIAN_PRIVATE_KEY must be independent from the relayer key (ANCHOR_PRIVATE_KEY).",
+    };
+  }
+  return {
+    ok: true as const,
+    configured: true as const,
+    account: acc,
+    address: acc.address.toLowerCase(),
+    reason: null as string | null,
+  };
+}
+
 export function guardianAccount() {
-  const k = process.env.GUARDIAN_PRIVATE_KEY || process.env.ANCHOR_PRIVATE_KEY;
-  if (k && /^0x[0-9a-fA-F]{64}$/.test(k)) return privateKeyToAccount(k as Hex);
-  return privateKeyToAccount(EPHEMERAL_GUARDIAN_KEY);
+  const st = guardianKeyStatus();
+  if (!st.ok) throw new GuardianConfigError(st.reason);
+  return st.account;
+}
+
+export async function readOnChainGuardianStatus(
+  cfg: ContractAddresses = resolveContracts(),
+  pubClient?: { readContract: (args: { address: Hex; abi: readonly unknown[]; functionName: string; args?: readonly unknown[] }) => Promise<unknown> }
+) {
+  const g = guardianKeyStatus();
+  const configuredAddress = g.address;
+  const deploymentAddress = cfg.guardianSigner ? cfg.guardianSigner.toLowerCase() : null;
+  let onChainAddress: string | null = null;
+  let readError: string | null = null;
+
+  if (cfg.ProofPayEscrow && (pubClient || (cfg.rpcUrl && cfg.network !== "unconfigured"))) {
+    try {
+      const pub = pubClient ?? publicClient(cfg.rpcUrl!);
+      const raw = await pub.readContract({
+        address: cfg.ProofPayEscrow,
+        abi: CONTRACT_ABIS.ProofPayEscrow,
+        functionName: "guardianSigner",
+      });
+      if (typeof raw === "string" && /^0x[0-9a-fA-F]{40}$/.test(raw)) {
+        onChainAddress = raw.toLowerCase();
+      }
+    } catch (e) {
+      readError = e instanceof Error ? e.message : "Could not read on-chain guardianSigner.";
+    }
+  }
+
+  const targetAddress = onChainAddress ?? deploymentAddress;
+  const matches = configuredAddress && targetAddress ? configuredAddress === targetAddress : null;
+  let mismatchReason: string | null = g.reason;
+  if (!mismatchReason && matches === false) {
+    mismatchReason = `Configured Guardian address (${configuredAddress}) does not match ProofPayEscrow.guardianSigner() (${targetAddress}).`;
+  }
+
+  return {
+    configured: g.ok,
+    configuredAddress,
+    onChainAddress,
+    deploymentAddress,
+    matches,
+    mismatchReason,
+    readError,
+  };
 }
 
 function publicClient(rpcUrl: string) {
@@ -120,7 +206,7 @@ function publicClient(rpcUrl: string) {
 export async function contractStatus() {
   const cfg = resolveContracts();
   const rel = relayerAccount();
-  const guard = guardianAccount();
+  const g = guardianKeyStatus();
   const base = {
     network: cfg.network,
     chainId: cfg.chainId,
@@ -134,7 +220,14 @@ export async function contractStatus() {
       AnchorLog: cfg.AnchorLog ?? null,
       ReputationRegistry: cfg.ReputationRegistry ?? null,
     },
-    guardianSigner: guard.address.toLowerCase(),
+    guardianSigner: g.address,
+    guardianConfigured: g.ok,
+    guardianError: g.reason,
+    guardianOnChain: {
+      onChainAddress: null as string | null,
+      matches: null as boolean | null,
+      mismatchReason: g.reason,
+    },
     relayer: rel ? { enabled: true, address: rel.address, funded: false as boolean | undefined, balanceEth: undefined as string | undefined } : { enabled: false },
     rpcReachable: false,
   };
@@ -143,6 +236,12 @@ export async function contractStatus() {
     const pub = publicClient(cfg.rpcUrl);
     await pub.getBlockNumber();
     base.rpcReachable = true;
+    const gChain = await readOnChainGuardianStatus(cfg, pub as never);
+    base.guardianOnChain = {
+      onChainAddress: gChain.onChainAddress,
+      matches: gChain.matches,
+      mismatchReason: gChain.mismatchReason,
+    };
     if (rel) {
       const wei = await pub.getBalance({ address: rel.address });
       base.relayer = {
@@ -356,35 +455,244 @@ export async function simulateEscrowCall(p: {
   }
 }
 
-/** Parses EscrowCreated(id, ...) from a submitted transaction receipt. */
-export async function verifyTxReceipt(txHash: string) {
-  const cfg = resolveContracts();
-  if (!cfg.rpcUrl || cfg.network === "unconfigured") return { verified: false as const, reason: "Contracts not configured." };
+export type EscrowPhase = "fund" | "submit" | "release" | "refund" | "dispute_resolve";
+
+const PHASE_TO_EVENT: Record<
+  EscrowPhase,
+  {
+    eventName: "EscrowCreated" | "Submitted" | "Released" | "Refunded" | "DisputeResolved";
+    derivedStatus: "FUNDED" | "SUBMITTED" | "RELEASED" | "REFUNDED" | "SPLIT_SETTLED";
+  }
+> = {
+  fund: { eventName: "EscrowCreated", derivedStatus: "FUNDED" },
+  submit: { eventName: "Submitted", derivedStatus: "SUBMITTED" },
+  release: { eventName: "Released", derivedStatus: "RELEASED" },
+  refund: { eventName: "Refunded", derivedStatus: "REFUNDED" },
+  dispute_resolve: { eventName: "DisputeResolved", derivedStatus: "SPLIT_SETTLED" },
+};
+
+export type VerifyEscrowExpectation = {
+  orderId: string;
+  phase: EscrowPhase;
+  escrowId?: string;
+  missionId?: string;
+  vendor: string;
+  amountCents: bigint;
+};
+
+export type ReceiptLogLike = {
+  address: string;
+  data: Hex;
+  topics: [Hex, ...Hex[]] | Hex[];
+};
+
+export type ReceiptLike = {
+  status: "success" | "reverted" | string;
+  to?: string | null;
+  blockNumber: bigint | number;
+  logs: readonly ReceiptLogLike[];
+};
+
+export type ReceiptClientLike = {
+  getTransactionReceipt: (args: { hash: Hex }) => Promise<ReceiptLike | null>;
+  readContract?: (args: { address: Hex; abi: readonly unknown[]; functionName: string; args?: readonly unknown[] }) => Promise<unknown>;
+};
+
+export async function verifyEscrowReceiptWithClient(
+  pub: ReceiptClientLike,
+  cfg: ContractAddresses,
+  txHash: string,
+  expected: VerifyEscrowExpectation
+) {
+  if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) {
+    return { verified: false as const, reason: "Invalid transaction hash." };
+  }
+  if (!cfg.ProofPayEscrow || cfg.network === "unconfigured") {
+    return { verified: false as const, reason: "ProofPayEscrow contract is not configured." };
+  }
+  if (!expected.missionId || !/^0x[0-9a-fA-F]{64}$/.test(expected.missionId)) {
+    return { verified: false as const, reason: "Order does not have a signed missionId to bind against on-chain events." };
+  }
+
+  let receipt: ReceiptLike | null;
   try {
-    const pub = publicClient(cfg.rpcUrl);
-    const receipt = await pub.getTransactionReceipt({ hash: txHash as Hex });
-    let escrowId: string | undefined;
-    for (const l of receipt.logs) {
-      try {
-        const decoded = decodeEventLog({ abi: CONTRACT_ABIS.ProofPayEscrow, data: l.data, topics: l.topics });
-        if (decoded.eventName === "EscrowCreated") {
-          const args = decoded.args as unknown as { id?: bigint };
-          if (args.id !== undefined) escrowId = args.id.toString();
-        }
-      } catch {
-        /* ignore unrelated logs */
+    receipt = await pub.getTransactionReceipt({ hash: txHash as Hex });
+  } catch (e) {
+    return { verified: false as const, reason: e instanceof Error ? e.message : "Could not read transaction receipt." };
+  }
+  if (!receipt) {
+    return { verified: false as const, reason: "Transaction receipt was not found." };
+  }
+  if (receipt.status !== "success") {
+    return { verified: false as const, reason: "Transaction reverted on-chain and cannot verify payment." };
+  }
+  const escrowAddr = cfg.ProofPayEscrow.toLowerCase();
+  if (!receipt.to || receipt.to.toLowerCase() !== escrowAddr) {
+    return { verified: false as const, reason: "Transaction destination does not match the configured ProofPayEscrow contract." };
+  }
+
+  const spec = PHASE_TO_EVENT[expected.phase];
+  const escrowLogs = receipt.logs.filter((l) => l.address?.toLowerCase() === escrowAddr);
+  let matchedEvent: { eventName: string; args: Record<string, unknown> } | null = null;
+  for (const l of escrowLogs) {
+    try {
+      const decoded = decodeEventLog({
+        abi: CONTRACT_ABIS.ProofPayEscrow,
+        data: l.data,
+        topics: l.topics as [Hex, ...Hex[]],
+      });
+      if (decoded.eventName === spec.eventName) {
+        matchedEvent = { eventName: decoded.eventName, args: (decoded.args ?? {}) as unknown as Record<string, unknown> };
+        break;
+      }
+    } catch {
+      /* ignore events from other signatures */
+    }
+  }
+
+  if (!matchedEvent) {
+    return {
+      verified: false as const,
+      reason: `Expected ProofPayEscrow event ${spec.eventName} for phase "${expected.phase}" was not emitted.`,
+    };
+  }
+
+  const rawId = matchedEvent.args.id;
+  if (rawId === undefined) {
+    return { verified: false as const, reason: "Matched ProofPayEscrow event is missing escrow id." };
+  }
+  const escrowId = String(rawId);
+  if (expected.escrowId && expected.escrowId !== escrowId) {
+    return { verified: false as const, reason: `Event escrow ID (${escrowId}) does not match order escrow ID (${expected.escrowId}).` };
+  }
+
+  if (spec.eventName === "EscrowCreated") {
+    const mission = String(matchedEvent.args.mission ?? "").toLowerCase();
+    const vendor = String(matchedEvent.args.vendor ?? "").toLowerCase();
+    const amountCents = BigInt(String(matchedEvent.args.amountCents ?? "0"));
+    if (mission !== expected.missionId.toLowerCase()) {
+      return { verified: false as const, reason: "Event missionId does not match this order." };
+    }
+    if (vendor !== expected.vendor.toLowerCase()) {
+      return { verified: false as const, reason: "Event vendor address does not match this order." };
+    }
+    if (amountCents !== expected.amountCents) {
+      return { verified: false as const, reason: "Event amountCents does not match this order." };
+    }
+  } else {
+    // Non-creation events must match either a pre-verified escrowId OR on-chain orders(id) fields.
+    if (spec.eventName === "Released" || spec.eventName === "Refunded") {
+      const eventAmountCents = BigInt(String(matchedEvent.args.amountCents ?? "0"));
+      if (eventAmountCents !== expected.amountCents) {
+        return { verified: false as const, reason: "Event settlement amountCents does not match this order." };
       }
     }
-    return {
-      verified: receipt.status === "success",
-      status: receipt.status,
-      blockNumber: Number(receipt.blockNumber),
-      network: cfg.network,
-      ...(escrowId ? { escrowId } : {}),
-    };
-  } catch (e) {
-    return { verified: false as const, reason: e instanceof Error ? e.message : "Could not read receipt." };
+    if (pub.readContract) {
+      const rawOrder = await pub
+        .readContract({
+          address: cfg.ProofPayEscrow,
+          abi: CONTRACT_ABIS.ProofPayEscrow,
+          functionName: "orders",
+          args: [BigInt(escrowId)],
+        })
+        .catch(() => null);
+      if (Array.isArray(rawOrder) && rawOrder.length >= 4) {
+        const onChainMission = String(rawOrder[0] ?? "").toLowerCase();
+        const onChainVendor = String(rawOrder[2] ?? "").toLowerCase();
+        const onChainAmount = BigInt(String(rawOrder[3] ?? "0"));
+        if (onChainMission !== expected.missionId.toLowerCase()) {
+          return { verified: false as const, reason: "On-chain escrow missionId does not match this order." };
+        }
+        if (onChainVendor !== expected.vendor.toLowerCase()) {
+          return { verified: false as const, reason: "On-chain escrow vendor does not match this order." };
+        }
+        if (onChainAmount !== expected.amountCents) {
+          return { verified: false as const, reason: "On-chain escrow amount does not match this order." };
+        }
+      } else if (!expected.escrowId) {
+        return { verified: false as const, reason: "Cannot link non-fund event to this order without a verified escrow ID." };
+      }
+    } else if (!expected.escrowId) {
+      return { verified: false as const, reason: "Cannot verify unlinked non-fund event without prior EscrowCreated verification." };
+    }
   }
+
+  return {
+    verified: true as const,
+    status: "success" as const,
+    blockNumber: Number(receipt.blockNumber),
+    network: (cfg.network === "local-evm" ? "local-evm" : "base-sepolia") as "local-evm" | "base-sepolia",
+    escrowId,
+    eventName: spec.eventName,
+    derivedStatus: spec.derivedStatus,
+  };
+}
+
+/** Verifies an escrow transaction receipt strictly against ProofPayEscrow events and stored order fields. */
+export async function verifyTxReceipt(txHash: string, expected: VerifyEscrowExpectation) {
+  const cfg = resolveContracts();
+  if (!cfg.rpcUrl || cfg.network === "unconfigured") {
+    return { verified: false as const, reason: "Contracts not configured." };
+  }
+  const pub = publicClient(cfg.rpcUrl);
+  return verifyEscrowReceiptWithClient(pub as unknown as ReceiptClientLike, cfg, txHash, expected);
+}
+
+/** Verifies a MissionRegistry.KillSwitchActivated(owner, ...) receipt for the authenticated owner. */
+export async function verifyKillSwitchReceiptWithClient(
+  pub: ReceiptClientLike,
+  cfg: ContractAddresses,
+  txHash: string,
+  expectedOwner: string
+) {
+  if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) {
+    return { verified: false as const, reason: "Invalid kill-switch transaction hash." };
+  }
+  if (!cfg.MissionRegistry || cfg.network === "unconfigured") {
+    return { verified: false as const, reason: "MissionRegistry contract is not configured." };
+  }
+  let receipt: ReceiptLike | null;
+  try {
+    receipt = await pub.getTransactionReceipt({ hash: txHash as Hex });
+  } catch (e) {
+    return { verified: false as const, reason: e instanceof Error ? e.message : "Could not read kill-switch receipt." };
+  }
+  if (!receipt || receipt.status !== "success") {
+    return { verified: false as const, reason: "Kill-switch transaction was not found or reverted." };
+  }
+  const regAddr = cfg.MissionRegistry.toLowerCase();
+  if (!receipt.to || receipt.to.toLowerCase() !== regAddr) {
+    return { verified: false as const, reason: "Transaction destination does not match MissionRegistry contract." };
+  }
+  const logs = receipt.logs.filter((l) => l.address?.toLowerCase() === regAddr);
+  for (const l of logs) {
+    try {
+      const decoded = decodeEventLog({
+        abi: CONTRACT_ABIS.MissionRegistry,
+        data: l.data,
+        topics: l.topics as [Hex, ...Hex[]],
+      });
+      if (decoded.eventName === "KillSwitchActivated") {
+        const ownerArg = String((decoded.args as unknown as { owner?: string }).owner ?? "").toLowerCase();
+        if (ownerArg === expectedOwner.toLowerCase()) {
+          return { verified: true as const, blockNumber: Number(receipt.blockNumber), network: cfg.network };
+        }
+        return { verified: false as const, reason: "KillSwitchActivated owner does not match caller." };
+      }
+    } catch {
+      /* ignore unrelated events */
+    }
+  }
+  return { verified: false as const, reason: "Transaction did not emit MissionRegistry.KillSwitchActivated." };
+}
+
+export async function verifyKillSwitchTx(txHash: string, expectedOwner: string) {
+  const cfg = resolveContracts();
+  if (!cfg.rpcUrl || cfg.network === "unconfigured") {
+    return { verified: false as const, reason: "Contracts not configured." };
+  }
+  const pub = publicClient(cfg.rpcUrl);
+  return verifyKillSwitchReceiptWithClient(pub as unknown as ReceiptClientLike, cfg, txHash, expectedOwner);
 }
 
 /** Records verifiable category-scoped settlement outcomes onto ReputationRegistry.sol (best-effort; never blocks settlement). */

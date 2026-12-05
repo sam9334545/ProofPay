@@ -1,9 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { issueChallenge } from "@/lib/auth";
-import { allow, clientIp } from "@/lib/rate-limit";
+import { allowDb, clientIp } from "@/lib/rate-limit";
 
 export async function POST(req: NextRequest) {
-  if (!allow(`challenge:${clientIp(req)}`, 120, 60_000)) return NextResponse.json({ error: "Too many sign-in attempts. Wait a minute." }, { status: 429 });
+  if (!(await allowDb(`challenge:${clientIp(req)}`, 120, 60_000))) return NextResponse.json({ error: "Too many sign-in attempts. Wait a minute." }, { status: 429 });
   try {
     const { address } = (await req.json()) as { address?: string };
     const res = NextResponse.json({});

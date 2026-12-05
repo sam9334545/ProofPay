@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { activateOwnerKillSwitch, getKillSwitchState, resumeOwnerKillSwitch } from "@/lib/advanced-features";
+import { verifyKillSwitchTx } from "@/lib/contract-relay";
 import { authed, bad, readJson, run } from "@/lib/market-api";
 
 export async function GET(req: NextRequest) {
@@ -20,10 +21,20 @@ export async function POST(req: NextRequest) {
     return bad("Explicit confirmation is required to activate the emergency kill switch.");
   }
 
+  let verifiedTx: string | undefined;
+  if (body.action === "activate" && body.onChainTx !== undefined && body.onChainTx !== null && String(body.onChainTx).trim() !== "") {
+    const candidate = String(body.onChainTx).trim();
+    const check = await verifyKillSwitchTx(candidate, s.address);
+    if (!check.verified) {
+      return bad(check.reason, 400);
+    }
+    verifiedTx = candidate;
+  }
+
   const out = await run(true, (db, now) => {
     if (body.action === "activate") {
       return {
-        ...activateOwnerKillSwitch(db, s.address, typeof body.reason === "string" ? body.reason : undefined, now, typeof body.onChainTx === "string" ? body.onChainTx : undefined),
+        ...activateOwnerKillSwitch(db, s.address, typeof body.reason === "string" ? body.reason : undefined, now, verifiedTx),
         agents: db.agents.filter((a) => a.owner === s.address),
       };
     }

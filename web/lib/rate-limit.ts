@@ -1,4 +1,6 @@
-/** In-memory fixed-window limiter. Fine for one server process; resets on restart. */
+import { allowPersistent } from "@/lib/market-store";
+
+/** In-memory fixed-window limiter for synchronous hot paths. */
 const hits = new Map<string, { n: number; reset: number }>();
 
 export function allow(key: string, max: number, windowMs: number) {
@@ -11,6 +13,11 @@ export function allow(key: string, max: number, windowMs: number) {
   }
   hit.n += 1;
   return hit.n <= max;
+}
+
+/** Persistent PostgreSQL/PGlite-backed rate limiter for auth, anchor retries, and shared limits across restarts. */
+export async function allowDb(key: string, max: number, windowMs: number): Promise<boolean> {
+  return allowPersistent(key, max, windowMs);
 }
 
 export const clientIp = (req: Request) =>

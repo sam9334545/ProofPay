@@ -1,6 +1,15 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { contractStatus, readOnChainWalletState, resolveContracts, simulateEscrowCall, verifyTxReceipt } from "@/lib/contract-relay";
+import { contractStatus, readOnChainWalletState, resolveContracts, simulateEscrowCall, verifyTxReceipt, type EscrowPhase } from "@/lib/contract-relay";
 import { authed, bad, readJson, run } from "@/lib/market-api";
+
+const VALID_PHASES: EscrowPhase[] = ["fund", "submit", "release", "refund", "dispute_resolve"];
+const ALLOWED_ORDER_STATUS: Record<EscrowPhase, string[]> = {
+  fund: ["PENDING", "ACCEPTED", "REJECTED", "SUBMITTED", "DISPUTED", "SPLIT_SETTLED", "RELEASED"],
+  submit: ["SUBMITTED", "REJECTED", "DISPUTED", "SPLIT_SETTLED", "RELEASED"],
+  release: ["RELEASED"],
+  refund: ["REFUNDED", "CANCELLED", "DECLINED", "EXPIRED"],
+  dispute_resolve: ["SPLIT_SETTLED"],
+};
 
 export async function GET(req: NextRequest) {
   const s = await authed(req);
@@ -54,26 +63,51 @@ export async function POST(req: NextRequest) {
   }
 
   if (body.action === "verify_tx") {
-    const orderId = String(body.orderId ?? "");
-    const tx = String(body.tx ?? "");
-    const phase = String(body.phase ?? "fund");
+    const orderId = String(body.orderId ?? "").trim();
+    const tx = String(body.tx ?? "").trim();
+    const phase = VALID_PHASES.find((p) => p === body.phase);
+    if (!orderId) return bad("orderId is required.");
+    if (!phase) return bad("Invalid or unsupported escrow verification phase.");
     if (!/^0x[0-9a-fA-F]{64}$/.test(tx)) return bad("Invalid transaction hash.");
 
-    const v = await verifyTxReceipt(tx);
-    if (!v.verified) return NextResponse.json(v, { status: 400 });
-
-    await run(true, (db) => {
+    const prep = await run(false, (db) => {
       const o = db.orders.find((x) => x.id === orderId && x.owner === s.address);
-      if (!o) return;
-      o.onChainEscrow = {
-        ...o.onChainEscrow,
-        ...(v.escrowId ? { escrowId: v.escrowId } : {}),
-        tx,
-        block: v.blockNumber,
-        network: v.network === "local-evm" ? "local-evm" : "base-sepolia",
-        status: phase === "release" ? "RELEASED" : phase === "refund" ? "REFUNDED" : phase === "submit" ? "SUBMITTED" : "FUNDED",
+      if (!o) return { error: "Order not found.", status: 404 as const };
+      if (!ALLOWED_ORDER_STATUS[phase].includes(o.status)) {
+        return { error: `Order status ${o.status} is not eligible for "${phase}" on-chain verification.`, status: 409 as const };
+      }
+      const agent = db.agents.find((a) => a.id === o.agentId && a.owner === s.address);
+      return {
+        orderId: o.id,
+        phase,
+        escrowId: o.onChainEscrow?.escrowId,
+        missionId: agent?.onChainMission?.missionId ?? agent?.capsule?.hash,
+        vendor: o.vendor,
+        amountCents: BigInt(Math.round(o.amount * 100)),
       };
     });
+    if ("error" in prep) return bad(prep.error ?? "Verification failed.", prep.status);
+
+    const v = await verifyTxReceipt(tx, prep);
+    if (!v.verified) return NextResponse.json(v, { status: 400 });
+
+    const saved = await run(true, (db) => {
+      const o = db.orders.find((x) => x.id === orderId && x.owner === s.address);
+      if (!o) return { error: "Order not found.", status: 404 as const };
+      if (o.onChainEscrow?.escrowId && o.onChainEscrow.escrowId !== v.escrowId) {
+        return { error: "Order is already bound to a different on-chain escrowId.", status: 409 as const };
+      }
+      o.onChainEscrow = {
+        escrowId: v.escrowId,
+        tx,
+        block: v.blockNumber,
+        network: v.network,
+        status: v.derivedStatus,
+        verified: true,
+      };
+      return { ok: true as const };
+    });
+    if ("error" in saved) return bad(saved.error ?? "Could not persist verified receipt.", saved.status);
     return NextResponse.json(v);
   }
 

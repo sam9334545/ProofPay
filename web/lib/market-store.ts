@@ -4,6 +4,7 @@ import type { Agent, Category } from "@/lib/agents";
 import type { LedgerHead } from "@/lib/hashchain-sync";
 import type { Account, EventRec, Order, Service } from "@/lib/market";
 import type { Negotiation } from "@/lib/negotiate";
+import { assertNoPlaintextAgentKeys, migratePlaintextAgentKeys, type StoredAgentKeyEntry } from "@/lib/key-vault";
 
 /**
  * PostgreSQL store. No third-party backend service: set DATABASE_URL to your own Postgres and everything is kept there.
@@ -56,7 +57,9 @@ export type AnchorJob = {
   milestone: string;
   headHash: string;
   count: number;
-  status: "PENDING" | "VERIFIED" | "FAILED";
+  status: "PENDING" | "SENDING" | "VERIFIED" | "FAILED";
+  claimToken?: string;
+  sendingStartedAt?: number;
   attempts: number;
   lastError?: string;
   tx?: string;
@@ -83,8 +86,8 @@ export type Db = {
   ledger: LedgerHead | null;
   signals: Signal[];
   negotiations: Negotiation[];
-  /** Server-only agent wallet private keys (keyed by agentId). Never serialized to clients. */
-  agentKeys?: Record<string, string>;
+  /** Server-only AES-256-GCM encrypted agent wallet private keys (keyed by agentId). Never serialized to clients. */
+  agentKeys?: Record<string, StoredAgentKeyEntry>;
   /** Owner-level emergency kill switch state (keyed by owner address). */
   killSwitch?: Record<string, KillSwitchState>;
   /** Explicit owner-authorized dataset sharing permissions and revocations. */
@@ -178,6 +181,8 @@ function ensureSchema(d: Driver): Promise<void> {
     .run(async (tx) => {
       await tx.query("SELECT pg_advisory_xact_lock($1)", [LOCK_ID]);
       await tx.query("CREATE TABLE IF NOT EXISTS pp_meta (key text PRIMARY KEY, value jsonb NOT NULL)");
+      await tx.query("CREATE TABLE IF NOT EXISTS pp_used_nonces (nonce text PRIMARY KEY, expires_at bigint NOT NULL)");
+      await tx.query("CREATE TABLE IF NOT EXISTS pp_rate_limits (key text PRIMARY KEY, hits jsonb NOT NULL, updated_at bigint NOT NULL)");
       for (const t of TABLES) await tx.query(`CREATE TABLE IF NOT EXISTS pp_${t.name} (k text PRIMARY KEY, ord integer NOT NULL, data jsonb NOT NULL)`);
       await tx.query("INSERT INTO pp_meta (key, value) VALUES ('version', '0'::jsonb) ON CONFLICT (key) DO NOTHING");
     })
@@ -209,7 +214,7 @@ async function readAll(tx: Tx): Promise<{ db: Db; snap: Snap; ledger: string; me
   const l = byKey.get("ledger") as LedgerHead | null | undefined;
   db.ledger = l && typeof l.seq === "number" && typeof l.hash === "string" ? l : null;
   const ak = byKey.get("agent_keys");
-  db.agentKeys = ak && typeof ak === "object" ? (ak as Record<string, string>) : {};
+  db.agentKeys = ak && typeof ak === "object" ? (ak as Record<string, StoredAgentKeyEntry>) : {};
   const ks = byKey.get("kill_switch");
   db.killSwitch = ks && typeof ks === "object" ? (ks as Record<string, KillSwitchState>) : {};
   return { db, snap, ledger: JSON.stringify(db.ledger), metaExtras: JSON.stringify({ ak: db.agentKeys, ks: db.killSwitch }) };
@@ -246,6 +251,12 @@ async function writeChanges(
   }
   const ledger = JSON.stringify(db.ledger);
   if (ledger !== prevLedger) await tx.query("INSERT INTO pp_meta (key, value) VALUES ('ledger', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [ledger]);
+  const akEntries = Object.keys(db.agentKeys ?? {});
+  if (akEntries.length > 0) {
+    // Fails closed if AGENT_KEY_SECRET is missing or any plaintext entry remained un-migrated.
+    migratePlaintextAgentKeys(db.agentKeys);
+    assertNoPlaintextAgentKeys(db.agentKeys);
+  }
   const metaExtras = JSON.stringify({ ak: db.agentKeys ?? {}, ks: db.killSwitch ?? {} });
   if (metaExtras !== prevExtras) {
     await tx.query("INSERT INTO pp_meta (key, value) VALUES ('agent_keys', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify(db.agentKeys ?? {})]);
@@ -273,6 +284,9 @@ export function withDb<T>(fn: (data: Db, touch: () => void) => T | Promise<T>): 
         }
         const c = cache;
         let dirty = false;
+        if (c.db.agentKeys && Object.values(c.db.agentKeys).some((entry) => typeof entry === "string")) {
+          if (migratePlaintextAgentKeys(c.db.agentKeys)) dirty = true;
+        }
         const out = await fn(c.db, () => {
           dirty = true;
         });
@@ -308,4 +322,48 @@ export async function storeHealth(): Promise<{ ok: boolean; engine: "postgres" |
   } catch {
     return { ok: false, engine: "unavailable" };
   }
+}
+
+/**
+ * Single-use login nonce consumption backed by Postgres/PGlite (never advisory-locked with order mutations).
+ * Returns true if the nonce has never been consumed before and marks it used; false on replay.
+ */
+export async function consumeLoginNonce(nonce: string, expiresAtMs: number, now = Date.now()): Promise<boolean> {
+  const d = await getDriver();
+  await ensureSchema(d);
+  return d.run(async (tx) => {
+    await tx.query("DELETE FROM pp_used_nonces WHERE expires_at < $1", [now]);
+    const res = await tx.query(
+      "INSERT INTO pp_used_nonces (nonce, expires_at) VALUES ($1, $2) ON CONFLICT (nonce) DO NOTHING RETURNING nonce",
+      [nonce, expiresAtMs]
+    );
+    return res.rows.length > 0;
+  });
+}
+
+/**
+ * Persistent sliding-window rate limiter backed by Postgres/PGlite so limits survive restarts and worker recycling.
+ */
+export async function allowPersistent(key: string, max: number, windowMs: number, now = Date.now()): Promise<boolean> {
+  const d = await getDriver();
+  await ensureSchema(d);
+  return d.run(async (tx) => {
+    await tx.query("SELECT pg_advisory_xact_lock(7340299)");
+    const { rows } = await tx.query("SELECT hits FROM pp_rate_limits WHERE key = $1", [key]);
+    const prev = Array.isArray(rows[0]?.hits) ? (rows[0].hits as number[]) : [];
+    const recent = prev.filter((t) => typeof t === "number" && now - t < windowMs);
+    if (recent.length >= max) {
+      await tx.query(
+        "INSERT INTO pp_rate_limits (key, hits, updated_at) VALUES ($1, $2::jsonb, $3) ON CONFLICT (key) DO UPDATE SET hits = EXCLUDED.hits, updated_at = EXCLUDED.updated_at",
+        [key, JSON.stringify(recent), now]
+      );
+      return false;
+    }
+    recent.push(now);
+    await tx.query(
+      "INSERT INTO pp_rate_limits (key, hits, updated_at) VALUES ($1, $2::jsonb, $3) ON CONFLICT (key) DO UPDATE SET hits = EXCLUDED.hits, updated_at = EXCLUDED.updated_at",
+      [key, JSON.stringify(recent), now]
+    );
+    return true;
+  });
 }

@@ -3,10 +3,11 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { ANCHOR_CHAIN_ID, type Anchor } from "@/lib/anchor";
 import { sendAnchor } from "@/lib/anchor-relay";
 import { capsuleHash, capsuleJson, defaultVerifyingContract, isLegacyCapsule, newNonce, plainSummary, recoverSigner, toViem, typedDataFor, typedDataWithHash, verifyCapsule, type StoredCapsule, type WireTypedData } from "@/lib/capsule";
-import { resolveContracts, signGuardianAttestation } from "@/lib/contract-relay";
+import { guardianKeyStatus, resolveContracts, signGuardianAttestation } from "@/lib/contract-relay";
+import { decryptAgentKey, encryptAgentKey } from "@/lib/key-vault";
 import { decisionCodeOf, purchaseIntentTypedData, registerAgentTypedData } from "@/lib/intents";
 import { applyScopeDriftAdvisory, evaluateScopeDrift } from "@/lib/scope-drift-ai";
-import { createDisputeRecord, splitAmounts } from "@/lib/court";
+import { DISPUTE_RESPONSE_WINDOW_MS, createDisputeRecord, splitAmounts } from "@/lib/court";
 import {
   CATEGORIES,
   CURRENCY,
@@ -53,7 +54,7 @@ import {
 import { linkToLedger, rebuildLedger, verifyEventsSync, verifyLedger } from "@/lib/hashchain-sync";
 import { allCategories, categoryStats, digest, normaliseQuery, opportunities, position, topSearches } from "@/lib/insights";
 import { searchServices, SORTS, type Badge, type Params, type Sort } from "@/lib/search";
-import type { Db, OwnedAgent, Signal } from "@/lib/market-store";
+import { withDb, type Db, type OwnedAgent, type Signal } from "@/lib/market-store";
 import { floorOf, negotiate, type Negotiation } from "@/lib/negotiate";
 
 export type Res<T> = { ok: true; data: T } | { ok: false; status: number; error: string };
@@ -171,59 +172,233 @@ export function queueMilestoneAnchor(db: Db, o: Order, milestone: string, now: n
   o.anchorStatus = { state: "PENDING", attempts: 0, lastMilestone: milestone };
 }
 
-/** Best-effort automatic anchor processor. Failures never block or fail an order. */
-export async function processAnchorJobs(db: Db, orderId?: string, now = Date.now()): Promise<boolean> {
+export type ClaimedAnchorJob = {
+  jobId: string;
+  claimToken: string;
+  orderId: string;
+  milestone: string;
+  headHash: string;
+  count: number;
+  attempts: number;
+};
+
+export type AnchorExecutionOutcome = {
+  claim: ClaimedAnchorJob;
+  ok: boolean;
+  tx?: string;
+  block?: number;
+  method?: "calldata" | "anchor-log";
+  network?: "base-sepolia" | "local-evm";
+  error?: string;
+};
+
+const ANCHOR_SENDING_STALE_MS = 60_000;
+
+/** Stage A (inside short DB TX): reclaim stale SENDING jobs, dedup already-anchored hashes, claim jobs with unique token, and commit immediately. */
+export function claimAnchorJobs(
+  db: Db,
+  orderId?: string,
+  now = Date.now(),
+  opts: { explicitRetry?: boolean; staleMs?: number; limit?: number } = {}
+): { claims: ClaimedAnchorJob[]; touched: boolean } {
   const jobs = (db.anchorJobs ??= []);
-  const targets = jobs.filter((j) => (!orderId || j.orderId === orderId) && (j.status === "PENDING" || (j.status === "FAILED" && j.attempts < 3)));
-  let changed = false;
-  for (const job of targets) {
+  const staleMs = opts.staleMs ?? ANCHOR_SENDING_STALE_MS;
+  const maxAttempts = opts.explicitRetry ? 10 : 3;
+  const limit = opts.limit ?? 5;
+  let touched = false;
+
+  // Recover abandoned SENDING claims from interrupted workers.
+  for (const job of jobs) {
+    if (job.status === "SENDING" && now - (job.sendingStartedAt ?? job.updatedAt) >= staleMs) {
+      job.status = job.attempts >= maxAttempts ? "FAILED" : "PENDING";
+      delete job.claimToken;
+      delete job.sendingStartedAt;
+      if (job.status === "FAILED") job.lastError = "Previous anchor worker timed out while SENDING.";
+      job.updatedAt = now;
+      touched = true;
+    }
+  }
+
+  const inFlightKeys = new Set(
+    jobs.filter((j) => j.status === "SENDING").map((j) => `${j.orderId}:${j.headHash}`)
+  );
+
+  const claims: ClaimedAnchorJob[] = [];
+  for (const job of jobs) {
+    if (claims.length >= limit) break;
+    if (orderId && job.orderId !== orderId) continue;
+    const eligible = job.status === "PENDING" || (job.status === "FAILED" && job.attempts < maxAttempts);
+    if (!eligible) continue;
+
+    const dedupKey = `${job.orderId}:${job.headHash}`;
+    if (inFlightKeys.has(dedupKey)) continue;
+
     const o = db.orders.find((x) => x.id === job.orderId);
     if (!o || !o.headHash || !o.eventCount) continue;
+
+    const existingAnchor = o.anchors?.find((a) => a.headHash === job.headHash && a.count === job.count);
+    if (existingAnchor) {
+      job.status = "VERIFIED";
+      job.tx = existingAnchor.tx;
+      job.block = existingAnchor.block;
+      delete job.lastError;
+      job.updatedAt = now;
+      o.anchorStatus = { state: "VERIFIED", attempts: job.attempts, lastMilestone: job.milestone };
+      touched = true;
+      continue;
+    }
+
     const events = db.events.filter((e) => e.orderId === o.id);
     if (!verifyChain(events, { headHash: job.headHash, count: job.count })) {
       job.status = "FAILED";
       job.lastError = "Chain verification failed before anchor.";
       job.updatedAt = now;
-      changed = true;
+      o.anchorStatus = { state: "FAILED", attempts: job.attempts, lastMilestone: job.milestone, lastError: job.lastError };
+      touched = true;
       continue;
     }
-    if (o.anchors?.some((a) => a.headHash === job.headHash)) {
-      job.status = "VERIFIED";
-      job.updatedAt = now;
-      o.anchorStatus = { state: "VERIFIED", attempts: job.attempts, lastMilestone: job.milestone };
-      changed = true;
-      continue;
-    }
+
+    const claimToken = randomUUID();
+    job.status = "SENDING";
+    job.claimToken = claimToken;
+    job.sendingStartedAt = now;
     job.attempts += 1;
     job.updatedAt = now;
+    o.anchorStatus = { state: "PENDING", attempts: job.attempts, lastMilestone: job.milestone };
+    inFlightKeys.add(dedupKey);
+    touched = true;
+    claims.push({
+      jobId: job.id,
+      claimToken,
+      orderId: o.id,
+      milestone: job.milestone,
+      headHash: job.headHash,
+      count: job.count,
+      attempts: job.attempts,
+    });
+  }
+
+  return { claims, touched };
+}
+
+/** Stage B (OUTSIDE any database lock or transaction): submit claimed anchor payloads over RPC. */
+export async function executeClaimedAnchors(
+  claims: ClaimedAnchorJob[],
+  sender: typeof sendAnchor = sendAnchor
+): Promise<AnchorExecutionOutcome[]> {
+  return Promise.all(
+    claims.map(async (claim) => {
+      try {
+        const sent = await sender(claim.orderId, claim.headHash, claim.count);
+        return {
+          claim,
+          ok: true as const,
+          tx: sent.tx,
+          block: sent.block,
+          method: sent.method,
+          network: sent.network,
+        };
+      } catch (e) {
+        return {
+          claim,
+          ok: false as const,
+          error: e instanceof Error ? e.message : "Anchor RPC failed.",
+        };
+      }
+    })
+  );
+}
+
+/** Stage C (inside a fresh short DB TX): verify matching claimToken, persist tx/status idempotently. */
+export function commitAnchorResults(db: Db, outcomes: AnchorExecutionOutcome[], now = Date.now()): boolean {
+  const jobs = (db.anchorJobs ??= []);
+  let changed = false;
+  for (const out of outcomes) {
+    const job = jobs.find((j) => j.id === out.claim.jobId);
+    if (!job || job.status !== "SENDING" || job.claimToken !== out.claim.claimToken) {
+      // Stale/reclaimed claim — do not clobber newer state.
+      continue;
+    }
+    const o = db.orders.find((x) => x.id === out.claim.orderId);
+    delete job.claimToken;
+    delete job.sendingStartedAt;
+    job.updatedAt = now;
     changed = true;
-    try {
-      const sent = await sendAnchor(o.id, job.headHash, job.count);
+
+    if (!o) {
+      job.status = "FAILED";
+      job.lastError = "Order no longer exists.";
+      continue;
+    }
+
+    const alreadyAnchored = o.anchors?.find((a) => a.headHash === out.claim.headHash && a.count === out.claim.count);
+    if (alreadyAnchored) {
+      job.status = "VERIFIED";
+      job.tx = alreadyAnchored.tx;
+      job.block = alreadyAnchored.block;
+      delete job.lastError;
+      o.anchorStatus = { state: "VERIFIED", attempts: job.attempts, lastMilestone: out.claim.milestone };
+      continue;
+    }
+
+    if (out.ok && out.tx) {
       (o.anchors ??= []).push({
-        tx: sent.tx,
-        ...(sent.block ? { block: sent.block } : {}),
-        headHash: job.headHash,
-        count: job.count,
+        tx: out.tx,
+        ...(out.block ? { block: out.block } : {}),
+        headHash: out.claim.headHash,
+        count: out.claim.count,
         at: now,
         chainId: ANCHOR_CHAIN_ID,
-        milestone: job.milestone,
-        method: sent.method,
-        network: sent.network,
+        milestone: out.claim.milestone,
+        method: out.method,
+        network: out.network,
       });
       if (o.anchors.length > 20) o.anchors = o.anchors.slice(-20);
       job.status = "VERIFIED";
-      job.tx = sent.tx;
-      job.block = sent.block;
+      job.tx = out.tx;
+      job.block = out.block;
       delete job.lastError;
-      o.anchorStatus = { state: "VERIFIED", attempts: job.attempts, lastMilestone: job.milestone };
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : "Anchor failed.";
+      o.anchorStatus = { state: "VERIFIED", attempts: job.attempts, lastMilestone: out.claim.milestone };
+    } else {
+      const msg = out.error || "Anchor failed.";
       job.status = "FAILED";
       job.lastError = msg;
-      o.anchorStatus = { state: "FAILED", attempts: job.attempts, lastMilestone: job.milestone, lastError: msg };
+      o.anchorStatus = { state: "FAILED", attempts: job.attempts, lastMilestone: out.claim.milestone, lastError: msg };
     }
   }
   return changed;
+}
+
+/** 3-stage anchor runner using withDb so no DB lock is ever held during RPC calls. */
+export async function processAnchorQueue(
+  orderId?: string,
+  opts: { explicitRetry?: boolean; sender?: typeof sendAnchor; staleMs?: number } = {}
+): Promise<boolean> {
+  const { claims } = await withDb((db, touch) => {
+    const res = claimAnchorJobs(db, orderId, Date.now(), opts);
+    if (res.touched) touch();
+    return res;
+  });
+  if (claims.length === 0) return false;
+  const outcomes = await executeClaimedAnchors(claims, opts.sender);
+  return withDb((db, touch) => {
+    const changed = commitAnchorResults(db, outcomes, Date.now());
+    if (changed) touch();
+    return changed;
+  });
+}
+
+/** Unit-test convenience wrapper operating sequentially on an in-memory Db instance. */
+export async function processAnchorJobs(
+  db: Db,
+  orderId?: string,
+  now = Date.now(),
+  sender: typeof sendAnchor = sendAnchor
+): Promise<boolean> {
+  const { claims, touched } = claimAnchorJobs(db, orderId, now);
+  if (claims.length === 0) return touched;
+  const outcomes = await executeClaimedAnchors(claims, sender);
+  return commitAnchorResults(db, outcomes, now) || touched;
 }
 
 /** Time-based rules, applied whenever data is read: orders nobody answered or delivered expire and refund. */
@@ -275,11 +450,15 @@ export function createAccount(db: Db, s: Session, input: { org?: string; contact
 
 function ensureAgentWallet(db: Db, agent: OwnedAgent): string {
   db.agentKeys ??= {};
-  if (agent.agentWallet && db.agentKeys[agent.id]) return agent.agentWallet;
+  if (agent.agentWallet && db.agentKeys[agent.id]) {
+    // Validate existing key is encrypted (or fails closed if vault secret unavailable).
+    decryptAgentKey(db.agentKeys[agent.id]);
+    return agent.agentWallet;
+  }
   const pk = generatePrivateKey();
   const addr = privateKeyToAccount(pk).address.toLowerCase();
   agent.agentWallet = addr;
-  db.agentKeys[agent.id] = pk;
+  db.agentKeys[agent.id] = encryptAgentKey(pk);
   return addr;
 }
 
@@ -525,9 +704,10 @@ export async function enrichOrderAsync(db: Db, ownerAddress: string, order: Orde
     event(db, order, "AI_SCOPE_ADVISORY", "guardian", { drift: adv.drift, escalatedTo: nextVerdict.decision, source: adv.source }, now);
   }
 
-  // 2. Agent-signed PurchaseIntent + Guardian EIP-712 attestation (only when agent has a key & signed capsule).
-  const pk = db.agentKeys?.[agent.id];
-  if (agent.agentWallet && pk && agent.capsule?.hash) {
+  // 2. Agent-signed PurchaseIntent + Guardian EIP-712 attestation (only when agent has an encrypted key & signed capsule).
+  const keyEntry = db.agentKeys?.[agent.id];
+  if (agent.agentWallet && keyEntry && agent.capsule?.hash) {
+    const pk = decryptAgentKey(keyEntry);
     const cfg = resolveContracts();
     const deadlineSec = Math.floor(now / 1000) + 24 * 3600;
     const intentNonce = newNonce();
@@ -542,7 +722,7 @@ export async function enrichOrderAsync(db: Db, ownerAddress: string, order: Orde
       deadlineSec,
       verifyingContract: cfg.ProofPayEscrow,
     });
-    const agentAccount = privateKeyToAccount(pk as `0x${string}`);
+    const agentAccount = privateKeyToAccount(pk);
     const agentSig = await agentAccount.signTypedData(toViem(intentTd) as Parameters<typeof agentAccount.signTypedData>[0]);
     order.intent = {
       missionId: intentTd.message.missionId,
@@ -555,6 +735,12 @@ export async function enrichOrderAsync(db: Db, ownerAddress: string, order: Orde
       deadline: intentTd.message.deadline,
       signature: agentSig,
     };
+
+    const gStatus = guardianKeyStatus();
+    if (!gStatus.ok) {
+      order.verdict.advisories = [...(order.verdict.advisories ?? []), gStatus.reason];
+      return;
+    }
 
     const gNonce = newNonce();
     const validUntilSec = Math.floor(now / 1000) + 3600;
@@ -601,15 +787,14 @@ export function actOnOrder(
     confirm?: boolean;
     vendorPct?: number;
     rationale?: string;
-    resolvedBy?: "rule" | "arbitrator" | "mutual";
-    onChainEscrow?: Order["onChainEscrow"];
+    resolvedBy?: string;
   },
   now: number
 ): Res<Order> {
   const o = find(db, s, id);
   if (!o) return fail(404, "Order not found.");
   const ownerOnly: Action[] = ["fund", "cancel", "release", "reject", "dispute_resolve"];
-  const bothSides: Action[] = ["dispute"];
+  const bothSides: Action[] = ["dispute", "dispute_respond"];
   if (!bothSides.includes(action) && ownerOnly.includes(action) !== (s.role === "owner")) {
     return fail(403, "That action is for the other side of the order.");
   }
@@ -651,8 +836,7 @@ export function actOnOrder(
       o.status = "PENDING";
       o.fundedAt = now;
       o.acceptBy = now + ACCEPT_WINDOW;
-      if (body.onChainEscrow) o.onChainEscrow = body.onChainEscrow;
-      event(db, o, "ESCROW_FUNDED", "owner", { amount: o.amount, ...(o.verdict.decision === "REVIEW" ? { approvedByOwner: true } : {}), ...(body.onChainEscrow?.tx ? { tx: body.onChainEscrow.tx } : {}) }, now);
+      event(db, o, "ESCROW_FUNDED", "owner", { amount: o.amount, ...(o.verdict.decision === "REVIEW" ? { approvedByOwner: true } : {}) }, now);
       queueMilestoneAnchor(db, o, "ESCROW_FUNDED", now);
       return ok(o);
     }
@@ -694,7 +878,6 @@ export function actOnOrder(
       o.deliverable = { name, size: text.length, sha256: sha256(text), text, submittedAt: now, checks };
       o.submittedAt = now;
       o.status = "SUBMITTED";
-      if (body.onChainEscrow) o.onChainEscrow = { ...o.onChainEscrow, ...body.onChainEscrow };
       event(db, o, "DELIVERED", "vendor", { sha256: o.deliverable.sha256, size: text.length, passed: checks.every((c) => c.ok) }, now);
       queueMilestoneAnchor(db, o, "DELIVERED", now);
       return ok(o);
@@ -703,7 +886,6 @@ export function actOnOrder(
       if (o.status !== "SUBMITTED") return fail(409, "There is nothing delivered to pay for yet.");
       o.status = "RELEASED";
       o.closedAt = now;
-      if (body.onChainEscrow) o.onChainEscrow = { ...o.onChainEscrow, ...body.onChainEscrow };
       event(db, o, "PAYMENT_RELEASED", "owner", { amount: o.amount, deliverable: o.deliverable?.sha256 ?? null }, now);
       queueMilestoneAnchor(db, o, "PAYMENT_RELEASED", now);
       record(db, { at: now, type: "paid", category: o.category, amount: o.amount, vendor: o.vendor });
@@ -732,39 +914,68 @@ export function actOnOrder(
       const claim = reason || cleanText(body.text ?? "", 300);
       o.dispute = createDisputeRecord(o, s.role, claim, body.vendorPct, now);
       o.status = "DISPUTED";
-      event(db, o, "DISPUTE_RAISED", s.role, { claimSha256: sha256(claim), proposedVendorPct: o.dispute.proposedVendorPct, ruleOutcome: o.dispute.ruleEvaluation.outcome }, now);
+      event(db, o, "DISPUTE_RAISED", s.role, { claimSha256: sha256(claim), proposedVendorPct: o.dispute.proposedVendorPct, ruleOutcome: o.dispute.ruleEvaluation.outcome, responseDeadline: o.dispute.responseDeadline ?? o.dispute.openedAt + DISPUTE_RESPONSE_WINDOW_MS }, now);
       queueMilestoneAnchor(db, o, "DISPUTE_RAISED", now);
       return ok(o);
     }
     case "dispute_respond": {
       if (o.status !== "DISPUTED" || !o.dispute) return fail(409, "This order is not in Negotiation Court.");
+      if (o.dispute.stage !== "RAISED") return fail(409, "A response has already been recorded for this dispute.");
+      const expectedResponder = o.dispute.raisedBy === "owner" ? "vendor" : "owner";
+      if (s.role !== expectedResponder) return fail(403, `Only the ${expectedResponder} can respond to this dispute.`);
       const responseText = cleanText(body.text || body.reason || "", 300);
-      if (!responseText) return fail(400, "Provide your vendor response and evidence notes.");
+      if (!responseText) return fail(400, "Provide your response and evidence notes.");
+      const counterPct = Math.max(0, Math.min(100, Math.round(Number(body.vendorPct ?? 100))));
       o.dispute.stage = "SELLER_RESPONDED";
       o.dispute.sellerResponse = responseText;
-      o.dispute.sellerProposedVendorPct = Math.max(0, Math.min(100, Math.round(Number(body.vendorPct ?? 100))));
+      if (expectedResponder === "vendor") o.dispute.sellerProposedVendorPct = counterPct;
+      else o.dispute.proposedVendorPct = counterPct;
       o.dispute.respondedAt = now;
-      event(db, o, "DISPUTE_RESPONSE", "vendor", { responseSha256: sha256(responseText), sellerProposedVendorPct: o.dispute.sellerProposedVendorPct }, now);
+      event(db, o, "DISPUTE_RESPONSE", s.role, { responseSha256: sha256(responseText), proposedVendorPct: counterPct }, now);
       return ok(o);
     }
     case "dispute_resolve": {
       if (o.status !== "DISPUTED" || !o.dispute) return fail(409, "This order is not waiting for Court settlement.");
-      const targetPct = body.vendorPct ?? o.dispute.ruleEvaluation.suggestedVendorPct;
-      const { pct, vendorBps, vendorPayout, ownerRefund } = splitAmounts(o.amount, targetPct);
+      if (body.resolvedBy === "arbitrator") {
+        return fail(403, "Unauthorized arbitrator settlement is not permitted; only mutual agreement or deterministic rules may settle disputes.");
+      }
+      const deadline = o.dispute.responseDeadline ?? o.dispute.openedAt + DISPUTE_RESPONSE_WINDOW_MS;
+      if (o.dispute.stage !== "SELLER_RESPONDED" && now < deadline) {
+        return fail(409, "Cannot settle before the counterparty responds or the Negotiation Court response deadline expires.");
+      }
+
+      const isMutual =
+        o.dispute.stage === "SELLER_RESPONDED" &&
+        o.dispute.sellerProposedVendorPct !== undefined &&
+        o.dispute.proposedVendorPct === o.dispute.sellerProposedVendorPct;
+      const derivedPct = isMutual ? o.dispute.proposedVendorPct : o.dispute.ruleEvaluation.suggestedVendorPct;
+      const derivedAuthority: "mutual" | "rule" = isMutual ? "mutual" : "rule";
+
+      if (body.vendorPct !== undefined && Math.round(Number(body.vendorPct)) !== derivedPct) {
+        return fail(
+          409,
+          isMutual
+            ? `Mutually agreed split is ${derivedPct}% vendor; buyer cannot alter it.`
+            : `Proposals did not match; dispute must settle at the rule-evaluated split (${derivedPct}% vendor).`
+        );
+      }
+
+      const { pct, vendorBps, vendorPayout, ownerRefund } = splitAmounts(o.amount, derivedPct);
       const agent = db.agents.find((a) => a.id === o.agentId && a.owner === o.owner);
       if (agent && ownerRefund > 0) agent.spent = Math.max(0, (agent.spent ?? 0) - ownerRefund);
-      const rationale = cleanText(body.rationale || body.reason || "", 240) || `Settled in Negotiation Court at ${pct}% vendor / ${100 - pct}% owner refund.`;
+      const rationale =
+        cleanText(body.rationale || body.reason || "", 240) ||
+        `Settled via ${derivedAuthority} (${pct}% vendor / ${100 - pct}% owner refund).`;
       o.dispute.stage = "SETTLED";
       o.dispute.vendorBps = vendorBps;
       o.dispute.vendorPayout = vendorPayout;
       o.dispute.ownerRefund = ownerRefund;
       o.dispute.rationale = rationale;
-      o.dispute.resolvedBy = body.resolvedBy ?? "arbitrator";
+      o.dispute.resolvedBy = derivedAuthority;
       o.dispute.resolvedAt = now;
       o.status = "SPLIT_SETTLED";
       o.closedAt = now;
-      if (body.onChainEscrow) o.onChainEscrow = { ...o.onChainEscrow, ...body.onChainEscrow };
-      event(db, o, "DISPUTE_SETTLED", "owner", { vendorBps, vendorPayout, ownerRefund, rationaleSha256: sha256(rationale) }, now);
+      event(db, o, "DISPUTE_SETTLED", "owner", { resolvedBy: derivedAuthority, vendorBps, vendorPayout, ownerRefund, rationaleSha256: sha256(rationale) }, now);
       queueMilestoneAnchor(db, o, "DISPUTE_SETTLED", now);
       if (vendorPayout > 0) record(db, { at: now, type: "paid", category: o.category, amount: vendorPayout, vendor: o.vendor });
       return ok(o);
@@ -923,8 +1134,9 @@ export async function submitSignature(
 async function verifyAndStoreRegistration(db: Db, agent: OwnedAgent, owner: string, ownerSig: string, now: number): Promise<Res<AgentRegistration>> {
   if (!SIG.test(ownerSig)) return fail(400, "That is not a valid agent registration signature.");
   const pending = agent.pendingReg;
-  const pk = db.agentKeys?.[agent.id];
-  if (!pending || !agent.agentWallet || !pk) return fail(409, "Agent wallet registration request is missing.");
+  const keyEntry = db.agentKeys?.[agent.id];
+  if (!pending || !agent.agentWallet || !keyEntry) return fail(409, "Agent wallet registration request is missing.");
+  const pk = decryptAgentKey(keyEntry);
   const regTd = registerAgentTypedData({
     owner,
     agentId: agent.id,
@@ -935,7 +1147,7 @@ async function verifyAndStoreRegistration(db: Db, agent: OwnedAgent, owner: stri
   });
   const recoveredOwner = await recoverSigner(regTd, ownerSig);
   if (recoveredOwner !== owner.toLowerCase()) return fail(400, "Agent registration signature was not made by the owner.");
-  const agentAccount = privateKeyToAccount(pk as `0x${string}`);
+  const agentAccount = privateKeyToAccount(pk);
   const agentSig = await agentAccount.signTypedData(toViem(regTd) as Parameters<typeof agentAccount.signTypedData>[0]);
   const reg: AgentRegistration = {
     agentWallet: agent.agentWallet,
@@ -1142,12 +1354,19 @@ export function publicReceipt(db: Db, token: string) {
         ),
       }
     : null;
+  const g = guardianKeyStatus();
   return {
     orderId: o.id,
     status: o.status,
     category: o.category,
     amount: o.amount,
     capsule,
+    guardian: {
+      publicAddress: g.address,
+      configured: g.ok,
+      error: g.reason,
+      attestationSigner: o.attestation?.signer ?? null,
+    },
     anchors: o.anchors ?? [],
     headHash: o.headHash ?? null,
     eventCount: o.eventCount ?? events.length,
