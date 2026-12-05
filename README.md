@@ -47,12 +47,13 @@ ProofPay separates **agent reasoning** from **spending authority**:
 ## Key Features
 
 - **Wallet-Based Authentication (`/welcome`, `/api/auth/*`):** Passwordless SIWE-style challenge/nonce verification supporting injected EIP-1193 wallets (e.g., MetaMask) and an explicit browser-local **Demo Wallet** (`SIMULATED`) with separate **Owner** and **Vendor** role workspaces on the same wallet address.
-- **EIP-712 v2 Mission Capsules & Dual-Signed Agent Identities:** Capsules bind owner limits directly to `verifyingContract` (`MissionRegistry`), `chainId`, nonce, expiry, private task hash (`capsuleHash`), per-tx cap, review threshold, vendor allowlist, and delegation flags. Helper agents (`AgentRegistry`) pair a deterministic agent key with dual signatures (`ownerSig` + `agentSig`). Backward compatibility with legacy v1 capsules is preserved cleanly and flagged in UI.
-- **Deterministic Guardian + Strict AI Advisory Escalation:** Checks signature integrity, expiry, kill-switch status, revocation, category allowlist, remaining budget, per-tx cap, vendor allowlist, and owner-approval thresholds (`REVIEW` requires explicit `confirm: true`).
+- **EIP-712 v2 Mission Capsules & Dual-Signed Agent Identities:** Capsules bind owner limits directly to `verifyingContract` (`MissionRegistry`), `chainId`, nonce, expiry, private task hash (`capsuleHash`), per-tx cap, review threshold, vendor allowlist, and delegation flags. Helper agents (`AgentRegistry`) pair a deterministic agent key with dual signatures (`ownerSig` + `agentSig`), and signed capsules export as **W3C VC 2.0 (`did:pkh`)** credentials (`Export W3C VC`). Backward compatibility with legacy v1 capsules is preserved cleanly and flagged in UI.
+- **Deterministic Guardian + Strict AI Advisory Escalation:** Checks signature integrity, expiry, kill-switch status, revocation, temporary suspension, category allowlist, remaining budget, per-tx cap, vendor allowlist, and owner-approval thresholds (`REVIEW` requires explicit `confirm: true`).
 - **Attenuated Multi-Agent Delegation (Max Depth 3):** Parent agents can spawn sub-agents whose budget, expiry, category, per-tx cap, and approval thresholds can only stay equal or become stricter (`validateDelegationRules`). Revoking a parent cascades instantaneously to all descendants.
-- **Emergency Kill Switch (`/api/market/kill-switch`):** Immediately pauses the owner account, revokes every active agent/descendant, cancels waiting negotiations, and refuses new purchase requests while preserving audit history and reversible pause state.
-- **Marketplace & Reverse-Auction Negotiation Engine:** Owners search vendor listings by category, price, turnaround, and track record, or initiate multi-round structured agent-to-agent negotiations (`NegotiationInbox` / `negotiate.ts`) without exposing the vendor's private `floorPrice`.
-- **Escrow State Machine & Delivery Verification:** Transitions orders cleanly across `PROPOSED` → `PENDING` → `ACCEPTED` → `SUBMITTED` → `RELEASED` (plus `BLOCKED`, `REJECTED`, `DECLINED`, `CANCELLED`, `EXPIRED`, `REFUNDED`). Format/size checks run automatically on submitted deliverables while final payout release remains an explicit owner action.
+- **Temporary Suspend/Resume & Emergency Kill Switch (`/api/market/agents`, `/api/market/kill-switch`):** Owners can temporarily **Pause / Resume** individual agents (`SUSPENDED` in `MissionRegistry.sol`) without forfeiting helper budget allocations, or trigger the account-wide **Emergency Kill Switch** to pause the workspace, cancel open negotiations, and permanently revoke all active agents.
+- **Marketplace, Reverse-Auction & Post-Delivery Negotiation Court:** Owners search vendor listings cleanly, run structured pre-purchase price negotiations (`negotiate.ts` hiding `floorPrice`), or escalate partial/disputed orders to **Negotiation Court** (`ProofPayEscrow.raiseDispute` / `respondToDispute` / `resolveDispute` + `web/lib/court.ts`) for rule evaluation and atomic `vendorBps` split payouts.
+- **Escrow State Machine & Delivery Verification:** Transitions orders cleanly across `PROPOSED` → `PENDING` → `ACCEPTED` → `SUBMITTED` → `RELEASED` (plus `DISPUTED`, `SPLIT_SETTLED`, `BLOCKED`, `REJECTED`, `DECLINED`, `CANCELLED`, `EXPIRED`, `REFUNDED`). Format/size checks run automatically on submitted deliverables while final payout release remains an explicit owner action.
+- **Contextual Per-Skill Reputation (`Reputation`, `/api/market/reputation`, `ReputationRegistry.sol`):** Computes real Black Box–linked, per-category track records (`verifiedDeliveries`, `blockedAttempts`, `disputedOrders`, settled DemoUSD volume, unique counterparties, and cold-start `"No history"`) for both buyer agents and vendors, with clickable drill-down links to receipts.
 - **Hash-Chained Black Box & Public Verifier (`/verify/[token]`):** Computes deterministic SHA-256 event links, recomputes EIP-712 signatures client-side in the browser, verifies 72-byte `PPA1` calldata anchors against EVM JSON-RPC, and lets observers simulate tampering (`Change an amount`, `Delete the newest entry`, `Try raising the budget x10`) to see live verification failure.
 - **4-Minute Guided Demo (`GuidedDemo`):** Interactive 7-step Acme Corp vs. Helper B vs. CleanCo scenario directly inside `/dashboard`.
 - **Operational Controls:** Interactive SVG Lineage Graph (`List` / `Map`), Spend Review & CSV/JSON Audit Export, Transaction Time Machine (historical state replay), Simulated Digital Immune System (`ImmunePanel`), Scoped Dataset Sharing with SHA-256 fingerprinting and instant revocation (`DatasetsPanel`), and Streaming Voice Guardian (`/api/voice/*` with Gnani STT/TTS + OpenAI streaming + offline deterministic parser fallback).
@@ -89,6 +90,7 @@ flowchart TB
     Escrow["ProofPayEscrow.sol"]
     DUSD["DemoUSD.sol (6 decimals)"]
     Anchor["AnchorLog.sol (PPA1)"]
+    Rep["ReputationRegistry.sol"]
   end
 
   UI --> Wallet
@@ -106,6 +108,7 @@ flowchart TB
   ChainRelay --> Mission
   ChainRelay --> Escrow
   ChainRelay --> Anchor
+  ChainRelay --> Rep
   Escrow --> DUSD
 ```
 
@@ -527,6 +530,35 @@ Switching role via **Switch to Vendor** opens `/vendor` (`VendorDashboard`), giv
 ![Mobile Owner Dashboard (390x844)](docs/screenshots/17-mobile-dashboard.png)
 
 All interactive workflows—including `/welcome`, `/dashboard`, `/vendor`, and `/verify/[token]`—adapt cleanly across desktop (`1280×800`), tablet (`768×1024`), and mobile (`390×844`) layouts (`overflow: false`, `scrollWidth <= innerWidth`), stacking the Voice Guardian drawer cleanly above workspace tabs and controls on narrow viewports.
+
+---
+
+### 18. Contextual Agent & Vendor Reputation (`/api/market/reputation`, `ReputationRegistry.sol`)
+
+![Contextual Agent and Vendor Reputation Tab](docs/screenshots/18-reputation.png)
+
+The **Reputation** tab (`ReputationPanel` + `web/lib/reputation.ts`) builds a category-specific, Black Box–linked performance record for both buyer agents and vendor counterparties—never synthetic star ratings.
+- **How it works:** `computeContextualReputation()` aggregates per-category metrics directly from persisted orders, deliveries, disputes, and Guardian blocks (`verifiedDeliveries`, `blockedAttempts`, `disputedOrders`, `settledVolume`, and `uniqueCounterparties`), while completed settlements also record deduplicated feedback in [`ReputationRegistry.sol`](file:///c:/Users/win11/OneDrive/Desktop/ProofPay%20files/contracts/src/ReputationRegistry.sol).
+- **What you see in the screenshot:** Agents without activity display **`No history`**, while **Agent A (Acme)** shows **`100% settled · 1 verified · 0 blocked · 1,400 DemoUSD`** under **Data processing** with a clickable order evidence pill (`or_...`) linking straight to the receipt, alongside **Helper B**'s blocked **Entertainment** attempt.
+
+---
+
+### 19. Post-Delivery Agent-to-Agent Negotiation Court (`ProofPayEscrow.sol`)
+
+![Negotiation Court Split Settlement Panel](docs/screenshots/19-negotiation-court.png)
+
+When work is incomplete or disputed, **Open Dispute Court** lets owners or vendors freeze escrow into formal arbitration rather than settling for an all-or-nothing rejection.
+- **How it works:** [`web/lib/court.ts`](file:///c:/Users/win11/OneDrive/Desktop/ProofPay%20files/web/lib/court.ts) and `/api/market/orders/[id]` move the order cleanly through `DISPUTED` (`RAISED` → `SELLER_RESPONDED` → `SETTLED` / `SPLIT_SETTLED`), pairing deterministic `ruleEvaluation` checks with seller counter-evidence on `/vendor`, an adjustable **0%–100%** split slider, hash-chained `DISPUTE_RAISED` / `DISPUTE_RESPONSE` / `DISPUTE_SETTLED` events, and atomic on-chain split payout + budget refund in `ProofPayEscrow.resolveDispute()`.
+
+---
+
+### 20. Temporary Agent Suspend/Resume & W3C VC 2.0 Capsule Export
+
+![Temporary Agent Pause and W3C VC Controls](docs/screenshots/20-suspend-pause.png)
+
+To support *"freeze now, investigate later"* workflows without losing delegated sub-agent allocations—and to export portable credentials—agent cards support both **Pause / Resume** and **Export W3C VC**:
+- **Temporary Suspend (`MissionRegistry.suspend` / `unsuspend`):** Clicking **Pause** freezes the agent (`SUSPENDED` badge, blocks spend across it and its helpers) while keeping parent budget allocation intact until **Resume** or permanent **Revoke**.
+- **W3C VC 2.0 (`did:pkh`) Export:** Clicking **Export W3C VC** on any signed agent downloads a W3C Verifiable Credential 2.0 JSON envelope (`capsuleToW3CVC` in `web/lib/capsule.ts`) embedding `did:pkh:eip155:84532:<owner>`, capsule bounds, and the EIP-712 `Eip712Signature2024` proof.
 
 ---
 
