@@ -1,0 +1,46 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>ProofPay: India update</title>
+<style>
+body{font:13px/1.55 -apple-system,Helvetica,Arial,sans-serif;color:#111;max-width:780px;margin:30px auto;padding:0 24px}
+h1{font-size:24px;margin:0 0 4px}h2{font-size:16px;margin:22px 0 6px;border-bottom:2px solid #111;padding-bottom:3px}
+.sub{color:#555;margin-bottom:14px}code{font:12px ui-monospace,Menlo,monospace;background:#f1efe8;padding:1px 4px}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:5px 8px;text-align:left;vertical-align:top}th{background:#f1efe8}
+li{margin:3px 0}
+</style></head><body>
+<h1>ProofPay: what was committed</h1>
+<div class="sub">Code Relay 5.0 · Web3 · 02 Autonomous Agent Payments · branch <code>saima</code> · commit <code>dd89650</code> · 35 files, +1131 / -111</div>
+
+<h2>1. Security fix: login tokens</h2>
+<ul><li>Login challenge and session cookies now carry separate JWT audiences, so a challenge cookie can no longer be used as a session.</li>
+<li>The judge's one-click demo-wallet login is unchanged and was re-tested in the browser.</li>
+<li>New tests: <code>auth-tokens.test.mts</code> (4 tests).</li></ul>
+
+<h2>2. Feature 1: Payment-promise clock</h2>
+<p>Targets late payment to small vendors (MSMED Act: 15 days, 45 with written agreement).</p>
+<ul><li>After a vendor delivers, the owner has a review window (default 72 h, capped at 15 days, set with <code>REVIEW_WINDOW_HOURS</code>).</li>
+<li>Window ends with delivery checks passed: payment auto-releases from escrow. Checks failed: money is held and both sides are told.</li>
+<li>Vendors see a countdown on each delivered order. Rejecting or disputing cancels the clock.</li>
+<li>Tests: <code>payment-promise.test.mts</code> (8 tests).</li></ul>
+
+<h2>3. Feature 2: India-first look</h2>
+<ul><li>Simulated money shown as <b>DemoINR</b> with ₹ and lakh/crore grouping (₹1,18,000). The on-chain test token keeps the name DemoUSD in the contracts.</li>
+<li>EN / हिन्दी toggle across the landing, welcome, dashboards, orders and vendor screens, with a Devanagari font.</li></ul>
+
+<h2>4. Feature 3: GST layer</h2>
+<ul><li>GSTIN check: format, state code and check character, shown live on the profile page. It does not look the number up on the GST portal, and says so.</li>
+<li>Printable invoice for paid orders: <code>GET /api/market/orders/:id/invoice</code> (owner or vendor of that order only). 18% GST split into CGST+SGST (same state) or IGST (different states), indicative SAC code, tamper-evident chain head. Clearly marked simulated, not a tax invoice or e-invoice. All user text is escaped.</li>
+<li>"GST invoice" button on paid orders for both sides.</li>
+<li>Tests: <code>gst.test.mts</code> (9 tests).</li></ul>
+
+<h2>5. Verification</h2>
+<table><tr><th>Check</th><th>Result</th></tr>
+<tr><td>Typecheck, lint</td><td>Clean</td></tr>
+<tr><td>Unit tests</td><td>171 of 171 pass</td></tr>
+<tr><td>Production build</td><td>Compiles</td></tr>
+<tr><td>End-to-end suite</td><td>2 failures, both present before these changes and not yet diagnosed: "delivered" (e2e_verify.py), "resumed agent can propose again" (e2e_demo_and_features.py)</td></tr>
+<tr><td>Browser check</td><td>Hindi toggle, demo-wallet login, GSTIN check and the invoice (IGST, Karnataka to Maharashtra) checked on an embedded database</td></tr></table>
+
+<h2>6. Open items before deployment</h2>
+<ul><li>Run against the real Neon database (this Mac's DNS resolver refuses the Neon host; switch to 8.8.8.8 / 1.1.1.1 or use another network).</li>
+<li>Diagnose the two e2e failures.</li>
+<li>Earlier audit items: contract access-control and budget fixes, rate-limiter fix, <code>npm audit fix</code>, Hindi voice replies.</li></ul>
+</body></html>
