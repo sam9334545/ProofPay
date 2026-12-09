@@ -4,7 +4,7 @@ import { d, Lines } from "@/components/dive/anim";
 const RECEIPT = [
   ["Payer", "Agent B · 0x4e…91"],
   ["Payee", "StreamFlix (entertainment)"],
-  ["Amount", "1,500 DemoUSD"],
+  ["Amount", "1,500 DemoINR"],
   ["Signature", "Valid"],
   ["Balance", "Sufficient"],
 ];
@@ -55,7 +55,7 @@ export function ProblemRoom() {
           </p>
         </div>
         <figcaption className="sr-only">
-          A receipt for a 1,500 DemoUSD payment that succeeded with a valid signature, but with no record of
+          A receipt for a 1,500 DemoINR payment that succeeded with a valid signature, but with no record of
           who authorized it.
         </figcaption>
       </figure>

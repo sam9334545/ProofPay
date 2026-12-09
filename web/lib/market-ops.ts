@@ -7,6 +7,7 @@ import { guardianKeyStatus, resolveContracts, signGuardianAttestation } from "@/
 import { decryptAgentKey, encryptAgentKey } from "@/lib/key-vault";
 import { decisionCodeOf, purchaseIntentTypedData, registerAgentTypedData } from "@/lib/intents";
 import { applyScopeDriftAdvisory, evaluateScopeDrift } from "@/lib/scope-drift-ai";
+import { buildInvoice, type Invoice } from "@/lib/gst";
 import { DISPUTE_RESPONSE_WINDOW_MS, createDisputeRecord, splitAmounts, strictPct } from "@/lib/court";
 import {
   CATEGORIES,
@@ -42,6 +43,8 @@ import {
   canonical,
   makeEvent,
   mandateOf,
+  releaseDeadline,
+  reviewWindowMs,
   sha256,
   verifyChain,
   type Account,
@@ -421,6 +424,24 @@ export function advance(db: Db, now: number): boolean {
     } else if ((o.status === "ACCEPTED" || o.status === "REJECTED") && o.deliverBy && now > o.deliverBy) {
       refund(db, o, "EXPIRED", now, "system", "The vendor did not deliver in time.");
       changed = true;
+    } else if (o.status === "SUBMITTED") {
+      const due = releaseDeadline(o);
+      if (due !== null && now > due) {
+        // Payment promise: a silent owner cannot keep a vendor waiting. Only a delivery that passed its checks is paid automatically.
+        if (o.deliverable?.checks.every((c) => c.ok)) {
+          o.status = "RELEASED";
+          o.closedAt = now;
+          o.autoReleased = true;
+          delete o.releaseHeld;
+          event(db, o, "PAYMENT_RELEASED", "system", { amount: o.amount, deliverable: o.deliverable?.sha256 ?? null, auto: true, reason: "review window ended" }, now);
+          queueMilestoneAnchor(db, o, "PAYMENT_RELEASED", now);
+          record(db, { at: now, type: "paid", category: o.category, amount: o.amount, vendor: o.vendor });
+          changed = true;
+        } else if (!o.releaseHeld) {
+          o.releaseHeld = true; // failed checks: keep the money still, tell both sides, let the owner or Court decide
+          changed = true;
+        }
+      }
     }
   }
   return changed;
@@ -881,7 +902,9 @@ export function actOnOrder(
       o.deliverable = { name, size: text.length, sha256: sha256(text), text, submittedAt: now, checks };
       o.submittedAt = now;
       o.status = "SUBMITTED";
-      event(db, o, "DELIVERED", "vendor", { sha256: o.deliverable.sha256, size: text.length, passed: checks.every((c) => c.ok) }, now);
+      o.releaseBy = now + reviewWindowMs();
+      delete o.releaseHeld;
+      event(db, o, "DELIVERED", "vendor", { sha256: o.deliverable.sha256, size: text.length, passed: checks.every((c) => c.ok), releaseBy: o.releaseBy }, now);
       queueMilestoneAnchor(db, o, "DELIVERED", now);
       return ok(o);
     }
@@ -900,6 +923,8 @@ export function actOnOrder(
       if (o.revisions < 1) {
         o.revisions += 1;
         o.status = "REJECTED";
+        delete o.releaseBy;
+        delete o.releaseHeld;
         o.reason = reason;
         const svc = db.services.find((x) => x.id === o.serviceId);
         o.deliverBy = now + Math.max(12, svc?.turnaroundHours ?? 12) * HOUR;
@@ -920,6 +945,8 @@ export function actOnOrder(
       const claim = reason || cleanText(body.text ?? "", 300);
       o.dispute = createDisputeRecord(o, s.role, claim, body.vendorPct, now);
       o.status = "DISPUTED";
+      delete o.releaseBy;
+      delete o.releaseHeld;
       event(db, o, "DISPUTE_RAISED", s.role, { claimSha256: sha256(claim), proposedVendorPct: o.dispute.proposedVendorPct, ruleOutcome: o.dispute.ruleEvaluation.outcome, responseDeadline: o.dispute.responseDeadline ?? o.dispute.openedAt + DISPUTE_RESPONSE_WINDOW_MS }, now);
       queueMilestoneAnchor(db, o, "DISPUTE_RAISED", now);
       return ok(o);
@@ -1018,6 +1045,16 @@ export function orderDetail(db: Db, s: Session, id: string): Res<{ order: Order;
 }
 
 /* -------------------------------------------------------- vendor extras */
+
+/** The GST invoice for a paid order. Only the owner or the vendor of that order can read it. */
+export function invoiceFor(db: Db, s: Session, id: string): Res<Invoice> {
+  const o = find(db, s, id);
+  if (!o) return fail(404, "Order not found.");
+  const vendor = db.accounts.find((a) => a.address === o.vendor && a.role === "vendor") ?? null;
+  const owner = db.accounts.find((a) => a.address === o.owner && a.role === "owner") ?? null;
+  const inv = buildInvoice(o, vendor, owner, o.vendorName, o.ownerOrg);
+  return inv ? ok(inv) : fail(409, "An invoice is available once the order is paid.");
+}
 
 export function vendorStats(db: Db, vendor: string) {
   const orders = db.orders.filter((o) => o.vendor === vendor && o.fundedAt);
@@ -1254,7 +1291,7 @@ export function exportData(db: Db, s: Session, now: number) {
   const ids = new Set(orders.map((o) => o.id));
   return {
     exportedAt: new Date(now).toISOString(),
-    note: "DemoUSD only. Nothing here is real money.",
+    note: "DemoINR only. Nothing here is real money.",
     role: s.role,
     wallet: s.address,
     account: getAccount(db, s),

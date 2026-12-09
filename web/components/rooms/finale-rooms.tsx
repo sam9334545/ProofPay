@@ -64,7 +64,7 @@ const QUESTIONS = [
   },
   {
     q: "Is any of this real money?",
-    a: "No. It runs on Base Sepolia with DemoUSD, a test token with no value. No real keys, funds or customer data are involved.",
+    a: "No. It runs on Base Sepolia with DemoINR, a test token with no value. No real keys, funds or customer data are involved.",
   },
 ];
 
@@ -142,7 +142,7 @@ export function EndRoom() {
       </div>
 
       <div className="rise mt-6 flex flex-col justify-between gap-3 text-sm text-ink-soft sm:flex-row" style={d(850)}>
-        <p className="font-mono text-xs">Testnet only. DemoUSD has no value. Nothing here moves real money.</p>
+        <p className="font-mono text-xs">Testnet only. DemoINR has no value. Nothing here moves real money.</p>
       </div>
     </div>
   );

@@ -96,7 +96,7 @@ function summarizeCategory(
 
 /**
  * Contextual, evidence-linked reputation (SKILL §5 Feature 10).
- * Per-skill breakdown weighted by settled DemoUSD volume and unique counterparties.
+ * Per-skill breakdown weighted by settled DemoINR volume and unique counterparties.
  * Cold start returns hasHistory: false ("No history") — never synthetic defaults.
  */
 export function computeContextualReputation(db: Db, owner: string) {
@@ -144,7 +144,7 @@ export function computeContextualReputation(db: Db, owner: string) {
 
   return {
     derivedFromRealEvents: true as const,
-    note: "Computed strictly from persisted Black Box events, escrow settlements, and disputes. Sybil-mitigated by counting unique settled counterparties and settled DemoUSD volume.",
+    note: "Computed strictly from persisted Black Box events, escrow settlements, and disputes. Sybil-mitigated by counting unique settled counterparties and settled DemoINR volume.",
     agents,
     vendors,
   };

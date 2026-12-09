@@ -133,12 +133,12 @@ export function position(service: Service, stats: CatStats, others: Service[]): 
   const diffPct = Math.round(((service.price - reference) / reference) * 100);
   const what = kind === "paid" ? "what buyers actually paid" : "the other listings";
   if (diffPct > 15) {
-    return { ...base, reference, referenceKind: kind, diffPct, cheaperThanPct, verdict: "above", suggestedPrice: nice(reference), message: `You are ${diffPct}% above ${what} (typically ${reference} DemoUSD). Matching it would make you more competitive.` };
+    return { ...base, reference, referenceKind: kind, diffPct, cheaperThanPct, verdict: "above", suggestedPrice: nice(reference), message: `You are ${diffPct}% above ${what} (typically ${reference} DemoINR). Matching it would make you more competitive.` };
   }
   if (diffPct < -25) {
-    return { ...base, reference, referenceKind: kind, diffPct, cheaperThanPct, verdict: "below", suggestedPrice: nice(reference * 0.9), message: `You are ${Math.abs(diffPct)}% below ${what} (typically ${reference} DemoUSD). You may be leaving money on the table.` };
+    return { ...base, reference, referenceKind: kind, diffPct, cheaperThanPct, verdict: "below", suggestedPrice: nice(reference * 0.9), message: `You are ${Math.abs(diffPct)}% below ${what} (typically ${reference} DemoINR). You may be leaving money on the table.` };
   }
-  return { ...base, reference, referenceKind: kind, diffPct, cheaperThanPct, verdict: "inline", suggestedPrice: null, message: `Your price is in line with ${what} (typically ${reference} DemoUSD).` };
+  return { ...base, reference, referenceKind: kind, diffPct, cheaperThanPct, verdict: "inline", suggestedPrice: null, message: `Your price is in line with ${what} (typically ${reference} DemoINR).` };
 }
 
 /** Plain sentences for the top of the page. Each one is backed by a number shown elsewhere on the page. */
@@ -151,7 +151,7 @@ export function digest(stats: CatStats[], mine: Position[], mainCategory: Catego
   if (falling) out.push(`${falling.label} is cooling down: ${Math.abs(falling.deltaPct ?? 0)}% fewer requests than last week.`);
   const main = stats.find((s) => s.category === mainCategory);
   if (main?.formats[0]) out.push(`Buyers ask for ${main.formats[0].format === "any" ? "any file type" : main.formats[0].format.toUpperCase()} in ${main.formats[0].pct}% of ${main.label} requests${main.avgMinChars ? `, usually at least ${main.avgMinChars} characters` : ""}.`);
-  if (main?.paid) out.push(`The typical paid price for ${main.label} is ${main.paid.median} DemoUSD (median of ${main.paid.count} recent jobs, range ${main.paid.min} to ${main.paid.max}).`);
+  if (main?.paid) out.push(`The typical paid price for ${main.label} is ${main.paid.median} DemoINR (median of ${main.paid.count} recent jobs, range ${main.paid.min} to ${main.paid.max}).`);
   const off = mine.find((m) => m.verdict === "above" || m.verdict === "below");
   if (off) out.push(off.message);
   const gap = opportunities(stats, 1)[0];

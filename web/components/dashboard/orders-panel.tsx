@@ -5,10 +5,11 @@ import { AnchorButton } from "@/components/anchor-button";
 import { ShareReceipt } from "@/components/share-receipt";
 import { Log } from "@/components/vendor/order-card";
 import { categoryLabel } from "@/lib/agents";
-import { amountText, ago, api, STATUS_TONE, timeLeft } from "@/lib/market-client";
+import { amountText, ago, api, promiseLine, STATUS_TONE, timeLeft, type T } from "@/lib/market-client";
+import { useT } from "@/lib/i18n";
 import { STATUS_LABEL, type Order } from "@/lib/market";
 
-function ownerNext(o: Order, now: number): string {
+function ownerNext(o: Order, now: number, t: T): string {
   switch (o.status) {
     case "BLOCKED":
       return `The Guardian stopped this before any money moved. ${o.verdict.reasons.join(" ")}`;
@@ -19,7 +20,7 @@ function ownerNext(o: Order, now: number): string {
     case "ACCEPTED":
       return `${o.vendorName} is working on it. Due in ${timeLeft((o.deliverBy ?? now) - now)}.`;
     case "SUBMITTED":
-      return "Delivered. Look it over, then release the payment or send it back with a reason.";
+      return `${t("Delivered. Look it over, then release the payment or send it back with a reason.")} ${promiseLine(o, now, "owner", t)}`;
     case "REJECTED":
       return `You sent it back. ${o.vendorName} has ${timeLeft((o.deliverBy ?? now) - now)} to fix it.`;
     case "DISPUTED":
@@ -27,7 +28,7 @@ function ownerNext(o: Order, now: number): string {
     case "SPLIT_SETTLED":
       return `Court split settled: ${amountText(o.dispute?.vendorPayout ?? 0)} paid to ${o.vendorName}, ${amountText(o.dispute?.ownerRefund ?? 0)} returned to ${o.agentName}.`;
     case "RELEASED":
-      return `Paid ${amountText(o.amount)} to ${o.vendorName}.`;
+      return o.autoReleased ? t("Paid {amount} to {vendor} automatically, because the review time ended with no objection.", { amount: amountText(o.amount), vendor: o.vendorName }) : `Paid ${amountText(o.amount)} to ${o.vendorName}.`;
     case "DECLINED":
       return `${o.vendorName} declined${o.reason ? `: ${o.reason}` : ""}. ${amountText(o.amount)} went back to ${o.agentName}'s budget.`;
     case "CANCELLED":
@@ -50,6 +51,7 @@ function download(o: Order) {
 }
 
 function Card({ order, now, open, onToggle, onChange }: { order: Order; now: number; open: boolean; onToggle: () => void; onChange: (o: Order) => void }) {
+  const t = useT();
   const [reason, setReason] = useState("");
   const [rejecting, setRejecting] = useState(false);
   const [disputing, setDisputing] = useState(false);
@@ -109,13 +111,13 @@ function Card({ order, now, open, onToggle, onChange }: { order: Order; now: num
         </span>
         <span className="flex items-center gap-3">
           <span className="font-mono text-sm text-ink">{amountText(order.amount)}</span>
-          <span className={`border px-2 py-0.5 font-mono text-[0.68rem] uppercase ${STATUS_TONE[order.status]}`}>{STATUS_LABEL[order.status]}</span>
+          <span className={`border px-2 py-0.5 font-mono text-[0.68rem] uppercase ${STATUS_TONE[order.status]}`}>{t(STATUS_LABEL[order.status])}</span>
         </span>
       </button>
 
       {open && (
         <div className="space-y-5 border-t-2 border-ink p-4 sm:p-5">
-          <p className="border-l-4 border-verified bg-[#e3f4ec] px-3 py-2 text-sm text-ink">{ownerNext(order, now)}</p>
+          <p className="border-l-4 border-verified bg-[#e3f4ec] px-3 py-2 text-sm text-ink">{ownerNext(order, now, t)}</p>
           <p className="font-mono text-[0.72rem] text-ink-soft">
             {categoryLabel(order.category)} · asked for {order.criteria.format === "any" ? "any format" : order.criteria.format.toUpperCase()}
             {order.criteria.minChars ? `, at least ${order.criteria.minChars} characters` : ""} · “{order.task}”
@@ -207,16 +209,16 @@ function Card({ order, now, open, onToggle, onChange }: { order: Order; now: num
             )}
             {order.status === "PENDING" && (
               <button type="button" disabled={busy} onClick={() => void act("cancel", { reason: "Cancelled by the owner." })} className="border-2 border-line-strong px-4 py-2 text-sm font-medium text-ink-soft hover:border-blocked hover:text-blocked">
-                Cancel and get a refund
+                {t("Cancel and get a refund")}
               </button>
             )}
             {order.status === "SUBMITTED" && (
               <>
                 <button type="button" disabled={busy} onClick={() => void act("release")} className="border-2 border-ink bg-verified px-5 py-2.5 text-sm font-medium text-paper hover:brightness-95 disabled:opacity-50">
-                  Release {amountText(order.amount)} to {order.vendorName}
+                  {t("Release {amount} to {vendor}", { amount: amountText(order.amount), vendor: order.vendorName })}
                 </button>
                 <button type="button" onClick={() => setRejecting((v) => !v)} className="border-2 border-ink bg-paper-raised px-5 py-2.5 text-sm font-medium text-ink hover:bg-paper">
-                  {order.revisions < 1 ? "Send it back" : "Reject and refund"}
+                  {order.revisions < 1 ? t("Send it back") : t("Reject and refund")}
                 </button>
               </>
             )}
@@ -226,7 +228,7 @@ function Card({ order, now, open, onToggle, onChange }: { order: Order; now: num
                 onClick={() => setDisputing((v) => !v)}
                 className="border-2 border-review bg-paper-raised px-4 py-2.5 text-sm font-medium text-review hover:bg-paper"
               >
-                Open Dispute Court
+                {t("Open Dispute Court")}
               </button>
             )}
           </div>
@@ -350,6 +352,11 @@ function Card({ order, now, open, onToggle, onChange }: { order: Order; now: num
                 </button>
               )}
             </div>
+          )}
+          {(order.status === "RELEASED" || order.status === "SPLIT_SETTLED") && (
+            <a href={`/api/market/orders/${order.id}/invoice`} target="_blank" rel="noreferrer" className="inline-block border-2 border-ink bg-paper-raised px-4 py-2 text-sm font-medium text-ink hover:bg-paper">
+              {t("GST invoice")}
+            </a>
           )}
           {order.fundedAt && <AnchorButton order={order} onChange={onChange} />}
           <ShareReceipt orderId={order.id} token={order.shareToken} onChange={(t) => onChange({ ...order, shareToken: t ?? undefined })} />

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Inter_Tight, IBM_Plex_Mono } from "next/font/google";
+import { Inter_Tight, IBM_Plex_Mono, Noto_Sans_Devanagari } from "next/font/google";
 import { SmoothScroll } from "@/components/smooth-scroll";
 import "./globals.css";
 
@@ -16,6 +16,14 @@ const data = IBM_Plex_Mono({
   weight: ["400", "500"],
 });
 
+// Hindi text: Inter Tight has no Devanagari, so this family fills in for those characters only.
+const deva = Noto_Sans_Devanagari({
+  variable: "--font-deva-face",
+  subsets: ["devanagari"],
+  weight: ["400", "500", "600", "700"],
+  display: "swap",
+});
+
 export const metadata: Metadata = {
   title: "ProofPay — Your agents can spend. Only within what you allowed.",
   description:
@@ -26,7 +34,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${sans.variable} ${data.variable} h-full antialiased`}
+      className={`${sans.variable} ${data.variable} ${deva.variable} h-full antialiased`}
       data-theme="light"
     >
       <body className="min-h-full flex flex-col text-ink">

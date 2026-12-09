@@ -32,7 +32,7 @@ function CapsuleCard() {
         {":   "}
         <span className={n}>5000</span>
         {",  "}
-        <span className="text-ink-soft">{"// DemoUSD"}</span>
+        <span className="text-ink-soft">{"// DemoINR"}</span>
         {"\n  "}
         <span className={k}>&quot;category&quot;</span>
         {": ["}

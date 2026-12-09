@@ -22,6 +22,7 @@ import { ProfileMenu } from "@/components/profile-menu";
 import { RoleSwitch } from "@/components/role-switch";
 import { CURRENCY, allocated, clearSavedAgents, isLive, loadAgents, money, remaining, type Agent, type Draft } from "@/lib/agents";
 import { api } from "@/lib/market-client";
+import { useT, LangToggle } from "@/lib/i18n";
 import { isFinal, STATUS_LABEL, type Account, type Order, type Service } from "@/lib/market";
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
@@ -30,16 +31,18 @@ type KillState = { paused: boolean; at: number | null; reason: string | null; ac
 type ContractInfo = { network: string; deployed: boolean; rpcReachable: boolean; addresses: Record<string, string | null> };
 
 function Stat({ label, value, tone = "text-ink" }: { label: string; value: string; tone?: string }) {
+  const t = useT();
   return (
     <div className="border-2 border-ink bg-paper-raised px-4 py-3">
-      <p className="font-mono text-[0.68rem] text-ink-soft uppercase">{label}</p>
+      <p className="font-mono text-[0.68rem] text-ink-soft uppercase">{t(label)}</p>
       <p className={`mt-1 font-display text-2xl font-semibold tracking-[-0.03em] ${tone}`}>{value}</p>
-      <p className="font-mono text-[0.68rem] text-ink-soft">{CURRENCY}</p>
+      <p className="font-mono text-[0.68rem] text-ink-soft">₹ {CURRENCY}</p>
     </div>
   );
 }
 
 export function Dashboard() {
+  const t = useT();
   const router = useRouter();
   const [account, setAccount] = useState<Account | null>(null);
   const [address, setAddress] = useState<string | null>(null);
@@ -226,16 +229,17 @@ export function Dashboard() {
             ProofPay
           </Link>
           <Link href="/" className="text-sm text-ink-soft underline">
-            ← Back to site
+            ← {t("Back to site")}
           </Link>
         </div>
         <div className="flex flex-wrap items-center gap-3 font-mono text-[0.7rem] text-ink-soft">
-          <span className="border border-ink px-2.5 py-1 text-ink">OWNER</span>
+          <span className="border border-ink px-2.5 py-1 text-ink">{t("OWNER")}</span>
+          <LangToggle />
           <RoleSwitch role="owner" />
           <span className="border border-line px-2.5 py-1">
             {contracts?.deployed && contracts.rpcReachable
-              ? `CHAIN: ${contracts.network.toUpperCase()} · DemoUSD`
-              : "TESTNET · DemoUSD has no value"}
+              ? `CHAIN: ${contracts.network.toUpperCase()} · DemoINR`
+              : t("TESTNET · DemoINR has no value")}
           </span>
           <span className="border border-line px-2.5 py-1 text-ink">{short(address)}</span>
           <ProfileMenu role="owner" />
@@ -245,7 +249,7 @@ export function Dashboard() {
       {killModal && (
         <div role="dialog" aria-modal="true" aria-label="Confirm Emergency Kill Switch" className="fixed inset-0 z-[95] grid place-items-center bg-ink/50 px-4">
           <div className="sketch-card w-full max-w-md bg-paper-raised p-6">
-            <p className="font-mono text-[0.7rem] text-blocked uppercase">Emergency Kill Switch</p>
+            <p className="font-mono text-[0.7rem] text-blocked uppercase">{t("Emergency Kill Switch")}</p>
             <h2 className="mt-1 font-display text-2xl font-semibold text-ink">Revoke all active agents immediately?</h2>
             <p className="mt-2 text-sm text-ink-soft">
               This will immediately revoke every active agent and sub-agent, cancel waiting negotiations, and block all new purchases on your account. Funds already released cannot be reversed.
@@ -299,7 +303,7 @@ export function Dashboard() {
             <div>
               <h1 className="font-display text-3xl leading-tight font-semibold tracking-[-0.04em] text-ink">{account.org}</h1>
               <p className="mt-1 text-sm text-ink-soft">Create agents, give each a budget, and let them buy from vendors. You approve every payment.</p>
-              <p className="mt-2 inline-block border border-line-strong px-2 py-1 font-mono text-[0.68rem] text-ink-soft"><strong className="text-ink">SIMULATED:</strong> money and escrow are DemoUSD, nothing real moves. <strong className="text-ink">REAL:</strong> wallet signatures, the Guardian rules, the hash-chained record and on-chain anchors.</p>
+              <p className="mt-2 inline-block border border-line-strong px-2 py-1 font-mono text-[0.68rem] text-ink-soft"><strong className="text-ink">SIMULATED:</strong> money and escrow are DemoINR, nothing real moves. <strong className="text-ink">REAL:</strong> wallet signatures, the Guardian rules, the hash-chained record and on-chain anchors.</p>
             </div>
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={() => setDemoOpen((v) => !v)} className="border-2 border-ink bg-paper-raised px-3.5 py-2.5 text-sm font-medium text-ink hover:bg-paper">
@@ -359,9 +363,9 @@ export function Dashboard() {
           {notice && <p role="alert" className="border-2 border-blocked px-3 py-2 text-sm text-blocked">{notice}</p>}
 
           <div role="tablist" aria-label="Workspace" className="flex flex-wrap gap-2 border-b-2 border-ink pb-3">
-            {TABS.map((t) => (
-              <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)} className={`border-2 border-ink px-4 py-2 text-sm font-medium ${tab === t.id ? "bg-ink text-paper" : "bg-paper-raised text-ink hover:bg-paper"}`}>
-                {t.label} {["agents", "market", "orders"].includes(t.id) && <span className="ml-1 font-mono text-xs opacity-70">{t.n}</span>}
+            {TABS.map((tb) => (
+              <button key={tb.id} type="button" role="tab" aria-selected={tab === tb.id} onClick={() => setTab(tb.id)} className={`border-2 border-ink px-4 py-2 text-sm font-medium ${tab === tb.id ? "bg-ink text-paper" : "bg-paper-raised text-ink hover:bg-paper"}`}>
+                {t(tb.label)} {["agents", "market", "orders"].includes(tb.id) && <span className="ml-1 font-mono text-xs opacity-70">{tb.n}</span>}
               </button>
             ))}
           </div>
@@ -370,7 +374,7 @@ export function Dashboard() {
             <div className="space-y-6">
               {(agents.length === 0 || orders.length === 0) && (
                 <section aria-label="Getting started" className="sketch-card sketch-card-sm bg-paper-raised p-5">
-                  <h2 className="font-display text-lg font-semibold tracking-[-0.02em] text-ink">Get going in three steps</h2>
+                  <h2 className="font-display text-lg font-semibold tracking-[-0.02em] text-ink">{t("Get going in three steps")}</h2>
                   <ol className="mt-3 space-y-2 text-sm">
                     {[
                       { done: agents.length > 0, text: "Create an agent and give it a budget", go: () => setForm({ open: true, parentId: null }), label: "Create agent" },
@@ -382,11 +386,11 @@ export function Dashboard() {
                           <span aria-hidden="true" className={`grid h-6 w-6 place-items-center border-2 border-ink font-mono text-xs ${st.done ? "bg-verified text-paper" : "bg-paper"}`}>
                             {st.done ? "✓" : i + 1}
                           </span>
-                          <span className={st.done ? "text-ink-soft line-through" : ""}>{st.text}</span>
+                          <span className={st.done ? "text-ink-soft line-through" : ""}>{t(st.text)}</span>
                         </span>
                         {!st.done && (
                           <button type="button" onClick={st.go} className="border-2 border-ink bg-paper-raised px-3 py-1.5 text-xs font-medium text-ink hover:bg-ink hover:text-paper">
-                            {st.label}
+                            {t(st.label)}
                           </button>
                         )}
                       </li>
@@ -448,7 +452,7 @@ export function Dashboard() {
               )}
               {agents.length > 0 && (
                 <p className="text-xs text-ink-soft">
-                  Agents and orders are saved on the server for this demo. DemoUSD has no value. Signatures are real; writing a record to the public test chain is optional.{" "}
+                  Agents and orders are saved on the server for this demo. DemoINR has no value. Signatures are real; writing a record to the public test chain is optional.{" "}
                   <button type="button" onClick={() => void reset()} className="underline">Reset my agents</button>
                 </p>
               )}

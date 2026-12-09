@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { categoryLabel } from "@/lib/agents";
 import { AnchorButton } from "@/components/anchor-button";
 import { ShareReceipt } from "@/components/share-receipt";
-import { api, amountText, ago, STATUS_TONE, vendorNext } from "@/lib/market-client";
+import { api, amountText, ago, STATUS_TONE, statutoryNote, vendorNext } from "@/lib/market-client";
+import { useT } from "@/lib/i18n";
 import { STATUS_LABEL, type EventRec, type Order } from "@/lib/market";
 
 const REASONS = ["Too busy right now", "I cannot do this job", "The price is too low", "The request is unclear"];
@@ -21,13 +22,14 @@ const EVENT_TEXT: Record<string, string> = {
   DISPUTE_RAISED: "Escalated to Negotiation Court",
   DISPUTE_RESPONSE: "Vendor submitted court response",
   DISPUTE_SETTLED: "Negotiation Court split payout settled",
-  PAYMENT_RELEASED: "Owner released the payment",
+  PAYMENT_RELEASED: "Payment released",
   REFUNDED: "Money returned to the owner",
   EXPIRED_REFUNDED: "Time ran out, money returned",
   CANCELLED: "Cancelled",
 };
 
 export function Log({ id, now }: { id: string; now: number }) {
+  const t = useT();
   const [data, setData] = useState<{ events: EventRec[]; chainOk: boolean } | null>(null);
   useEffect(() => {
     let live = true;
@@ -46,7 +48,7 @@ export function Log({ id, now }: { id: string; now: number }) {
       <ol className="mt-2 space-y-1.5 border-l-2 border-ink pl-4 text-sm">
         {data.events.map((e) => (
           <li key={e.seq} className="flex flex-wrap justify-between gap-x-4">
-            <span className="text-ink">{EVENT_TEXT[e.type] ?? e.type}</span>
+            <span className="text-ink">{e.type === "PAYMENT_RELEASED" && e.payload.auto ? t("Payment released automatically (review time ended)") : (EVENT_TEXT[e.type] ?? e.type)}</span>
             <span className="font-mono text-[0.68rem] text-ink-soft">
               {ago(e.at, now)} · #{e.hash.slice(0, 8)}
             </span>
@@ -59,6 +61,7 @@ export function Log({ id, now }: { id: string; now: number }) {
 }
 
 function DeliverForm({ order, onDone }: { order: Order; onDone: (o: Order) => void }) {
+  const t = useT();
   const [text, setText] = useState("");
   const [name, setName] = useState("delivery.txt");
   const [error, setError] = useState("");
@@ -83,7 +86,7 @@ function DeliverForm({ order, onDone }: { order: Order; onDone: (o: Order) => vo
 
   return (
     <div className="space-y-3">
-      <p className="text-sm font-medium text-ink">Deliver your work</p>
+      <p className="text-sm font-medium text-ink">{t("Deliver your work")}</p>
       <label className="block text-sm text-ink-soft">
         Upload a file (.txt, .csv, .json, .md, up to 200 KB)
         <input type="file" accept=".txt,.csv,.json,.md,text/plain,text/csv,application/json" onChange={(e) => void pick(e.target.files?.[0])} className="mt-1 block w-full text-sm" />
@@ -102,13 +105,14 @@ function DeliverForm({ order, onDone }: { order: Order; onDone: (o: Order) => vo
         </p>
       )}
       <button type="button" onClick={send} disabled={busy || !text.trim()} className="border-2 border-ink bg-ink px-4 py-2.5 text-sm font-medium text-paper hover:bg-authority disabled:opacity-40">
-        {busy ? "Sending…" : "Send delivery"}
+        {busy ? "…" : t("Send delivery")}
       </button>
     </div>
   );
 }
 
 export function OrderCard({ order, now, open, onToggle, onChange }: { order: Order; now: number; open: boolean; onToggle: () => void; onChange: (o: Order) => void }) {
+  const t = useT();
   const [reasonOpen, setReasonOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [counterPct, setCounterPct] = useState(order.dispute?.ruleEvaluation.suggestedVendorPct ?? 100);
@@ -145,13 +149,14 @@ export function OrderCard({ order, now, open, onToggle, onChange }: { order: Ord
         </span>
         <span className="flex items-center gap-3">
           <span className="font-mono text-sm text-ink">{amountText(order.amount)}</span>
-          <span className={`border px-2 py-0.5 font-mono text-[0.68rem] uppercase ${STATUS_TONE[order.status]}`}>{STATUS_LABEL[order.status]}</span>
+          <span className={`border px-2 py-0.5 font-mono text-[0.68rem] uppercase ${STATUS_TONE[order.status]}`}>{t(STATUS_LABEL[order.status])}</span>
         </span>
       </button>
 
       {open && (
         <div className="space-y-5 border-t-2 border-ink p-4 sm:p-5">
-          <p className="border-l-4 border-verified bg-[#e3f4ec] px-3 py-2 text-sm text-ink">{vendorNext(order, now)}</p>
+          <p className="border-l-4 border-verified bg-[#e3f4ec] px-3 py-2 text-sm text-ink">{vendorNext(order, now, t)}</p>
+          {order.status === "SUBMITTED" && <p className="-mt-3 text-[0.7rem] text-ink-soft">{statutoryNote(t)}</p>}
 
           <section>
             <h3 className="font-mono text-[0.7rem] text-ink-soft uppercase">What the buyer wants</h3>
@@ -198,10 +203,10 @@ export function OrderCard({ order, now, open, onToggle, onChange }: { order: Ord
             <div className="space-y-3">
               <div className="flex flex-wrap gap-3">
                 <button type="button" disabled={busy} onClick={() => void act("accept")} className="border-2 border-ink bg-verified px-5 py-2.5 text-sm font-medium text-paper hover:brightness-95 disabled:opacity-50">
-                  Accept this request
+                  {t("Accept")}
                 </button>
                 <button type="button" onClick={() => setReasonOpen((v) => !v)} className="border-2 border-ink bg-paper-raised px-5 py-2.5 text-sm font-medium text-ink hover:bg-paper">
-                  Decline
+                  {t("Decline")}
                 </button>
               </div>
             </div>
@@ -296,6 +301,11 @@ export function OrderCard({ order, now, open, onToggle, onChange }: { order: Ord
           )}
 
           <Log id={order.id} now={now} />
+          {(order.status === "RELEASED" || order.status === "SPLIT_SETTLED") && (
+            <a href={`/api/market/orders/${order.id}/invoice`} target="_blank" rel="noreferrer" className="inline-block border-2 border-ink bg-paper-raised px-4 py-2 text-sm font-medium text-ink hover:bg-paper">
+              {t("GST invoice")}
+            </a>
+          )}
           {order.fundedAt && <AnchorButton order={order} onChange={onChange} />}
           {order.fundedAt && <ShareReceipt orderId={order.id} token={order.shareToken} onChange={(t) => onChange({ ...order, shareToken: t ?? undefined })} />}
         </div>

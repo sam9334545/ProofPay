@@ -63,7 +63,7 @@ export function GuardianTree() {
       const intent = INTENTS[i];
       chip.textContent = intent.decision;
       chip.dataset.decision = intent.decision;
-      route.textContent = `Agent ${intent.agent} → ${intent.vendor} · ${intent.amount} DemoUSD`;
+      route.textContent = `Agent ${intent.agent} → ${intent.vendor} · ${intent.amount} DemoINR`;
       reason.textContent = intent.reason;
     };
 
@@ -200,7 +200,7 @@ export function GuardianTree() {
           >
             APPROVE
           </span>
-          <span data-route className="truncate text-ink">Agent A → CleanCo · 1,400 DemoUSD</span>
+          <span data-route className="truncate text-ink">Agent A → CleanCo · 1,400 DemoINR</span>
         </p>
         <p data-reason className="mt-2 text-ink-soft">in budget · in category · vendor allowed</p>
       </div>

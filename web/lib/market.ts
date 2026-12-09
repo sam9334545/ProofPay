@@ -8,7 +8,7 @@ import type { Anchor } from "@/lib/anchor";
 /**
  * Marketplace rules: Guardian checks, delivery checks, hash-chained events.
  * Pure functions only (no storage), so every rule can be tested on its own.
- * Money is simulated DemoUSD. The server is the only place these run.
+ * Money is simulated DemoINR. The server is the only place these run.
  */
 
 export type Account = {
@@ -110,7 +110,7 @@ export type OrderStatus =
   | "REFUNDED";
 
 export const FINAL: OrderStatus[] = ["BLOCKED", "RELEASED", "SPLIT_SETTLED", "DECLINED", "CANCELLED", "EXPIRED", "REFUNDED"];
-/** Statuses where DemoUSD sits in escrow. */
+/** Statuses where DemoINR sits in escrow. */
 export const LOCKED: OrderStatus[] = ["PENDING", "ACCEPTED", "SUBMITTED", "REJECTED", "DISPUTED"];
 export const isFinal = (s: OrderStatus) => FINAL.includes(s);
 
@@ -173,6 +173,12 @@ export type Order = {
   deliverBy?: number;
   submittedAt?: number;
   closedAt?: number;
+  /** Payment promise: if the owner stays silent after delivery, the money is released to the vendor at this time (only when the delivery checks passed). */
+  releaseBy?: number;
+  /** Set when the promise ran out but the delivery checks had failed, so the money stays put until the owner (or Court) decides. */
+  releaseHeld?: boolean;
+  /** True when the payment was released by the promise clock and not by the owner. */
+  autoReleased?: boolean;
   revisions: number;
   /** Hash and count of this order's newest event, written with every event so removing the newest ones is detectable. */
   headHash?: string;
@@ -215,6 +221,25 @@ export type EventRec = {
 
 export const HOUR = 3_600_000;
 export const ACCEPT_WINDOW = 24 * HOUR;
+
+/**
+ * Payment promise. Indian law (MSMED Act s.15) expects micro and small suppliers to be paid within 15 days, or 45 days
+ * with a written agreement. Our promise is much shorter: after a delivery that passes its checks, the owner has this long
+ * to release or send it back. Default 72 h (the same as the contract's review window). Set REVIEW_WINDOW_HOURS to change
+ * it (for a live demo use e.g. 0.05 for three minutes). Clamped between about one minute and the 15-day legal limit.
+ */
+export const STATUTORY_DAYS = { noAgreement: 15, withAgreement: 45 } as const;
+export function reviewWindowMs(): number {
+  const hours = Number(process.env.REVIEW_WINDOW_HOURS);
+  const h = Number.isFinite(hours) && hours > 0 ? hours : 72;
+  return Math.round(Math.min(STATUTORY_DAYS.noAgreement * 24, Math.max(0.02, h)) * HOUR);
+}
+/** When the owner's review time ends for a delivered order. Older orders without a stored time are measured from the delivery. */
+export function releaseDeadline(o: Pick<Order, "status" | "releaseBy" | "submittedAt">): number | null {
+  if (o.status !== "SUBMITTED") return null;
+  if (o.releaseBy) return o.releaseBy;
+  return o.submittedAt ? o.submittedAt + reviewWindowMs() : null;
+}
 export const MAX_DELIVERABLE_CHARS = 200_000;
 
 export { canonical } from "@/lib/hashchain";

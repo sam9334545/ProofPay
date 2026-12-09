@@ -1,5 +1,9 @@
 import { CURRENCY, money } from "@/lib/agents";
-import type { Order, OrderStatus } from "@/lib/market";
+import { STATUTORY_DAYS, releaseDeadline, type Order, type OrderStatus } from "@/lib/market";
+import { plain, type Vars } from "@/lib/i18n";
+
+/** A translate function: useT() on screen, or `plain` (English) anywhere else. */
+export type T = (en: string, vars?: Vars) => string;
 
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: string; status: number };
 
@@ -56,15 +60,46 @@ export const STATUS_TONE: Record<OrderStatus, string> = {
   REFUNDED: "border-line-strong text-ink-soft",
 };
 
+/**
+ * The payment promise, in words, for either side. The money is already in escrow, and a silent owner cannot hold it back
+ * for longer than the review window (the law allows suppliers up to 15 days, or 45 with a written agreement).
+ */
+export function promiseLine(o: Order, now: number, side: "owner" | "vendor", t: T = plain): string {
+  const due = releaseDeadline(o);
+  if (due === null) return "";
+  const left = due - now;
+  const passed = !o.deliverable || o.deliverable.checks.every((c) => c.ok);
+  const v = { amount: amountText(o.amount), left: timeLeft(left) };
+  if (left > 0) {
+    if (side === "vendor") {
+      return passed
+        ? t("{amount} stays locked in escrow. The owner has {left} to release it or send it back with a reason. If they stay silent, it is released to you automatically.", v)
+        : t("{amount} stays locked in escrow. The owner has {left} to release it or send it back with a reason. If they stay silent, and the delivery checks failed, it waits for the owner or Court.", v);
+    }
+    return passed
+      ? t("You have {left} to release or send it back. If you stay silent the payment is released to the vendor automatically.", v)
+      : t("You have {left} to release or send it back. The delivery checks failed, so nothing is paid automatically.", v);
+  }
+  return o.releaseHeld
+    ? t("The review time ended, but the delivery checks failed, so the money stays in escrow until the owner or Court decides.")
+    : t("The review time has ended. The payment is being released.");
+}
+
+export const statutoryNote = (t: T = plain) =>
+  t("Indian law (MSMED Act s.15) expects micro and small suppliers to be paid within {days} days, or {agreed} with a written agreement. This promise is much shorter. Information, not legal advice.", {
+    days: STATUTORY_DAYS.noAgreement,
+    agreed: STATUTORY_DAYS.withAgreement,
+  });
+
 /** The one-line "what happens next", from the vendor's point of view. */
-export function vendorNext(o: Order, now: number): string {
+export function vendorNext(o: Order, now: number, t: T = plain): string {
   switch (o.status) {
     case "PENDING":
       return `The buyer's money is locked in escrow. Accept to start, or decline and it goes back. Answer within ${timeLeft((o.acceptBy ?? now) - now)}.`;
     case "ACCEPTED":
       return `Do the work and deliver it within ${timeLeft((o.deliverBy ?? now) - now)}.`;
     case "SUBMITTED":
-      return "Delivered. The owner will release your payment or send it back with a reason.";
+      return `${t("Delivered.")} ${promiseLine(o, now, "vendor", t)}`;
     case "REJECTED":
       return `The owner sent it back: "${o.reason ?? ""}". You can fix it and deliver once more within ${timeLeft((o.deliverBy ?? now) - now)}.`;
     case "DISPUTED":
@@ -72,7 +107,7 @@ export function vendorNext(o: Order, now: number): string {
     case "SPLIT_SETTLED":
       return `Settled in Negotiation Court: ${amountText(o.dispute?.vendorPayout ?? 0)} paid to you (${Math.round((o.dispute?.vendorBps ?? 0) / 100)}% split).`;
     case "RELEASED":
-      return `Paid. ${amountText(o.amount)} is yours.`;
+      return o.autoReleased ? t("Paid automatically. The review time ended with no objection, so {amount} is yours.", { amount: amountText(o.amount) }) : `Paid. ${amountText(o.amount)} is yours.`;
     case "DECLINED":
       return `Declined${o.reason ? `: ${o.reason}` : ""}. The buyer was refunded.`;
     case "CANCELLED":

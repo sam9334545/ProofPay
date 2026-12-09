@@ -63,10 +63,10 @@ export function VerifyProofs({ orderId, anchors, capsule, guardian, liveHead, li
             </p>
             <dl className="mt-3 grid gap-x-8 gap-y-1 font-mono text-[0.72rem] text-ink-soft sm:grid-cols-2">
               <div><dt>Category</dt><dd className="text-ink">{capsule.typedData.message.category}</dd></div>
-              <div><dt>Budget (DemoUSD)</dt><dd className="text-ink">{(Number(budgetEdit ? Number(capsule.typedData.message.budgetCents) * 10 : Number(capsule.typedData.message.budgetCents)) / 100).toLocaleString("en-US")}</dd></div>
+              <div><dt>Budget (DemoINR)</dt><dd className="text-ink">{(Number(budgetEdit ? Number(capsule.typedData.message.budgetCents) * 10 : Number(capsule.typedData.message.budgetCents)) / 100).toLocaleString("en-US")}</dd></div>
               <div><dt>Valid until</dt><dd className="text-ink">{new Date(Number(capsule.typedData.message.expiresAt) * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC</dd></div>
               {"perTxCapCents" in capsule.typedData.message && Number(capsule.typedData.message.perTxCapCents) > 0 && (
-                <div><dt>Per-purchase cap</dt><dd className="text-ink">{(Number(capsule.typedData.message.perTxCapCents) / 100).toLocaleString("en-US")} DemoUSD</dd></div>
+                <div><dt>Per-purchase cap</dt><dd className="text-ink">{(Number(capsule.typedData.message.perTxCapCents) / 100).toLocaleString("en-US")} DemoINR</dd></div>
               )}
               {"agentWallet" in capsule.typedData.message && (
                 <div><dt>Agent wallet</dt><dd className="text-ink">{short(String(capsule.typedData.message.agentWallet))}</dd></div>

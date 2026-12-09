@@ -4,7 +4,11 @@
  * everything money-related is decided here.
  */
 
-export const CURRENCY = "DemoUSD";
+/**
+ * Display name of the simulated money. 1 DemoINR = one simulated rupee; it has no real value. The on-chain test token that
+ * backs it is still called DemoUSD in the contracts, so its address and ABI keep that name.
+ */
+export const CURRENCY = "DemoINR";
 export const MAX_BUDGET = 1_000_000;
 export const MAX_AGENTS = 12;
 
@@ -200,7 +204,10 @@ export const depthOf = (agents: Agent[], id: string | null): number => {
   return cur ? d : 0;
 };
 
-export const money = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+/** Indian digit grouping: 1,40,000 and 12,50,000 (lakh and crore), not 140,000. */
+export const money = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+/** The same amount with the rupee sign, for places that have no room for the DemoINR name. */
+export const inr = (n: number) => `₹${money(n)}`;
 
 export const isSigned = (a: Agent) => !!a.capsule;
 export const isExpired = (a: Agent, now = Date.now()) => a.expiresAt <= now;

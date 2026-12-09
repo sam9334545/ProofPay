@@ -102,11 +102,11 @@ export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgen
   const step7Done = !!legitOrder && (legitOrder.anchors?.length ?? 0) > 0 && !!legitOrder.shareToken;
 
   const steps = [
-    { n: 1, title: "Setup & sign Agent A ($5,000 DemoUSD)", done: step1Done },
-    { n: 2, title: "Delegate & sign Helper B ($1,500 DemoUSD)", done: step2Done },
-    { n: 3, title: "Helper B attempts StreamFlix ($1,500) → BLOCKED", done: step3Done },
+    { n: 1, title: "Setup & sign Agent A (₹5,000 DemoINR)", done: step1Done },
+    { n: 2, title: "Delegate & sign Helper B (₹1,500 DemoINR)", done: step2Done },
+    { n: 3, title: "Helper B attempts StreamFlix (₹1,500) → BLOCKED", done: step3Done },
     { n: 4, title: "Owner revokes Helper B (cascading)", done: step4Done },
-    { n: 5, title: "Agent A proposes CleanCo ($1,400) & owner funds", done: step5Done },
+    { n: 5, title: "Agent A proposes CleanCo (₹1,400) & owner funds", done: step5Done },
     { n: 6, title: "CleanCo delivers CSV & owner releases payout", done: step6Done },
     { n: 7, title: "Anchor proof & generate public verify link", done: step7Done },
   ];
@@ -174,7 +174,7 @@ export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgen
               <div className="flex gap-2">
                 {!helperB ? (
                   <button type="button" disabled={busy} onClick={() => void call("create_helper", { parentId: agentA!.id })} className="border-2 border-ink bg-ink px-3 py-1.5 text-xs font-medium text-paper hover:bg-authority disabled:opacity-50">
-                    Create Helper B ($1,500)
+                    Create Helper B (₹1,500)
                   </button>
                 ) : (
                   <button type="button" onClick={() => onSignAgent(helperB)} className="border-2 border-ink bg-verified px-3 py-1.5 text-xs font-medium text-paper">
@@ -215,7 +215,7 @@ export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgen
                   onClick={() => void call("propose_legit", { agentId: agentA.id, serviceId: cleanSvc.id })}
                   className="border-2 border-ink bg-ink px-3 py-1.5 text-xs font-medium text-paper"
                 >
-                  Agent A proposes CleanCo ($1,400)
+                  Agent A proposes CleanCo (₹1,400)
                 </button>
               ) : (
                 <button type="button" onClick={() => onOpenOrder(legitOrder.id)} className="border-2 border-ink bg-verified px-3 py-1.5 text-xs font-medium text-paper">

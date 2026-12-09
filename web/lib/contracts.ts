@@ -36,7 +36,7 @@ export const taskHashOf = (task: string): Hex => keccak256(stringToHex(task));
 
 const formatCents = (v: unknown) => {
   const n = Number(v ?? 0) / 100;
-  return Number.isFinite(n) ? `${n.toLocaleString("en-US", { maximumFractionDigits: 2 })} DemoUSD` : String(v);
+  return Number.isFinite(n) ? `${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })} DemoINR` : String(v);
 };
 
 /** Maps raw EVM custom-error hex or viem error into a plain-English ProofPay reason. */
@@ -141,7 +141,7 @@ export function explainError(name: string, args: readonly unknown[]): string {
     case "GuardianNonceUsed":
       return `On-chain revert (${name}): replay detected — nonce was already used.`;
     case "FaucetCooldown":
-      return "On-chain revert (FaucetCooldown): DemoUSD faucet can only be claimed once every 24 hours.";
+      return "On-chain revert (FaucetCooldown): DemoINR faucet can only be claimed once every 24 hours.";
     case "WrongState":
       return "On-chain revert (WrongState): escrow order is not in the required state for this action.";
     case "NotOrderOwner":
