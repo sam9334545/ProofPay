@@ -28,7 +28,7 @@ async function viaOpenAI(audio: Blob): Promise<string | null> {
     form.append("file", audio, "speech.wav");
     form.append("model", models.stt);
     form.append("language", "en");
-    form.append("prompt", "Short commands about creating agents, budgets in DemoUSD, helper agents, categories like data processing.");
+    form.append("prompt", "Short commands about creating agents, budgets in rupees (DemoINR), helper agents, categories like data processing.");
     const r = await fetch("https://api.openai.com/v1/audio/transcriptions", { method: "POST", headers: openaiHeaders(), body: form });
     if (!r.ok) return null;
     return ((await r.json()) as { text?: string }).text ?? "";

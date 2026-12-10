@@ -16,7 +16,7 @@ export type AgentNode = {
   h: number;
   parent: string | null;
   agent: Agent;
-  state: "live" | "revoked" | "expired" | "unsigned";
+  state: "live" | "suspended" | "revoked" | "expired" | "unsigned";
   given: number;
   spent: number;
   free: number;
@@ -36,7 +36,13 @@ const GAP_Y = 52;
 export const MAX_ORDERS_SHOWN = 4;
 
 const orderState = (status: string): OrderNode["state"] =>
-  status === "RELEASED" ? "paid" : status === "BLOCKED" ? "blocked" : ["PROPOSED", "PENDING", "ACCEPTED", "SUBMITTED", "REJECTED"].includes(status) ? "progress" : "closed";
+  status === "RELEASED" || status === "SPLIT_SETTLED"
+    ? "paid"
+    : status === "BLOCKED"
+      ? "blocked"
+      : ["PROPOSED", "PENDING", "ACCEPTED", "SUBMITTED", "REJECTED", "DISPUTED"].includes(status)
+        ? "progress"
+        : "closed";
 
 export function layoutLineage(agents: Agent[], orders: OrderLite[], now: number): Layout {
   const nodes: LNode[] = [];
@@ -72,7 +78,16 @@ export function layoutLineage(agents: Agent[], orders: OrderLite[], now: number)
     const w = cache.get(a.id)!;
     const given = allocated(agents, a.id);
     const spent = a.spent ?? 0;
-    const state: AgentNode["state"] = a.status === "revoked" ? "revoked" : isExpired(a, now) ? "expired" : a.capsule ? "live" : "unsigned";
+    const state: AgentNode["state"] =
+      a.status === "revoked"
+        ? "revoked"
+        : a.status === "suspended"
+          ? "suspended"
+          : isExpired(a, now)
+            ? "expired"
+            : a.capsule
+              ? "live"
+              : "unsigned";
     nodes.push({ kind: "agent", id: a.id, x: left + w / 2 - AGENT_W / 2, y: depth * (AGENT_H + GAP_Y), w: AGENT_W, h: AGENT_H, parent: parentId, agent: a, state, given, spent, free: Math.max(0, a.budget - given - spent) });
     if (parentId) edges.push({ from: parentId, to: a.id, dashed: false, tone: a.status === "revoked" ? "revoked" : "ok" });
     let x = left;

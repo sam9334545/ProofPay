@@ -13,8 +13,10 @@ import { MarketPanel } from "@/components/vendor/market-panel";
 import { OrderCard } from "@/components/vendor/order-card";
 import { ServicesPanel } from "@/components/vendor/services-panel";
 import { CATEGORIES, categoryLabel, type Category } from "@/lib/agents";
+import { useT, LangToggle } from "@/lib/i18n";
 import { api, amountText, timeLeft } from "@/lib/market-client";
 import type { Account, Order, Service } from "@/lib/market";
+import type { DatasetShare } from "@/lib/market-store";
 
 type Stats = {
   locked: number;
@@ -42,16 +44,18 @@ type TabId = (typeof TABS)[number]["id"];
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 function Stat({ label, value, sub, tone = "text-ink" }: { label: string; value: string; sub?: string; tone?: string }) {
+  const t = useT();
   return (
     <div className="border-2 border-ink bg-paper-raised px-4 py-3">
-      <p className="font-mono text-[0.68rem] text-ink-soft uppercase">{label}</p>
+      <p className="font-mono text-[0.68rem] text-ink-soft uppercase">{t(label)}</p>
       <p className={`mt-1 font-display text-2xl font-semibold tracking-[-0.03em] ${tone}`}>{value}</p>
-      {sub && <p className="font-mono text-[0.68rem] text-ink-soft">{sub}</p>}
+      {sub && <p className="font-mono text-[0.68rem] text-ink-soft">{t(sub)}</p>}
     </div>
   );
 }
 
 export function VendorDashboard() {
+  const t = useT();
   const router = useRouter();
   const [account, setAccount] = useState<Account | null>(null);
   const [address, setAddress] = useState("");
@@ -64,13 +68,15 @@ export function VendorDashboard() {
   const [toast, setToast] = useState("");
   const [tick, setTick] = useState(0);
   const [marketQuery, setMarketQuery] = useState("");
+  const [datasets, setDatasets] = useState<DatasetShare[]>([]);
   const seen = useRef<Set<string> | null>(null);
 
   const refresh = useCallback(async () => {
-    const [o, s, st] = await Promise.all([
+    const [o, s, st, ds] = await Promise.all([
       api<{ orders: Order[] }>("/api/market/orders"),
       api<{ services: Service[] }>("/api/market/services?mine=1"),
       api<Stats>("/api/market/stats"),
+      api<{ datasets: DatasetShare[] }>("/api/market/datasets"),
     ]);
     setNow(Date.now());
     setTick((t) => t + 1);
@@ -85,6 +91,7 @@ export function VendorDashboard() {
     }
     if (s.ok) setServices(s.data.services);
     if (st.ok) setStats(st.data);
+    if (ds.ok) setDatasets(ds.data.datasets);
   }, []);
 
   useEffect(() => {
@@ -137,13 +144,14 @@ export function VendorDashboard() {
             ProofPay
           </Link>
           <Link href="/" className="text-sm text-ink-soft underline">
-            ← Back to site
+            ← {t("Back to site")}
           </Link>
         </div>
         <div className="flex flex-wrap items-center gap-3 font-mono text-[0.7rem] text-ink-soft">
-          <span className="border border-verified px-2.5 py-1 text-verified">VENDOR</span>
+          <span className="border border-verified px-2.5 py-1 text-verified">{t("VENDOR")}</span>
+          <LangToggle />
           <RoleSwitch role="vendor" />
-          <span className="border border-line px-2.5 py-1">TESTNET · DemoUSD has no value</span>
+          <span className="border border-line px-2.5 py-1">{t("TESTNET · DemoINR has no value")}</span>
           <span className="border border-line px-2.5 py-1 text-ink">{short(address)}</span>
           <ProfileMenu role="vendor" />
         </div>
@@ -182,18 +190,18 @@ export function VendorDashboard() {
         <NegotiationInbox />
 
         <div role="tablist" aria-label="Your work" className="flex flex-wrap gap-2 border-b-2 border-ink pb-3">
-          {TABS.map((t) => {
-            const n = t.id === "services" ? services.length : t.id === "activity" || t.id === "insights" || t.id === "market" ? null : inTab(t.id).length;
+          {TABS.map((tb) => {
+            const n = tb.id === "services" ? services.length : tb.id === "activity" || tb.id === "insights" || tb.id === "market" ? null : inTab(tb.id).length;
             return (
               <button
-                key={t.id}
+                key={tb.id}
                 type="button"
                 role="tab"
-                aria-selected={tab === t.id}
-                onClick={() => setTab(t.id)}
-                className={`border-2 border-ink px-4 py-2 text-sm font-medium ${tab === t.id ? "bg-ink text-paper" : "bg-paper-raised text-ink hover:bg-paper"}`}
+                aria-selected={tab === tb.id}
+                onClick={() => setTab(tb.id)}
+                className={`border-2 border-ink px-4 py-2 text-sm font-medium ${tab === tb.id ? "bg-ink text-paper" : "bg-paper-raised text-ink hover:bg-paper"}`}
               >
-                {t.label} {n !== null && <span className="ml-1 font-mono text-xs opacity-70">{n}</span>}
+                {t(tb.label)} {n !== null && <span className="ml-1 font-mono text-xs opacity-70">{n}</span>}
               </button>
             );
           })}
@@ -259,6 +267,20 @@ export function VendorDashboard() {
               </button>
             </div>
             <ActivityFeed role="vendor" now={now} limit={5} refreshKey={tick} onOpen={(id) => { setTab("all"); setOpen(id); }} />
+          </section>
+        )}
+
+        {datasets.length > 0 && (
+          <section aria-label="Authorized datasets" className="border-2 border-ink bg-paper-raised p-4">
+            <h2 className="font-mono text-[0.7rem] text-ink-soft uppercase">Authorized dataset shares from buyers</h2>
+            <ul className="mt-2 space-y-2 text-sm">
+              {datasets.map((d) => (
+                <li key={d.id} className="border border-line bg-paper p-3">
+                  <p className="font-medium text-ink">{d.title}</p>
+                  <p className="text-xs text-ink-soft">Permitted fields: {d.fieldsAllowed.join(", ")} · SHA-256 #{d.sha256.slice(0, 12)}…</p>
+                </li>
+              ))}
+            </ul>
           </section>
         )}
 

@@ -19,11 +19,14 @@ class C:
         sig=_node("message",s.pk,d["message"])
         return s.req("POST","/api/auth/verify",{"signature":sig,"role":role})
     def sign(s,agent_id):
-        """Ask for the typed data, sign it with this wallet, send it back. Returns the HTTP status."""
+        """Ask for the typed data (and registration typed data), sign with this wallet, send back."""
         st,d=s.req("GET",f"/api/market/agents/{agent_id}/sign")
         if st!=200: return st
         sig=_node("typed",s.pk,json.dumps(d["typedData"]))
-        return s.req("POST",f"/api/market/agents/{agent_id}/sign",{"signature":sig})[0]
+        reg_sig=_node("typed",s.pk,json.dumps(d["registration"]["typedData"])) if d.get("registration") else None
+        payload={"signature":sig}
+        if reg_sig: payload["registrationSignature"]=reg_sig
+        return s.req("POST",f"/api/market/agents/{agent_id}/sign",payload)[0]
     def req(s,m,p,b=None):
         d=json.dumps(b).encode() if b is not None else None
         h={"content-type":"application/json"} if d else {}

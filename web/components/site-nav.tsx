@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { GetStartedLink } from "@/components/get-started-link";
 import { DiveLink } from "@/components/dive/dive-link";
+import { LangToggle, useT } from "@/lib/i18n";
 
 const LINKS = [
   { label: "Problem", to: "problem" },
@@ -15,6 +16,7 @@ const LINKS = [
 ];
 
 export function SiteNav() {
+  const t = useT();
   const [solid, setSolid] = useState(false);
   const [open, setOpen] = useState(false);
   const [signedIn, setSignedIn] = useState<"owner" | "vendor" | null>(null);
@@ -62,6 +64,7 @@ export function SiteNav() {
         </ul>
 
         <div className="flex items-center gap-3 whitespace-nowrap">
+          <LangToggle className="hidden sm:inline-flex" />
           <span className="hidden border border-line px-2.5 py-1 font-mono text-[0.7rem] text-ink-soft sm:inline-block">
             Testnet
           </span>
@@ -70,11 +73,11 @@ export function SiteNav() {
               href={signedIn === "vendor" ? "/vendor" : "/dashboard"}
               className="bg-ink px-5 py-2.5 text-sm font-medium text-paper transition-colors hover:bg-authority focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
             >
-              {signedIn === "vendor" ? "Vendor dashboard" : "Owner dashboard"}
+              {signedIn === "vendor" ? t("Vendor dashboard") : t("Owner dashboard")}
             </Link>
           ) : (
             <GetStartedLink className="border-2 border-ink bg-ink px-6 py-2.5 text-sm font-semibold text-paper shadow-[4px_4px_0_0_var(--verified)] transition-all hover:-translate-x-px hover:-translate-y-px hover:bg-verified hover:shadow-[5px_5px_0_0_var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-verified">
-              Get started
+              {t("Get started")}
             </GetStartedLink>
           )}
           <button

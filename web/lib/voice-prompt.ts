@@ -11,6 +11,8 @@ Rules:
 - category must be one of: ${CATEGORIES.map((c) => c.id).join(", ")}, or null if unclear.
 - parent_name like "Agent A" only if the owner named one, else null.
 - ttl_hours: 1, 24 or 168 only if they said how long, else null.
+- mode: "autonomous" (act within signed limits) or "ask_owner" (ask owner before each purchase) if stated, else null.
+- priority: "speed", "price", or "quality" if stated, else null.
 - reply: one friendly sentence under 25 words. Never state money amounts in reply; the app says those itself.
 - You never approve or move money.`;
 
@@ -20,7 +22,7 @@ export const schema = {
   schema: {
     type: "object",
     additionalProperties: false,
-    required: ["intent", "reply", "task", "category", "budget", "parent_name", "ttl_hours"],
+    required: ["intent", "reply", "task", "category", "budget", "parent_name", "ttl_hours", "mode", "priority"],
     properties: {
       intent: { type: "string", enum: INTENTS },
       reply: { type: "string" },
@@ -29,6 +31,8 @@ export const schema = {
       budget: { type: ["number", "null"] },
       parent_name: { type: ["string", "null"] },
       ttl_hours: { type: ["integer", "null"] },
+      mode: { type: ["string", "null"], enum: ["autonomous", "ask_owner", null] },
+      priority: { type: ["string", "null"], enum: ["speed", "price", "quality", null] },
     },
   },
 };

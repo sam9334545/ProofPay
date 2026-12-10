@@ -6,11 +6,24 @@ import {
   allocated,
   categoryLabel,
   childrenOf,
+  depthOf,
   isExpired,
   money,
   remaining,
   type Agent,
 } from "@/lib/agents";
+import { isLegacyCapsule, capsuleToW3CVC } from "@/lib/capsule";
+
+function downloadVc(agent: Agent) {
+  if (!agent.capsule) return;
+  const vc = capsuleToW3CVC(agent.capsule);
+  const url = URL.createObjectURL(new Blob([JSON.stringify(vc, null, 2)], { type: "application/ld+json" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${agent.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.vc.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 function timeLeft(ms: number) {
   if (ms <= 0) return "Expired";
@@ -24,9 +37,11 @@ function Pill({ agent, now }: { agent: Agent; now: number }) {
   const [label, cls] =
     agent.status === "revoked"
       ? ["Revoked", "border-blocked text-blocked"]
-      : isExpired(agent, now)
-        ? ["Expired", "border-review text-review"]
-        : ["Active", "border-verified text-verified"];
+      : agent.status === "suspended"
+        ? ["Suspended", "border-review text-review"]
+        : isExpired(agent, now)
+          ? ["Expired", "border-review text-review"]
+          : ["Active", "border-verified text-verified"];
   return <span className={`border px-2 py-0.5 font-mono text-[0.68rem] uppercase ${cls}`}>{label}</span>;
 }
 
@@ -37,6 +52,8 @@ function Node({
   onHelper,
   onRevoke,
   onSign,
+  onSuspend,
+  onResume,
 }: {
   agent: Agent;
   agents: Agent[];
@@ -44,31 +61,52 @@ function Node({
   onHelper: (id: string) => void;
   onRevoke: (id: string) => void;
   onSign: (id: string) => void;
+  onSuspend?: (id: string) => void;
+  onResume?: (id: string) => void;
 }) {
   const [sure, setSure] = useState(false);
   const live = agent.status === "active" && !isExpired(agent, now);
+  const paused = agent.status === "suspended" && !isExpired(agent, now);
   const given = allocated(agents, agent.id);
   const free = remaining(agents, agent);
   const pct = Math.min(100, (given / agent.budget) * 100);
   const kids = childrenOf(agents, agent.id);
+  const depth = depthOf(agents, agent.id);
+  const legacy = isLegacyCapsule(agent.capsule);
 
   return (
     <li>
-      <div className={`sketch-card sketch-card-sm bg-paper-raised p-4 sm:p-5 ${live ? "" : "opacity-60"}`}>
+      <div className={`sketch-card sketch-card-sm bg-paper-raised p-4 sm:p-5 transition-opacity duration-300 ${live ? "" : "opacity-60"}`}>
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="font-display text-lg font-semibold tracking-[-0.02em] text-ink">{agent.name}</h3>
           <Pill agent={agent} now={now} />
           {live && (
-            <span className={`border px-2 py-0.5 font-mono text-[0.68rem] uppercase ${agent.capsule ? "border-verified text-verified" : "border-review text-review"}`} title={agent.capsule ? `Signed by ${agent.capsule.signer}` : "The owner has not signed this agent's limits"}>
-              {agent.capsule ? "Signed ✓" : "Needs signature"}
+            <span className={`border px-2 py-0.5 font-mono text-[0.68rem] uppercase ${!agent.capsule ? "border-review text-review" : legacy ? "border-review text-review" : "border-verified text-verified"}`} title={agent.capsule ? `Signed by ${agent.capsule.signer}` : "The owner has not signed this agent's limits"}>
+              {!agent.capsule ? "Needs signature" : legacy ? "Legacy v1 · Re-sign v2" : "Signed v2 ✓"}
             </span>
           )}
+          {agent.agentRegistration && (
+            <span className="border border-verified px-2 py-0.5 font-mono text-[0.68rem] text-verified uppercase" title={`Agent wallet ${agent.agentWallet}`}>
+              Wallet ID ✓
+            </span>
+          )}
+          {agent.onChainMission?.status === "REGISTERED" && (
+            <span className="border border-ink bg-[#e3f4ec] px-2 py-0.5 font-mono text-[0.68rem] text-ink uppercase">
+              On-Chain ✓
+            </span>
+          )}
+          <span className="border border-line px-2 py-0.5 font-mono text-[0.68rem] text-ink-soft uppercase">
+            {agent.mode === "ask_owner" ? "Ask owner" : "Autonomous"}
+          </span>
           <span className="font-mono text-[0.68rem] text-ink-soft uppercase">
-            {agent.parentId ? "Helper" : "Main"} · {agent.via === "voice" ? "Voice" : "Manual"}
+            {agent.parentId ? `Helper (D${depth})` : "Main (D0)"} · {agent.via === "voice" ? "Voice" : "Manual"}
           </span>
         </div>
         <p className="mt-2 text-sm text-ink">{agent.task}</p>
-        <p className="mt-1 font-mono text-[0.72rem] text-ink-soft">{categoryLabel(agent.category)}</p>
+        <p className="mt-1 font-mono text-[0.72rem] text-ink-soft">
+          {categoryLabel(agent.category)}
+          {agent.agentWallet ? ` · wallet ${agent.agentWallet.slice(0, 8)}…${agent.agentWallet.slice(-4)}` : ""}
+        </p>
 
         <div className="mt-4" aria-label={`${money(given)} of ${money(agent.budget)} given to helpers`}>
           <div className="h-2.5 w-full border-2 border-ink bg-paper">
@@ -86,22 +124,52 @@ function Node({
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <span className="font-mono text-[0.72rem] text-ink-soft">
-            {agent.status === "revoked" ? "Stopped by you" : timeLeft(agent.expiresAt - now)}
+            {agent.status === "revoked" ? "Stopped by you" : paused ? "Paused (temporary freeze)" : timeLeft(agent.expiresAt - now)}
           </span>
-          {live && (
+          {(live || paused) && (
             <div className="ml-auto flex flex-wrap gap-2">
-              {!agent.capsule && (
-                <button type="button" onClick={() => onSign(agent.id)} className="border-2 border-ink bg-verified px-3 py-1.5 text-xs font-medium text-paper hover:brightness-95">
-                  Sign limits
+              {agent.capsule && (
+                <button
+                  type="button"
+                  onClick={() => downloadVc(agent)}
+                  className="border border-line-strong bg-paper px-2.5 py-1.5 font-mono text-[0.68rem] text-ink-soft hover:border-ink hover:text-ink"
+                  title="Download W3C Verifiable Credential 2.0 JSON (did:pkh)"
+                >
+                  Export W3C VC
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => onHelper(agent.id)}
-                className="border-2 border-ink bg-paper-raised px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-ink hover:text-paper"
-              >
-                + Add helper
-              </button>
+              {live && (!agent.capsule || legacy) && (
+                <button type="button" onClick={() => onSign(agent.id)} className="border-2 border-ink bg-verified px-3 py-1.5 text-xs font-medium text-paper hover:brightness-95">
+                  {legacy ? "Re-sign v2" : "Sign limits"}
+                </button>
+              )}
+              {live && (
+                <button
+                  type="button"
+                  onClick={() => onHelper(agent.id)}
+                  className="border-2 border-ink bg-paper-raised px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-ink hover:text-paper"
+                >
+                  + Add helper
+                </button>
+              )}
+              {live && onSuspend && (
+                <button
+                  type="button"
+                  onClick={() => onSuspend(agent.id)}
+                  className="border-2 border-review bg-paper-raised px-3 py-1.5 text-xs font-medium text-review hover:bg-paper"
+                >
+                  Pause
+                </button>
+              )}
+              {paused && onResume && (
+                <button
+                  type="button"
+                  onClick={() => onResume(agent.id)}
+                  className="border-2 border-verified bg-verified px-3 py-1.5 text-xs font-medium text-paper hover:brightness-95"
+                >
+                  Resume
+                </button>
+              )}
               {sure ? (
                 <button
                   type="button"
@@ -132,7 +200,7 @@ function Node({
       {kids.length > 0 && (
         <ul className="mt-4 ml-5 space-y-4 border-l-[3px] border-ink pl-5 sm:ml-7 sm:pl-6">
           {kids.map((k) => (
-            <Node key={k.id} agent={k} agents={agents} now={now} onHelper={onHelper} onRevoke={onRevoke} onSign={onSign} />
+            <Node key={k.id} agent={k} agents={agents} now={now} onHelper={onHelper} onRevoke={onRevoke} onSign={onSign} onSuspend={onSuspend} onResume={onResume} />
           ))}
         </ul>
       )}
@@ -146,18 +214,22 @@ export function AgentTree({
   onHelper,
   onRevoke,
   onSign,
+  onSuspend,
+  onResume,
 }: {
   agents: Agent[];
   now: number;
   onHelper: (id: string) => void;
   onRevoke: (id: string) => void;
   onSign: (id: string) => void;
+  onSuspend?: (id: string) => void;
+  onResume?: (id: string) => void;
 }) {
   const roots = agents.filter((a) => !a.parentId);
   return (
     <ul className="space-y-5">
       {roots.map((a) => (
-        <Node key={a.id} agent={a} agents={agents} now={now} onHelper={onHelper} onRevoke={onRevoke} onSign={onSign} />
+        <Node key={a.id} agent={a} agents={agents} now={now} onHelper={onHelper} onRevoke={onRevoke} onSign={onSign} onSuspend={onSuspend} onResume={onResume} />
       ))}
     </ul>
   );

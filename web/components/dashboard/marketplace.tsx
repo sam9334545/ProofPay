@@ -129,6 +129,19 @@ function BuyFlow({ service, agents, onClose, onSent, onOrder }: { service: Servi
           ))}
         </ul>
         {!blocked && order.verdict.decision === "REVIEW" && <p className="mt-3 border-2 border-review px-3 py-2 text-sm text-ink">{order.verdict.reasons.join(" ")}</p>}
+        {order.verdict.aiAdvisory && (
+          <p className="mt-3 border-2 border-line bg-paper px-3 py-2 text-xs text-ink">
+            <span className="mr-2 border border-ink px-1.5 py-0.5 font-mono text-[0.65rem] uppercase">
+              AI Advisory · {order.verdict.aiAdvisory.drift} ({order.verdict.aiAdvisory.source})
+            </span>
+            {order.verdict.aiAdvisory.why} <span className="text-ink-soft">(AI advises; code decides.)</span>
+          </p>
+        )}
+        {order.intent && (
+          <p className="mt-2 font-mono text-[0.68rem] text-ink-soft">
+            Signed PurchaseIntent ({order.intent.agentWallet.slice(0, 10)}…) · Guardian Attestation ✓
+          </p>
+        )}
         {order.verdict.advisories?.map((t) => (
           <p key={t} className="mt-3 border-2 border-review px-3 py-2 text-sm text-ink">
             <span className="font-mono text-[0.7rem] uppercase">Heads up · </span>

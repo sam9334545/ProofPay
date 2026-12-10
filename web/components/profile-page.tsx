@@ -1,5 +1,6 @@
 "use client";
 
+import { checkGstin, gstinMessage } from "@/lib/gstin";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
@@ -31,6 +32,7 @@ export function ProfilePage() {
   const [org, setOrg] = useState("");
   const [contact, setContact] = useState("");
   const [gst, setGst] = useState("");
+  const gstCheck = checkGstin(gst);
   const [category, setCategory] = useState<Category>("GENERAL");
   const [saved, setSaved] = useState("");
   const [error, setError] = useState("");
@@ -121,7 +123,7 @@ export function ProfilePage() {
           ← Back to {role === "vendor" ? "vendor desk" : "dashboard"}
         </Link>
         <div className="flex items-center gap-3">
-          <span className="border border-line px-2.5 py-1 font-mono text-[0.7rem] text-ink-soft">TESTNET · DemoUSD has no value</span>
+          <span className="border border-line px-2.5 py-1 font-mono text-[0.7rem] text-ink-soft">TESTNET · DemoINR has no value</span>
           <ProfileMenu role={role} />
         </div>
       </header>
@@ -162,9 +164,15 @@ export function ProfilePage() {
               </label>
             )}
             <label className="mt-4 block text-sm font-medium text-ink">
-              GST number <span className="font-normal text-ink-soft">(optional, not checked in this demo)</span>
-              <input className={`${field} font-mono uppercase`} value={gst} onChange={(e) => setGst(e.target.value)} maxLength={15} autoComplete="off" />
+              GST number (GSTIN) <span className="font-normal text-ink-soft">(optional, used on your invoices)</span>
+              <input className={`${field} font-mono uppercase`} value={gst} onChange={(e) => setGst(e.target.value)} maxLength={15} autoComplete="off" placeholder="27ABCDE1234F1Z5" aria-describedby="gst-check" />
             </label>
+            {gst.trim() && (
+              <p id="gst-check" role="status" className={`mt-1 text-xs ${gstCheck.valid ? "text-verified" : "text-review"}`}>
+                {gstCheck.valid ? "✓ " : "⚠ "}
+                {gstinMessage(gstCheck)}
+              </p>
+            )}
             {error && <p role="alert" className="mt-3 text-sm text-blocked">{error}</p>}
             {saved && <p role="status" className="mt-3 text-sm text-verified">{saved}</p>}
             <button type="submit" disabled={busy || !org.trim() || !contact.trim()} className="mt-5 border-2 border-ink bg-ink px-5 py-2.5 text-sm font-medium text-paper hover:bg-authority disabled:opacity-40">

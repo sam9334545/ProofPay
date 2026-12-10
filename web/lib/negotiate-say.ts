@@ -5,8 +5,8 @@ import { models, openaiHeaders } from "@/lib/voice-server";
 export function plainLines(n: Negotiation): string[][] {
   return n.threads.map((t) =>
     t.rounds.map((r) => {
-      if (r.from === "buyer") return `${n.agentName}: I can do ${r.price} DemoUSD.`;
-      return r.note === "Accepted." || r.note === "Approved by the vendor." ? `${t.vendorName}: Deal at ${r.price} DemoUSD.` : `${t.vendorName}: How about ${r.price} DemoUSD?`;
+      if (r.from === "buyer") return `${n.agentName}: I can do ${r.price} DemoINR.`;
+      return r.note === "Accepted." || r.note === "Approved by the vendor." ? `${t.vendorName}: Deal at ${r.price} DemoINR.` : `${t.vendorName}: How about ${r.price} DemoINR?`;
     })
   );
 }
@@ -31,7 +31,7 @@ export async function narrate(n: Negotiation, signal?: AbortSignal): Promise<str
         max_tokens: 900,
         response_format: { type: "json_object" },
         messages: [
-          { role: "system", content: 'You write one short, polite, natural sentence for each message in a price negotiation between a buyer\'s agent and vendors. Message i is spoken by "who" and offers or accepts exactly its "price" in DemoUSD. Write the price once, exactly as given, and mention no other number. Never mention budgets, limits or floors. Reply as JSON: {"lines": ["...", ...]} with exactly one line per message, in order.' },
+          { role: "system", content: 'You write one short, polite, natural sentence for each message in a price negotiation between a buyer\'s agent and vendors. Message i is spoken by "who" and offers or accepts exactly its "price" in DemoINR. Write the price once, exactly as given, and mention no other number. Never mention budgets, limits or floors. Reply as JSON: {"lines": ["...", ...]} with exactly one line per message, in order.' },
           { role: "user", content: JSON.stringify(flat.map((m, i) => ({ i, who: m.who, price: m.price, accepting: m.accepted }))) },
         ],
       }),

@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { readSession, type Role, type Session } from "@/lib/auth";
 import { withDb, type Db } from "@/lib/market-store";
 import { advance, ensureLedger, getAccount, purgeMock, type Res } from "@/lib/market-ops";
-import { allow } from "@/lib/rate-limit";
+import { allowDb } from "@/lib/rate-limit";
 import type { Account, Order } from "@/lib/market";
 
 /** Shared guard for every marketplace route: signed-in, right role, not flooding. */
@@ -10,7 +10,7 @@ export async function authed(req: NextRequest, role?: Role): Promise<Session | N
   const session = await readSession(req);
   if (!session) return NextResponse.json({ error: "Please log in first." }, { status: 401 });
   if (role && session.role !== role) return NextResponse.json({ error: `This page is for ${role}s.` }, { status: 403 });
-  if (!allow(`mkt:${session.address}:${session.role}`, 240, 60_000)) {
+  if (!(await allowDb(`mkt:${session.address}:${session.role}`, 240, 60_000))) {
     return NextResponse.json({ error: "Too many requests. Slow down for a moment." }, { status: 429 });
   }
   return session;
@@ -31,7 +31,7 @@ export async function readJson(req: NextRequest, maxChars = 450_000): Promise<Re
 export function run<T>(write: boolean, fn: (db: Db, now: number) => T): Promise<T> {
   return withDb((db, touch) => {
     const now = Date.now();
-    if (purgeMock(db, now)) touch();
+    if (process.env.DEMO_MODE !== "1" && purgeMock(db, now)) touch();
     if (ensureLedger(db)) touch();
     if (advance(db, now)) touch();
     const out = fn(db, now);

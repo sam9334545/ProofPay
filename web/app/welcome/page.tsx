@@ -24,7 +24,7 @@ export default function Welcome() {
           </Link>
         </div>
         <span className="border border-line px-2.5 py-1 font-mono text-[0.7rem] text-ink-soft">
-          TESTNET · Base Sepolia · DemoUSD has no value
+          TESTNET · Base Sepolia · DemoINR (simulated rupees) has no value
         </span>
       </header>
       <main className="welcome-rise flex min-h-[calc(100svh-5rem)] items-center justify-center px-6 pb-16 lg:justify-start lg:pl-[6vw]">

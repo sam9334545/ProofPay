@@ -4,7 +4,11 @@
  * everything money-related is decided here.
  */
 
-export const CURRENCY = "DemoUSD";
+/**
+ * Display name of the simulated money. 1 DemoINR = one simulated rupee; it has no real value. The on-chain test token that
+ * backs it is still called DemoUSD in the contracts, so its address and ABI keep that name.
+ */
+export const CURRENCY = "DemoINR";
 export const MAX_BUDGET = 1_000_000;
 export const MAX_AGENTS = 12;
 
@@ -22,6 +26,47 @@ export const CATEGORIES = [
 export type Category = (typeof CATEGORIES)[number]["id"];
 export const categoryLabel = (c: Category) => CATEGORIES.find((x) => x.id === c)?.label ?? c;
 export const isCategory = (v: unknown): v is Category => CATEGORIES.some((c) => c.id === v);
+
+const CATEGORY_ALIASES: Record<string, Category> = {
+  data_processing: "DATA_PROCESSING",
+  "data processing": "DATA_PROCESSING",
+  "data-processing": "DATA_PROCESSING",
+  data: "DATA_PROCESSING",
+  "data cleaning": "DATA_PROCESSING",
+  etl: "DATA_PROCESSING",
+  research: "RESEARCH",
+  analysis: "RESEARCH",
+  analytics: "RESEARCH",
+  design: "DESIGN",
+  "ui/ux": "DESIGN",
+  branding: "DESIGN",
+  marketing: "MARKETING",
+  seo: "MARKETING",
+  advertising: "MARKETING",
+  engineering: "ENGINEERING",
+  software: "ENGINEERING",
+  development: "ENGINEERING",
+  coding: "ENGINEERING",
+  language: "LANGUAGE",
+  "language and writing": "LANGUAGE",
+  writing: "LANGUAGE",
+  translation: "LANGUAGE",
+  entertainment: "ENTERTAINMENT",
+  streaming: "ENTERTAINMENT",
+  media: "ENTERTAINMENT",
+  general: "GENERAL",
+  other: "GENERAL",
+};
+
+/** Normalizes any category string into a canonical Category ID, or null if unknown. Prevents category-naming bypasses. */
+export function normalizeCategory(v: unknown): Category | null {
+  if (typeof v !== "string") return null;
+  const trimmed = v.trim();
+  if (isCategory(trimmed)) return trimmed;
+  const upper = trimmed.toUpperCase().replace(/[\s-]+/g, "_");
+  if (isCategory(upper)) return upper;
+  return CATEGORY_ALIASES[trimmed.toLowerCase().replace(/\s+/g, " ")] ?? null;
+}
 
 export const TTL_OPTIONS = [
   { hours: 1, label: "1 hour" },
@@ -45,6 +90,29 @@ export type Policy = {
 export const MAX_DEPTH = 3;
 export const MAX_VENDORS = 10;
 
+export type AgentMode = "autonomous" | "ask_owner";
+
+export type AgentRegistration = {
+  agentWallet: string;
+  nonce: string;
+  deadline: number;
+  ownerSig: string;
+  agentSig: string;
+  registeredAt: number;
+  verifyingContract?: string;
+  onChainTx?: string;
+};
+
+export type OnChainMission = {
+  missionId: string;
+  verifyingContract: string;
+  tx?: string;
+  block?: number;
+  status: "PENDING" | "REGISTERED" | "FAILED";
+  network?: "base-sepolia" | "local-evm";
+  error?: string;
+};
+
 export type Agent = {
   id: string;
   name: string;
@@ -55,15 +123,28 @@ export type Agent = {
   /** Locked in escrow or paid out to vendors. Refunds give it back. */
   spent: number;
   expiresAt: number;
-  status: "active" | "revoked";
+  status: "active" | "suspended" | "revoked";
+  suspendedAt?: number;
+  suspendedReason?: string;
+  revokedAt?: number;
   via: "voice" | "manual";
   createdAt: number;
+  /** Interaction mode: autonomous executes within limits; ask_owner always requires explicit owner confirmation. */
+  mode?: AgentMode;
+  /** Agent's own signing wallet address (private key stays server-side only). */
+  agentWallet?: string;
+  /** Owner + agent dual-signed registration proof for AgentRegistry. */
+  agentRegistration?: AgentRegistration;
+  /** On-chain MissionRegistry registration state. */
+  onChainMission?: OnChainMission;
   /** The owner's signed statement of this agent's limits. Without it the agent cannot spend. */
   capsule?: StoredCapsule;
   /** Signed spending rules beyond category, budget and expiry. */
   policy?: Policy;
   /** Nonce handed out for the signature that is being collected right now. */
   pendingNonce?: string;
+  /** Pending registration nonce/deadline handed out alongside capsule signing. */
+  pendingReg?: { nonce: string; deadline: number; agentSig: string; verifyingContract: string };
 };
 
 export type Draft = {
@@ -74,6 +155,7 @@ export type Draft = {
   parentId: string | null;
   ttlHours: number;
   policy?: Policy;
+  mode?: AgentMode;
 };
 
 /** Cleans untrusted policy input into a stable shape, or undefined when nothing is set. */
@@ -122,7 +204,10 @@ export const depthOf = (agents: Agent[], id: string | null): number => {
   return cur ? d : 0;
 };
 
-export const money = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+/** Indian digit grouping: 1,40,000 and 12,50,000 (lakh and crore), not 140,000. */
+export const money = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+/** The same amount with the rupee sign, for places that have no room for the DemoINR name. */
+export const inr = (n: number) => `₹${money(n)}`;
 
 export const isSigned = (a: Agent) => !!a.capsule;
 export const isExpired = (a: Agent, now = Date.now()) => a.expiresAt <= now;
@@ -130,10 +215,10 @@ export const isLive = (a: Agent, now = Date.now()) => a.status === "active" && !
 export const find = (agents: Agent[], id: string | null) => agents.find((a) => a.id === id);
 export const childrenOf = (agents: Agent[], id: string) => agents.filter((a) => a.parentId === id);
 
-/** Budget already promised to helpers (revoked helpers give theirs back). */
+/** Budget already promised to helpers (revoked helpers give theirs back; suspended helpers keep their slice frozen). */
 export const allocated = (agents: Agent[], id: string) =>
   childrenOf(agents, id)
-    .filter((c) => c.status === "active")
+    .filter((c) => c.status === "active" || c.status === "suspended")
     .reduce((sum, c) => sum + c.budget, 0);
 
 /** What the agent can still spend or hand to helpers. */
@@ -173,7 +258,7 @@ export function validateDraft(agents: Agent[], draft: Draft, now = Date.now()): 
   if (draft.parentId) {
     const parent = find(agents, draft.parentId);
     if (!parent) return "I could not find that parent agent.";
-    if (!isLive(parent, now)) return `${parent.name} is ${parent.status === "revoked" ? "revoked" : "expired"}, so it cannot have helpers.`;
+    if (!isLive(parent, now)) return `${parent.name} is ${parent.status === "revoked" ? "revoked" : parent.status === "suspended" ? "suspended" : "expired"}, so it cannot have helpers.`;
     const left = remaining(agents, parent);
     if (draft.budget > left) return `${parent.name} only has ${money(left)} ${CURRENCY} left to give. A helper can never get more than that.`;
     if (draft.category !== parent.category) return `A helper must stay in its parent's category (${categoryLabel(parent.category)}).`;
@@ -210,6 +295,7 @@ export function createAgent(
     spent: 0,
     expiresAt: parent ? Math.min(own, parent.expiresAt) : own,
     ...policyField(attenuate(parent?.policy, cleanPolicy(draft.policy))),
+    ...(draft.mode === "ask_owner" ? { mode: "ask_owner" as const } : parent?.mode === "ask_owner" ? { mode: "ask_owner" as const } : {}),
     status: "active",
     via,
     createdAt: now,
@@ -218,9 +304,29 @@ export function createAgent(
 }
 
 /** Revoking an agent revokes every helper under it. Its parent and siblings are untouched. */
-export function revokeCascade(agents: Agent[], id: string): Agent[] {
+export function revokeCascade(agents: Agent[], id: string, now = Date.now()): Agent[] {
   const gone = new Set([id, ...descendantIds(agents, id)]);
-  return agents.map((a) => (gone.has(a.id) ? { ...a, status: "revoked" as const } : a));
+  return agents.map((a) => (gone.has(a.id) ? { ...a, status: "revoked" as const, revokedAt: a.revokedAt ?? now } : a));
+}
+
+/** Temporarily pauses one agent (and blocks its helpers via ancestor checks) without returning allocation or permanently revoking it. */
+export function suspendAgent(agents: Agent[], id: string, now = Date.now(), reason?: string): Agent[] {
+  return agents.map((a) =>
+    a.id === id && a.status === "active"
+      ? { ...a, status: "suspended" as const, suspendedAt: now, ...(reason ? { suspendedReason: cleanText(reason, 140) } : {}) }
+      : a
+  );
+}
+
+/** Resumes a temporarily suspended agent back to active. Never resurrects a revoked agent. */
+export function unsuspendAgent(agents: Agent[], id: string): Agent[] {
+  return agents.map((a) => {
+    if (a.id !== id || a.status !== "suspended") return a;
+    const { suspendedAt: _sa, suspendedReason: _sr, ...rest } = a;
+    void _sa;
+    void _sr;
+    return { ...rest, status: "active" as const };
+  });
 }
 
 const key = (address: string) => `pp_agents_v1_${address.toLowerCase()}`;
@@ -240,7 +346,7 @@ export function loadAgents(address: string): Agent[] {
           isCategory(a.category) &&
           typeof a.budget === "number" &&
           typeof a.expiresAt === "number" &&
-          (a.status === "active" || a.status === "revoked")
+          (a.status === "active" || a.status === "suspended" || a.status === "revoked")
       )
       .slice(0, MAX_AGENTS);
   } catch {

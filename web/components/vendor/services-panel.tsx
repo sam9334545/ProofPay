@@ -69,7 +69,7 @@ function Form({ initial, defaultCategory, onSaved, onClose }: { initial?: Servic
           </select>
         </label>
         <label className="block text-sm font-medium text-ink">
-          Price (DemoUSD)
+          Price (DemoINR)
           <input className={field} type="number" min={1} step="any" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="800" required />
         </label>
         <label className="block text-sm font-medium text-ink">

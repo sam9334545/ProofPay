@@ -1,5 +1,6 @@
 import { privateKeyToAccount } from "viem/accounts";
 import type { Agent, Draft } from "../lib/agents.ts";
+import { toViem, type AnyTypedData } from "../lib/capsule.ts";
 import * as ops from "../lib/market-ops.ts";
 import type { Db } from "../lib/market-store.ts";
 
@@ -10,19 +11,16 @@ export const otherAcct = privateKeyToAccount("0x5de4111afa1a4b94908f83103eb1f170
 type Acct = typeof ownerAcct;
 export const sessionOf = (a: Acct, role: "owner" | "vendor" = "owner") => ({ address: a.address.toLowerCase(), role });
 
-/** Signs an agent's limits the way a wallet would: ask for the typed data, sign it, hand it back. */
+/** Signs an agent's limits (and registers its independent agent wallet) the way the browser wallet does. */
 export async function signAgent(db: Db, acct: Acct, agentId: string, now: number): Promise<Agent> {
   const s = sessionOf(acct);
   const req = ops.signingRequest(db, s, agentId, now);
   if (!req.ok) throw new Error(req.error);
-  const { domain, types, message } = req.data.typedData;
-  const signature = await acct.signTypedData({
-    domain,
-    types,
-    primaryType: "MissionCapsule",
-    message: { ...message, owner: message.owner as `0x${string}`, parentCapsuleHash: message.parentCapsuleHash as `0x${string}`, capsuleHash: message.capsuleHash as `0x${string}`, budgetCents: BigInt(message.budgetCents), expiresAt: BigInt(message.expiresAt), nonce: BigInt(message.nonce) },
-  });
-  const done = await ops.submitSignature(db, s, agentId, signature, now);
+  const signature = await acct.signTypedData(toViem(req.data.typedData as unknown as AnyTypedData) as Parameters<typeof acct.signTypedData>[0]);
+  const regSig = req.data.registration
+    ? await acct.signTypedData(toViem(req.data.registration.typedData as unknown as AnyTypedData) as Parameters<typeof acct.signTypedData>[0])
+    : undefined;
+  const done = await ops.submitSignature(db, s, agentId, signature, now, regSig);
   if (!done.ok) throw new Error(done.error);
   return done.data;
 }

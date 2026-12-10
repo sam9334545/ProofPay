@@ -4,6 +4,7 @@ import type { Agent, Category } from "@/lib/agents";
 import type { LedgerHead } from "@/lib/hashchain-sync";
 import type { Account, EventRec, Order, Service } from "@/lib/market";
 import type { Negotiation } from "@/lib/negotiate";
+import { assertNoPlaintextAgentKeys, migratePlaintextAgentKeys, type StoredAgentKeyEntry } from "@/lib/key-vault";
 
 /**
  * PostgreSQL store. No third-party backend service: set DATABASE_URL to your own Postgres and everything is kept there.
@@ -33,6 +34,48 @@ export type Signal = {
   demo?: boolean;
 };
 
+export type DatasetShare = {
+  id: string;
+  owner: string;
+  orderId?: string;
+  agentId: string;
+  vendor: string;
+  vendorName: string;
+  title: string;
+  description: string;
+  sha256: string;
+  sizeBytes: number;
+  fieldsAllowed: string[];
+  status: "ACTIVE" | "REVOKED";
+  sharedAt: number;
+  revokedAt?: number;
+};
+
+export type AnchorJob = {
+  id: string;
+  orderId: string;
+  milestone: string;
+  headHash: string;
+  count: number;
+  status: "PENDING" | "SENDING" | "VERIFIED" | "FAILED";
+  claimToken?: string;
+  sendingStartedAt?: number;
+  attempts: number;
+  lastError?: string;
+  tx?: string;
+  block?: number;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type KillSwitchState = {
+  paused: boolean;
+  at: number;
+  reason?: string;
+  onChainTx?: string;
+  usedTxs?: string[];
+};
+
 export type Db = {
   version: 1;
   accounts: Account[];
@@ -44,9 +87,31 @@ export type Db = {
   ledger: LedgerHead | null;
   signals: Signal[];
   negotiations: Negotiation[];
+  /** Server-only AES-256-GCM encrypted agent wallet private keys (keyed by agentId). Never serialized to clients. */
+  agentKeys?: Record<string, StoredAgentKeyEntry>;
+  /** Owner-level emergency kill switch state (keyed by owner address). */
+  killSwitch?: Record<string, KillSwitchState>;
+  /** Explicit owner-authorized dataset sharing permissions and revocations. */
+  datasets?: DatasetShare[];
+  /** Automatic milestone anchoring queue and retry tracking. */
+  anchorJobs?: AnchorJob[];
 };
 
-const empty = (): Db => ({ version: 1, accounts: [], agents: [], services: [], orders: [], events: [], ledger: null, signals: [], negotiations: [] });
+const empty = (): Db => ({
+  version: 1,
+  accounts: [],
+  agents: [],
+  services: [],
+  orders: [],
+  events: [],
+  ledger: null,
+  signals: [],
+  negotiations: [],
+  agentKeys: {},
+  killSwitch: {},
+  datasets: [],
+  anchorJobs: [],
+});
 
 /* ------------------------------------------------------------------ driver */
 
@@ -97,7 +162,7 @@ const getDriver = () => (driver ??= openDriver().catch((e) => {
 
 /* ------------------------------------------------------------------ schema */
 
-type TableName = "accounts" | "agents" | "services" | "orders" | "events" | "signals" | "negotiations";
+type TableName = "accounts" | "agents" | "services" | "orders" | "events" | "signals" | "negotiations" | "datasets" | "anchorJobs";
 const TABLES: { name: TableName; key: (row: never, i: number) => string }[] = [
   { name: "accounts", key: ((a: Account) => `${a.address}|${a.role}`) as never },
   { name: "agents", key: ((a: OwnedAgent) => a.id) as never },
@@ -106,6 +171,8 @@ const TABLES: { name: TableName; key: (row: never, i: number) => string }[] = [
   { name: "events", key: ((e: EventRec) => `${e.orderId}|${e.seq}`) as never },
   { name: "signals", key: ((_: Signal, i: number) => String(i)) as never },
   { name: "negotiations", key: ((n: Negotiation) => n.id) as never },
+  { name: "datasets", key: ((d: DatasetShare) => d.id) as never },
+  { name: "anchorJobs", key: ((j: AnchorJob) => j.id) as never },
 ];
 const LOCK_ID = 7_340_211;
 
@@ -115,6 +182,8 @@ function ensureSchema(d: Driver): Promise<void> {
     .run(async (tx) => {
       await tx.query("SELECT pg_advisory_xact_lock($1)", [LOCK_ID]);
       await tx.query("CREATE TABLE IF NOT EXISTS pp_meta (key text PRIMARY KEY, value jsonb NOT NULL)");
+      await tx.query("CREATE TABLE IF NOT EXISTS pp_used_nonces (nonce text PRIMARY KEY, expires_at bigint NOT NULL)");
+      await tx.query("CREATE TABLE IF NOT EXISTS pp_rate_limits (key text PRIMARY KEY, hits jsonb NOT NULL, updated_at bigint NOT NULL)");
       for (const t of TABLES) await tx.query(`CREATE TABLE IF NOT EXISTS pp_${t.name} (k text PRIMARY KEY, ord integer NOT NULL, data jsonb NOT NULL)`);
       await tx.query("INSERT INTO pp_meta (key, value) VALUES ('version', '0'::jsonb) ON CONFLICT (key) DO NOTHING");
     })
@@ -127,12 +196,12 @@ function ensureSchema(d: Driver): Promise<void> {
 /* ---------------------------------------------------------------- caching */
 
 type Snap = Map<TableName, Map<string, string>>;
-let cache: { version: number; db: Db; snap: Snap; ledger: string } | null = null;
+let cache: { version: number; db: Db; snap: Snap; ledger: string; metaExtras: string } | null = null;
 let turn: Promise<unknown> = Promise.resolve();
 
 const ser = (ord: number, row: unknown) => `${ord}:${JSON.stringify(row)}`;
 
-async function readAll(tx: Tx): Promise<{ db: Db; snap: Snap; ledger: string }> {
+async function readAll(tx: Tx): Promise<{ db: Db; snap: Snap; ledger: string; metaExtras: string }> {
   const db = empty();
   const snap: Snap = new Map();
   for (const t of TABLES) {
@@ -141,20 +210,31 @@ async function readAll(tx: Tx): Promise<{ db: Db; snap: Snap; ledger: string }> 
     (db[t.name] as unknown[]) = list;
     snap.set(t.name, new Map(rows.map((r) => [String(r.k), ser(Number(r.ord), r.data)])));
   }
-  const { rows } = await tx.query("SELECT value FROM pp_meta WHERE key = 'ledger'");
-  const l = rows[0]?.value as LedgerHead | null | undefined;
+  const { rows } = await tx.query("SELECT key, value FROM pp_meta WHERE key IN ('ledger', 'agent_keys', 'kill_switch')");
+  const byKey = new Map(rows.map((r) => [String(r.key), r.value]));
+  const l = byKey.get("ledger") as LedgerHead | null | undefined;
   db.ledger = l && typeof l.seq === "number" && typeof l.hash === "string" ? l : null;
-  return { db, snap, ledger: JSON.stringify(db.ledger) };
+  const ak = byKey.get("agent_keys");
+  db.agentKeys = ak && typeof ak === "object" ? (ak as Record<string, StoredAgentKeyEntry>) : {};
+  const ks = byKey.get("kill_switch");
+  db.killSwitch = ks && typeof ks === "object" ? (ks as Record<string, KillSwitchState>) : {};
+  return { db, snap, ledger: JSON.stringify(db.ledger), metaExtras: JSON.stringify({ ak: db.agentKeys, ks: db.killSwitch }) };
 }
 
 /** Writes only what changed. Returns the new snapshot. */
-async function writeChanges(tx: Tx, db: Db, prev: Snap, prevLedger: string): Promise<{ snap: Snap; ledger: string }> {
+async function writeChanges(
+  tx: Tx,
+  db: Db,
+  prev: Snap,
+  prevLedger: string,
+  prevExtras: string
+): Promise<{ snap: Snap; ledger: string; metaExtras: string }> {
   const next: Snap = new Map();
   for (const t of TABLES) {
     const before = prev.get(t.name) ?? new Map<string, string>();
     const after = new Map<string, string>();
     const upserts: [string, number, string][] = [];
-    (db[t.name] as unknown[]).forEach((row, i) => {
+    ((db[t.name] as unknown[]) ?? []).forEach((row, i) => {
       const key = (t.key as (r: unknown, i: number) => string)(row, i);
       if (after.has(key)) throw new Error(`duplicate key in ${t.name}: ${key}`);
       const s = ser(i, row);
@@ -172,7 +252,18 @@ async function writeChanges(tx: Tx, db: Db, prev: Snap, prevLedger: string): Pro
   }
   const ledger = JSON.stringify(db.ledger);
   if (ledger !== prevLedger) await tx.query("INSERT INTO pp_meta (key, value) VALUES ('ledger', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [ledger]);
-  return { snap: next, ledger };
+  const akEntries = Object.keys(db.agentKeys ?? {});
+  if (akEntries.length > 0) {
+    // Fails closed if AGENT_KEY_SECRET is missing or any plaintext entry remained un-migrated.
+    migratePlaintextAgentKeys(db.agentKeys);
+    assertNoPlaintextAgentKeys(db.agentKeys);
+  }
+  const metaExtras = JSON.stringify({ ak: db.agentKeys ?? {}, ks: db.killSwitch ?? {} });
+  if (metaExtras !== prevExtras) {
+    await tx.query("INSERT INTO pp_meta (key, value) VALUES ('agent_keys', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify(db.agentKeys ?? {})]);
+    await tx.query("INSERT INTO pp_meta (key, value) VALUES ('kill_switch', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify(db.killSwitch ?? {})]);
+  }
+  return { snap: next, ledger, metaExtras };
 }
 
 /**
@@ -194,13 +285,16 @@ export function withDb<T>(fn: (data: Db, touch: () => void) => T | Promise<T>): 
         }
         const c = cache;
         let dirty = false;
+        if (c.db.agentKeys && Object.values(c.db.agentKeys).some((entry) => typeof entry === "string")) {
+          if (migratePlaintextAgentKeys(c.db.agentKeys)) dirty = true;
+        }
         const out = await fn(c.db, () => {
           dirty = true;
         });
         if (dirty) {
-          const written = await writeChanges(tx, c.db, c.snap, c.ledger);
+          const written = await writeChanges(tx, c.db, c.snap, c.ledger, c.metaExtras);
           await tx.query("UPDATE pp_meta SET value = to_jsonb($1::int) WHERE key = 'version'", [v + 1]);
-          cache = { version: v + 1, db: c.db, snap: written.snap, ledger: written.ledger };
+          cache = { version: v + 1, db: c.db, snap: written.snap, ledger: written.ledger, metaExtras: written.metaExtras };
         }
         return out;
       });
@@ -229,4 +323,48 @@ export async function storeHealth(): Promise<{ ok: boolean; engine: "postgres" |
   } catch {
     return { ok: false, engine: "unavailable" };
   }
+}
+
+/**
+ * Single-use login nonce consumption backed by Postgres/PGlite (never advisory-locked with order mutations).
+ * Returns true if the nonce has never been consumed before and marks it used; false on replay.
+ */
+export async function consumeLoginNonce(nonce: string, expiresAtMs: number, now = Date.now()): Promise<boolean> {
+  const d = await getDriver();
+  await ensureSchema(d);
+  return d.run(async (tx) => {
+    await tx.query("DELETE FROM pp_used_nonces WHERE expires_at < $1", [now]);
+    const res = await tx.query(
+      "INSERT INTO pp_used_nonces (nonce, expires_at) VALUES ($1, $2) ON CONFLICT (nonce) DO NOTHING RETURNING nonce",
+      [nonce, expiresAtMs]
+    );
+    return res.rows.length > 0;
+  });
+}
+
+/**
+ * Persistent sliding-window rate limiter backed by Postgres/PGlite so limits survive restarts and worker recycling.
+ */
+export async function allowPersistent(key: string, max: number, windowMs: number, now = Date.now()): Promise<boolean> {
+  const d = await getDriver();
+  await ensureSchema(d);
+  return d.run(async (tx) => {
+    await tx.query("SELECT pg_advisory_xact_lock(7340299)");
+    const { rows } = await tx.query("SELECT hits FROM pp_rate_limits WHERE key = $1", [key]);
+    const prev = Array.isArray(rows[0]?.hits) ? (rows[0].hits as number[]) : [];
+    const recent = prev.filter((t) => typeof t === "number" && now - t < windowMs);
+    if (recent.length >= max) {
+      await tx.query(
+        "INSERT INTO pp_rate_limits (key, hits, updated_at) VALUES ($1, $2::jsonb, $3) ON CONFLICT (key) DO UPDATE SET hits = EXCLUDED.hits, updated_at = EXCLUDED.updated_at",
+        [key, JSON.stringify(recent), now]
+      );
+      return false;
+    }
+    recent.push(now);
+    await tx.query(
+      "INSERT INTO pp_rate_limits (key, hits, updated_at) VALUES ($1, $2::jsonb, $3) ON CONFLICT (key) DO UPDATE SET hits = EXCLUDED.hits, updated_at = EXCLUDED.updated_at",
+      [key, JSON.stringify(recent), now]
+    );
+    return true;
+  });
 }

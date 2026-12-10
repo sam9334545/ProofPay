@@ -1,5 +1,6 @@
 "use client";
 
+import { useT, LangToggle } from "@/lib/i18n";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
@@ -47,6 +48,7 @@ function Chips({ title, items, soon = false }: { title: string; items: string[];
 }
 
 export function WelcomeWizard() {
+  const t = useT();
   const router = useRouter();
   const [mode, setMode] = useState<Mode>("signup");
   const [role, setRole] = useState<Role>("owner");
@@ -70,8 +72,10 @@ export function WelcomeWizard() {
     const q = new URLSearchParams(window.location.search);
     const wantsLogin = q.get("mode") === "login";
     const wantedRole: Role = q.get("role") === "vendor" ? "vendor" : "owner";
-    setRole(wantedRole);
-    if (wantsLogin) setMode("login");
+    const frame = requestAnimationFrame(() => {
+      setRole(wantedRole);
+      if (wantsLogin) setMode("login");
+    });
     fetch("/api/auth/session")
       .then((r) => r.json())
       .then(async (d: { address: string | null; role: Role | null }) => {
@@ -85,6 +89,7 @@ export function WelcomeWizard() {
         setStep(1);
       })
       .catch(() => {});
+    return () => cancelAnimationFrame(frame);
   }, [router]);
 
   const urlFor = (m: Mode, r: Role) => {
@@ -268,6 +273,7 @@ export function WelcomeWizard() {
                 </button>
               ))}
             </div>
+            <div className="mb-4 flex justify-end"><LangToggle /></div>
             <div role="tablist" aria-label="Sign up or log in" className="mb-6 grid grid-cols-2 border-2 border-ink text-sm font-medium">
               {(["signup", "login"] as const).map((m) => (
                 <button
@@ -278,34 +284,34 @@ export function WelcomeWizard() {
                   onClick={() => switchMode(m)}
                   className={`px-4 py-2.5 transition-colors ${mode === m ? "bg-ink text-paper" : "bg-paper-raised text-ink hover:bg-paper"}`}
                 >
-                  {m === "signup" ? "Sign up" : "Log in"}
+                  {m === "signup" ? t("Sign up") : t("Log in")}
                 </button>
               ))}
             </div>
             <h1 className="font-display text-3xl leading-tight font-semibold tracking-[-0.035em] text-ink">
-              {mode === "login" ? (role === "vendor" ? "Vendor log in" : "Welcome back") : role === "vendor" ? "Sell on ProofPay" : "Welcome to ProofPay"}
+              {mode === "login" ? (role === "vendor" ? t("Vendor log in") : t("Welcome back")) : role === "vendor" ? t("Sell on ProofPay") : t("Welcome to ProofPay")}
             </h1>
             <p className="mt-3 text-ink-soft">
               {mode === "login"
-                ? "Log in with the same wallet you signed up with. There is no password."
+                ? t("Log in with the same wallet you signed up with. There is no password.")
                 : role === "vendor"
-                  ? "Get paid by AI agents that are proven to be authorized. Sign in with MetaMask: your wallet is your identity, there is no password."
-                  : "Sign in with MetaMask. Your wallet is your identity here, so there is no password to make."}
+                  ? t("Get paid by AI agents that are proven to be authorized. Sign in with MetaMask: your wallet is your identity, there is no password.")
+                  : t("Sign in with MetaMask. Your wallet is your identity here, so there is no password to make.")}
             </p>
             {notice && <p role="status" className="mt-4 border-2 border-ink bg-[#e3f4ec] px-3 py-2 text-sm text-ink">{notice}</p>}
             {mode === "login" && signedIn && signedIn.role === role && (
               <div className="mt-6 border-2 border-ink bg-[#e3f4ec] p-4">
                 <p className="font-mono text-[0.72rem] text-ink-soft">You are already logged in as {short(signedIn.address)}</p>
                 <Link href={home} className={`${primary} mt-3 block text-center`}>
-                  {role === "vendor" ? "Go to your vendor dashboard" : "Go to your dashboard"}
+                  {role === "vendor" ? t("Go to your vendor dashboard") : t("Go to your dashboard")}
                 </Link>
                 <button type="button" onClick={signOut} className="mt-3 w-full text-center text-sm text-ink-soft underline">
-                  Not you? Log out
+                  {t("Not you? Log out")}
                 </button>
               </div>
             )}
             <button type="button" onClick={connect} disabled={busy} className={`${primary} mt-7 w-full`}>
-              {busy ? "Waiting for MetaMask…" : mode === "login" ? "Log in with MetaMask" : "Connect MetaMask"}
+              {busy ? t("Waiting for MetaMask…") : mode === "login" ? t("Log in with MetaMask") : t("Connect MetaMask")}
             </button>
             {error && (
               <p role="alert" className="mt-3 text-sm text-blocked">
@@ -322,14 +328,14 @@ export function WelcomeWizard() {
               onClick={useDemoWallet}
               className="mt-3 w-full border border-line-strong bg-paper-raised px-6 py-3.5 text-sm font-medium text-ink transition-colors hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
             >
-              No MetaMask? Use a demo wallet
+              {t("No MetaMask? Use a demo wallet")}
             </button>
-            <p className="mt-2 text-xs text-ink-soft">A demo wallet is a test-only key kept in this browser. Never send real money to it.</p>
+            <p className="mt-2 text-xs text-ink-soft">{t("A demo wallet is a test-only key kept in this browser. Never send real money to it.")}</p>
             {mode === "login" && (
-              <p className="mt-2 text-xs text-ink-soft">Your demo wallet stays in this browser, so you can log back in to the same account.</p>
+              <p className="mt-2 text-xs text-ink-soft">{t("Your demo wallet stays in this browser, so you can log back in to the same account.")}</p>
             )}
             <p className="mt-4 font-mono text-[0.7rem] text-ink-soft">
-              Base Sepolia testnet · signing in costs nothing and moves no funds · DemoUSD has no value
+              {t("Base Sepolia testnet · signing in costs nothing and moves no funds · DemoINR has no value")}
             </p>
 
             <div className="mt-7 space-y-5 border-t border-line pt-6">
@@ -408,7 +414,7 @@ export function WelcomeWizard() {
               </p>
             )}
             <button type="submit" disabled={!org.trim() || !name.trim() || busy} className={`${primary} mt-7 w-full`}>
-              {busy ? "Creating your account…" : "Continue"}
+              {busy ? t("Creating your account…") : t("Continue")}
             </button>
           </form>
         )}
@@ -446,7 +452,7 @@ export function WelcomeWizard() {
                 : "Next you create agents and set what each one may spend. No funds move at any step."}
             </p>
             <Link href={home} className={`${primary} mt-7 block text-center`}>
-              {role === "vendor" ? "Open your vendor dashboard" : "Open your dashboard"}
+              {role === "vendor" ? t("Open your vendor dashboard") : t("Open your dashboard")}
             </Link>
             <Link href="/" className="mt-4 block text-center text-sm text-ink-soft underline">
               Back to the site

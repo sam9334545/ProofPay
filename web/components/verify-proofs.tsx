@@ -1,16 +1,26 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { money } from "@/lib/agents";
 import { fetchTx, matchAnchor, txUrl, type Anchor, type AnchorCheck } from "@/lib/anchor";
 import { recoverSigner, type WireTypedData } from "@/lib/capsule";
 
 type Capsule = { signer: string; signature: string; typedData: WireTypedData };
-type Props = { orderId: string; anchors: Anchor[]; capsule: Capsule | null; liveHead: string | null; liveCount: number; tampered: boolean };
+type GuardianInfo = {
+  publicAddress: string | null;
+  configured: boolean;
+  error?: string | null;
+  attestationSigner?: string | null;
+  onChainAddress?: string | null;
+  matchesOnChain?: boolean | null;
+  mismatchReason?: string | null;
+};
+type Props = { orderId: string; anchors: Anchor[]; capsule: Capsule | null; guardian?: GuardianInfo | null; liveHead: string | null; liveCount: number; tampered: boolean };
 
 const short = (h: string) => `${h.slice(0, 8)}…${h.slice(-6)}`;
 
 /** Two checks a stranger can run without trusting us: the owner's signature, and the copy written on a public chain. */
-export function VerifyProofs({ orderId, anchors, capsule, liveHead, liveCount, tampered }: Props) {
+export function VerifyProofs({ orderId, anchors, capsule, guardian, liveHead, liveCount, tampered }: Props) {
   const [budgetEdit, setBudgetEdit] = useState(false);
   const [sig, setSig] = useState<{ ok: boolean; signer: string | null } | null>(null);
   const [chain, setChain] = useState<(AnchorCheck & { tx: string }) | { pending: true } | { error: string } | null>(null);
@@ -18,7 +28,10 @@ export function VerifyProofs({ orderId, anchors, capsule, liveHead, liveCount, t
   useEffect(() => {
     if (!capsule) return;
     let live = true;
-    const td: WireTypedData = budgetEdit ? { ...capsule.typedData, message: { ...capsule.typedData.message, budgetCents: String(Number(capsule.typedData.message.budgetCents) * 10) } } : capsule.typedData;
+    const baseMsg = capsule.typedData.message as Record<string, unknown>;
+    const td = (budgetEdit
+      ? { ...capsule.typedData, message: { ...baseMsg, budgetCents: String(Number(baseMsg.budgetCents) * 10) } }
+      : capsule.typedData) as WireTypedData;
     void recoverSigner(td, capsule.signature).then((s) => live && setSig({ ok: !!s && s === capsule.signer.toLowerCase(), signer: s }));
     return () => {
       live = false;
@@ -51,8 +64,17 @@ export function VerifyProofs({ orderId, anchors, capsule, liveHead, liveCount, t
             </p>
             <dl className="mt-3 grid gap-x-8 gap-y-1 font-mono text-[0.72rem] text-ink-soft sm:grid-cols-2">
               <div><dt>Category</dt><dd className="text-ink">{capsule.typedData.message.category}</dd></div>
-              <div><dt>Budget (DemoUSD)</dt><dd className="text-ink">{(Number(budgetEdit ? Number(capsule.typedData.message.budgetCents) * 10 : Number(capsule.typedData.message.budgetCents)) / 100).toLocaleString("en-US")}</dd></div>
+              <div><dt>Budget (DemoINR)</dt><dd className="text-ink">{money(Number(budgetEdit ? Number(capsule.typedData.message.budgetCents) * 10 : Number(capsule.typedData.message.budgetCents)) / 100)}</dd></div>
               <div><dt>Valid until</dt><dd className="text-ink">{new Date(Number(capsule.typedData.message.expiresAt) * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC</dd></div>
+              {"perTxCapCents" in capsule.typedData.message && Number(capsule.typedData.message.perTxCapCents) > 0 && (
+                <div><dt>Per-purchase cap</dt><dd className="text-ink">{money(Number(capsule.typedData.message.perTxCapCents) / 100)} DemoINR</dd></div>
+              )}
+              {"agentWallet" in capsule.typedData.message && (
+                <div><dt>Agent wallet</dt><dd className="text-ink">{short(String(capsule.typedData.message.agentWallet))}</dd></div>
+              )}
+              {"verifyingContract" in capsule.typedData.domain && capsule.typedData.domain.verifyingContract && (
+                <div><dt>Verifying contract</dt><dd className="text-ink">{short(String(capsule.typedData.domain.verifyingContract))}</dd></div>
+              )}
             </dl>
             <button type="button" onClick={() => setBudgetEdit((v) => !v)} className="mt-3 border-2 border-ink bg-paper-raised px-4 py-2 text-sm font-medium text-ink hover:bg-ink hover:text-paper">
               {budgetEdit ? "Undo" : "Try raising the budget ×10"}
@@ -60,6 +82,42 @@ export function VerifyProofs({ orderId, anchors, capsule, liveHead, liveCount, t
           </>
         )}
       </section>
+
+      {guardian && (
+        <section className="sketch-card sketch-card-sm bg-paper-raised p-5" aria-label="Guardian attestation identity">
+          <h2 className="font-display text-lg font-semibold text-ink">Guardian attestation identity</h2>
+          <p className="mt-1 text-sm text-ink-soft">
+            Independent Guardian public key configured to countersign PurchaseIntents before escrow execution.
+          </p>
+          <p
+            role="status"
+            className={`mt-3 border-2 px-3 py-2 text-sm ${
+              guardian.mismatchReason
+                ? "border-blocked text-blocked"
+                : guardian.matchesOnChain === true
+                  ? "border-verified text-verified"
+                  : guardian.configured
+                    ? "border-line text-ink"
+                    : "border-blocked text-blocked"
+            }`}
+          >
+            {guardian.mismatchReason
+              ? `✗ ${guardian.mismatchReason}`
+              : guardian.matchesOnChain === true
+                ? `✓ Configured Guardian key matches on-chain ProofPayEscrow.guardianSigner().`
+                : guardian.configured
+                  ? `Dedicated Guardian key configured (${guardian.publicAddress}). Contract alignment unverified (RPC unavailable).`
+                  : `✗ ${guardian.error ?? "Guardian signing key is not configured."}`}
+          </p>
+          <dl className="mt-3 grid gap-x-8 gap-y-1 font-mono text-[0.72rem] text-ink-soft sm:grid-cols-2">
+            <div><dt>Configured Guardian address</dt><dd className="text-ink break-all">{guardian.publicAddress ?? "Unconfigured"}</dd></div>
+            <div><dt>Contract registered guardianSigner()</dt><dd className="text-ink break-all">{guardian.onChainAddress ?? "Unavailable"}</dd></div>
+            {guardian.attestationSigner && (
+              <div><dt>Order attestation signer</dt><dd className="text-ink break-all">{guardian.attestationSigner}</dd></div>
+            )}
+          </dl>
+        </section>
+      )}
 
       <section className="sketch-card sketch-card-sm bg-paper-raised p-5" aria-label="Public chain">
         <h2 className="font-display text-lg font-semibold text-ink">Is it written on a public blockchain?</h2>

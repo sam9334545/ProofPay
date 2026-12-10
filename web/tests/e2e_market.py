@@ -59,4 +59,17 @@ s,d=own.req("POST","/api/market/services",{"title":"My research","description":"
 ok(own.req("POST","/api/auth/switch",{"role":"owner"})[0]==200,"switch back to owner")
 s,d=own.req("GET","/api/market/services"); ok(all(x["vendorName"]!="Acme Sells" for x in d["services"]),"own listings hidden from own marketplace")
 ok(own.req("POST","/api/auth/switch",{"role":"admin"})[0]==400,"invalid role rejected")
+
+# Security regression checks (DEMO_MODE=0, nonce replay, unverified onChainEscrow/verify_tx, unverified kill-switch tx)
+ok(own.req("POST","/api/market/demo/scenario",{"step":"setup"})[0]==403,"guided demo disabled when DEMO_MODE is not 1 (403)")
+rep=C(); w=json.loads(e2e_lib._node("new"))
+st,cd=rep.req("POST","/api/auth/challenge",{"address":w["address"]}); ok(st==200,"challenge issued")
+saved_cookie=dict(rep.ck)
+sig=e2e_lib._node("message",w["privateKey"],cd["message"])
+ok(rep.req("POST","/api/auth/verify",{"signature":sig,"role":"owner"})[0]==200,"challenge verifies once")
+rep.ck=saved_cookie
+ok(rep.req("POST","/api/auth/verify",{"signature":sig,"role":"owner"})[0]==401,"replaying captured challenge cookie is rejected (401)")
+ok(own.req("POST","/api/market/contracts",{"action":"verify_tx","orderId":O,"tx":"0x"+"ab"*32,"phase":"fund"})[0]==400,"fake verify_tx is rejected")
+ok(own.req("POST","/api/market/contracts",{"action":"verify_tx","orderId":O,"tx":"0x"+"ab"*32,"phase":"invalid_phase"})[0]==400,"invalid phase rejected")
+ok(own.req("POST","/api/market/kill-switch",{"action":"activate","confirm":True,"onChainTx":"0x"+"cd"*32})[0]==400,"fake kill-switch tx rejected")
 print("ALL API CHECKS PASSED")

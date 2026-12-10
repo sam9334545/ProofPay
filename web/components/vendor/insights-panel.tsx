@@ -41,8 +41,18 @@ export function InsightsPanel({ services, now, onSaved, onSearch }: { services: 
   }, []);
 
   useEffect(() => {
-    void load(focus);
-  }, [focus, load]);
+    let live = true;
+    void api<Insights>(`/api/market/insights${focus ? `?category=${focus}` : ""}`).then((r) => {
+      if (!live) return;
+      if (r.ok) {
+        setData(r.data);
+        setError("");
+      } else setError(r.error);
+    });
+    return () => {
+      live = false;
+    };
+  }, [focus]);
 
   const apply = async (serviceId: string, price: number) => {
     const svc = services.find((s) => s.id === serviceId);

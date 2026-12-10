@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { categoryLabel } from "@/lib/agents";
 import { AnchorButton } from "@/components/anchor-button";
 import { ShareReceipt } from "@/components/share-receipt";
-import { api, amountText, ago, STATUS_TONE, vendorNext } from "@/lib/market-client";
+import { api, amountText, ago, STATUS_TONE, statutoryNote, vendorNext } from "@/lib/market-client";
+import { useT } from "@/lib/i18n";
 import { STATUS_LABEL, type EventRec, type Order } from "@/lib/market";
 
 const REASONS = ["Too busy right now", "I cannot do this job", "The price is too low", "The request is unclear"];
@@ -18,13 +19,17 @@ const EVENT_TEXT: Record<string, string> = {
   VENDOR_ACCEPTED: "Vendor accepted",
   DELIVERED: "Vendor delivered",
   DELIVERY_REJECTED: "Owner sent the delivery back",
-  PAYMENT_RELEASED: "Owner released the payment",
+  DISPUTE_RAISED: "Escalated to Negotiation Court",
+  DISPUTE_RESPONSE: "Vendor submitted court response",
+  DISPUTE_SETTLED: "Negotiation Court split payout settled",
+  PAYMENT_RELEASED: "Payment released",
   REFUNDED: "Money returned to the owner",
   EXPIRED_REFUNDED: "Time ran out, money returned",
   CANCELLED: "Cancelled",
 };
 
 export function Log({ id, now }: { id: string; now: number }) {
+  const t = useT();
   const [data, setData] = useState<{ events: EventRec[]; chainOk: boolean } | null>(null);
   useEffect(() => {
     let live = true;
@@ -43,7 +48,7 @@ export function Log({ id, now }: { id: string; now: number }) {
       <ol className="mt-2 space-y-1.5 border-l-2 border-ink pl-4 text-sm">
         {data.events.map((e) => (
           <li key={e.seq} className="flex flex-wrap justify-between gap-x-4">
-            <span className="text-ink">{EVENT_TEXT[e.type] ?? e.type}</span>
+            <span className="text-ink">{e.type === "PAYMENT_RELEASED" && e.payload.auto ? t("Payment released automatically (review time ended)") : (EVENT_TEXT[e.type] ?? e.type)}</span>
             <span className="font-mono text-[0.68rem] text-ink-soft">
               {ago(e.at, now)} · #{e.hash.slice(0, 8)}
             </span>
@@ -56,6 +61,7 @@ export function Log({ id, now }: { id: string; now: number }) {
 }
 
 function DeliverForm({ order, onDone }: { order: Order; onDone: (o: Order) => void }) {
+  const t = useT();
   const [text, setText] = useState("");
   const [name, setName] = useState("delivery.txt");
   const [error, setError] = useState("");
@@ -80,7 +86,7 @@ function DeliverForm({ order, onDone }: { order: Order; onDone: (o: Order) => vo
 
   return (
     <div className="space-y-3">
-      <p className="text-sm font-medium text-ink">Deliver your work</p>
+      <p className="text-sm font-medium text-ink">{t("Deliver your work")}</p>
       <label className="block text-sm text-ink-soft">
         Upload a file (.txt, .csv, .json, .md, up to 200 KB)
         <input type="file" accept=".txt,.csv,.json,.md,text/plain,text/csv,application/json" onChange={(e) => void pick(e.target.files?.[0])} className="mt-1 block w-full text-sm" />
@@ -99,15 +105,17 @@ function DeliverForm({ order, onDone }: { order: Order; onDone: (o: Order) => vo
         </p>
       )}
       <button type="button" onClick={send} disabled={busy || !text.trim()} className="border-2 border-ink bg-ink px-4 py-2.5 text-sm font-medium text-paper hover:bg-authority disabled:opacity-40">
-        {busy ? "Sending…" : "Send delivery"}
+        {busy ? "…" : t("Send delivery")}
       </button>
     </div>
   );
 }
 
 export function OrderCard({ order, now, open, onToggle, onChange }: { order: Order; now: number; open: boolean; onToggle: () => void; onChange: (o: Order) => void }) {
+  const t = useT();
   const [reasonOpen, setReasonOpen] = useState(false);
   const [reason, setReason] = useState("");
+  const [counterPct, setCounterPct] = useState(order.dispute?.ruleEvaluation.suggestedVendorPct ?? 100);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -129,20 +137,26 @@ export function OrderCard({ order, now, open, onToggle, onChange }: { order: Ord
     <li className={`sketch-card sketch-card-sm bg-paper-raised ${order.status === "PENDING" ? "ring-2 ring-review/40" : ""}`}>
       <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full flex-wrap items-center justify-between gap-x-4 gap-y-2 p-4 text-left sm:p-5">
         <span>
-          <span className="block font-display text-lg font-semibold tracking-[-0.02em] text-ink">{order.serviceTitle}</span>
+          <span className="flex flex-wrap items-center gap-2 font-display text-lg font-semibold tracking-[-0.02em] text-ink">
+            {order.serviceTitle}
+            {order.demo && (
+              <span className="border border-ink bg-paper px-1.5 py-0.5 font-mono text-[0.62rem] uppercase text-ink-soft">DEMO</span>
+            )}
+          </span>
           <span className="block text-sm text-ink-soft">
             {order.ownerOrg} · via {order.agentName} · {ago(order.createdAt, now)}
           </span>
         </span>
         <span className="flex items-center gap-3">
           <span className="font-mono text-sm text-ink">{amountText(order.amount)}</span>
-          <span className={`border px-2 py-0.5 font-mono text-[0.68rem] uppercase ${STATUS_TONE[order.status]}`}>{STATUS_LABEL[order.status]}</span>
+          <span className={`border px-2 py-0.5 font-mono text-[0.68rem] uppercase ${STATUS_TONE[order.status]}`}>{t(STATUS_LABEL[order.status])}</span>
         </span>
       </button>
 
       {open && (
         <div className="space-y-5 border-t-2 border-ink p-4 sm:p-5">
-          <p className="border-l-4 border-verified bg-[#e3f4ec] px-3 py-2 text-sm text-ink">{vendorNext(order, now)}</p>
+          <p className="border-l-4 border-verified bg-[#e3f4ec] px-3 py-2 text-sm text-ink">{vendorNext(order, now, t)}</p>
+          {order.status === "SUBMITTED" && <p className="-mt-3 text-[0.7rem] text-ink-soft">{statutoryNote(t)}</p>}
 
           <section>
             <h3 className="font-mono text-[0.7rem] text-ink-soft uppercase">What the buyer wants</h3>
@@ -189,10 +203,10 @@ export function OrderCard({ order, now, open, onToggle, onChange }: { order: Ord
             <div className="space-y-3">
               <div className="flex flex-wrap gap-3">
                 <button type="button" disabled={busy} onClick={() => void act("accept")} className="border-2 border-ink bg-verified px-5 py-2.5 text-sm font-medium text-paper hover:brightness-95 disabled:opacity-50">
-                  Accept this request
+                  {t("Accept")}
                 </button>
                 <button type="button" onClick={() => setReasonOpen((v) => !v)} className="border-2 border-ink bg-paper-raised px-5 py-2.5 text-sm font-medium text-ink hover:bg-paper">
-                  Decline
+                  {t("Decline")}
                 </button>
               </div>
             </div>
@@ -222,6 +236,47 @@ export function OrderCard({ order, now, open, onToggle, onChange }: { order: Ord
             </div>
           )}
 
+          {order.status === "DISPUTED" && order.dispute && (
+            <section className="space-y-3 border-2 border-review bg-paper p-3">
+              <h3 className="font-mono text-[0.7rem] text-review uppercase">Negotiation Court · {order.dispute.stage}</h3>
+              <p className="text-sm text-ink">
+                <strong>Claim:</strong> {order.dispute.claim} (buyer proposed {order.dispute.proposedVendorPct}% vendor payout)
+              </p>
+              <p className="font-mono text-xs text-ink-soft">
+                Rule check: {order.dispute.ruleEvaluation.outcome} · {order.dispute.ruleEvaluation.reasons.join(" ")}
+              </p>
+              {order.dispute.stage === "RAISED" ? (
+                <div className="space-y-2 border-t border-line pt-2">
+                  <input
+                    className={field}
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    placeholder="Your evidence / response for the Negotiation Court"
+                    maxLength={250}
+                  />
+                  <label className="block text-xs text-ink">
+                    Your counter-proposed vendor payout: <strong>{counterPct}%</strong> (proposing the same split as the buyer settles mutually; otherwise rule applies)
+                    <input type="range" min={0} max={100} step={5} value={counterPct} onChange={(e) => setCounterPct(Number(e.target.value))} className="mt-1 w-full" />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={busy || !reason.trim()}
+                    onClick={() => void act("dispute_respond", { text: reason, vendorPct: counterPct })}
+                    className="border-2 border-ink bg-ink px-4 py-2 text-xs font-medium text-paper disabled:opacity-40"
+                  >
+                    Submit vendor response (propose {counterPct}%)
+                  </button>
+                </div>
+              ) : (
+                order.dispute.sellerResponse && (
+                  <p className="text-xs text-verified">
+                    Your response submitted: &ldquo;{order.dispute.sellerResponse}&rdquo;
+                  </p>
+                )
+              )}
+            </section>
+          )}
+
           {order.status === "SUBMITTED" && order.deliverable && (
             <section>
               <h3 className="font-mono text-[0.7rem] text-ink-soft uppercase">Your delivery</h3>
@@ -246,6 +301,11 @@ export function OrderCard({ order, now, open, onToggle, onChange }: { order: Ord
           )}
 
           <Log id={order.id} now={now} />
+          {(order.status === "RELEASED" || order.status === "SPLIT_SETTLED") && (
+            <a href={`/api/market/orders/${order.id}/invoice`} target="_blank" rel="noreferrer" className="inline-block border-2 border-ink bg-paper-raised px-4 py-2 text-sm font-medium text-ink hover:bg-paper">
+              {t("GST invoice")}
+            </a>
+          )}
           {order.fundedAt && <AnchorButton order={order} onChange={onChange} />}
           {order.fundedAt && <ShareReceipt orderId={order.id} token={order.shareToken} onChange={(t) => onChange({ ...order, shareToken: t ?? undefined })} />}
         </div>
