@@ -12,8 +12,8 @@ export function DoodleField() {
   return (
     <div
       aria-hidden="true"
-      className="bot-stage pointer-events-none fixed bottom-0 -z-10 hidden h-[80vh] 2xl:block"
-      style={{ left: "calc(6vw + 450px)", right: "calc(2vw + 55vh)" }}
+      className="bot-stage pointer-events-none fixed bottom-0 -z-10 hidden h-[80vh] xl:block"
+      style={{ left: "calc(6vw + 530px)", right: "calc(2vw + 48vh)" }}
     >
       <svg viewBox="0 0 880 720" preserveAspectRatio="xMaxYMax meet" className="h-full w-full overflow-visible">
         <defs>

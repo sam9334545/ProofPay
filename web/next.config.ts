@@ -25,7 +25,8 @@ const nextConfig: NextConfig = {
               "img-src 'self' data: blob:",
               "font-src 'self' data:",
               "style-src 'self' 'unsafe-inline'",
-              "script-src 'self' 'unsafe-inline'",
+              // React's development build needs eval for its error overlay and stacks; production never gets it.
+              `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""}`,
               "connect-src 'self' https://sepolia.base.org http://127.0.0.1:8545 http://localhost:8545 https://api.openai.com wss:",
             ].join("; "),
           },
