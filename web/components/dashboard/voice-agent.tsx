@@ -317,7 +317,12 @@ export function VoiceAgent({
       </div>
 
       {log.length > 0 && (
-        <ul ref={logListRef} aria-label="Conversation" className={`mt-5 space-y-2 overflow-y-auto pr-1 text-sm ${proposal ? "max-h-36" : "max-h-52"}`}>
+        <ul
+          ref={logListRef}
+          aria-label="Conversation"
+          data-lenis-prevent
+          className={`mt-5 space-y-2 overflow-y-auto overscroll-contain pr-1 text-sm ${proposal ? "max-h-36" : "max-h-52"}`}
+        >
           {log.map((l, i) => (
             <li key={i} className={l.who === "you" ? "flex justify-end" : "flex"}>
               <span

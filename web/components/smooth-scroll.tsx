@@ -16,9 +16,9 @@ declare global {
 }
 
 /**
- * Wires Lenis smooth scroll into GSAP's ScrollTrigger so every scroll-driven
- * animation (the story stage included) scrubs against the same virtual
- * scroll position instead of the raw, janky native one.
+ * Wires Lenis smooth scroll into GSAP's ScrollTrigger ONLY on the landing stage (`/`),
+ * and skips Lenis inside dialogs or scrollable sub-containers so native wheel/trackpad scrolling
+ * always works cleanly across modals, chat logs, and app dashboards.
  */
 export function SmoothScroll({ children }: { children: ReactNode }) {
   const lenisRef = useRef<Lenis | null>(null);
@@ -34,6 +34,9 @@ export function SmoothScroll({ children }: { children: ReactNode }) {
       lerp: 0.16,
       smoothWheel: true,
       syncTouch: false,
+      allowNestedScroll: true,
+      prevent: (node) =>
+        Boolean(node.closest("[data-lenis-prevent], [role='dialog'], [aria-modal='true']")),
     });
     lenisRef.current = lenis;
     window.diveLenis = lenis;

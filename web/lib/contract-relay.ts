@@ -388,33 +388,84 @@ export async function relayAnchorLog(
   }
 }
 
-export async function readOnChainWalletState(owner: string, missionId?: string) {
+export type WalletBalanceStatus =
+  | { ok: true; address: string; balance: number }
+  | { ok: false; address: string; error: string };
+
+const rawTokenUnitsToWhole = (v: bigint) => Number(v / BigInt(10_000)) / 100;
+
+export async function readOnChainWalletState(owner: string, missionId?: string, agentWallet?: string) {
   const cfg = resolveContracts();
+  const normOwner = owner.toLowerCase();
+  const validAgent = agentWallet && /^0x[0-9a-fA-F]{40}$/.test(agentWallet) ? agentWallet.toLowerCase() : null;
+
   if (!cfg.rpcUrl || cfg.network === "unconfigured" || !cfg.DemoUSD || !cfg.ProofPayEscrow) {
-    return { available: false as const, network: cfg.network };
+    const errMsg = "Contracts not deployed on an active RPC.";
+    return {
+      available: false as const,
+      network: cfg.network,
+      ownerWallet: { ok: false as const, address: normOwner, error: errMsg } satisfies WalletBalanceStatus,
+      agentWallet: validAgent ? ({ ok: false as const, address: validAgent, error: errMsg } satisfies WalletBalanceStatus) : null,
+    };
   }
   try {
     const pub = publicClient(cfg.rpcUrl);
-    const [bal, allow, missionActive, missionAvail] = await Promise.all([
-      pub.readContract({ address: cfg.DemoUSD, abi: CONTRACT_ABIS.DemoUSD, functionName: "balanceOf", args: [owner as Hex] }),
-      pub.readContract({ address: cfg.DemoUSD, abi: CONTRACT_ABIS.DemoUSD, functionName: "allowance", args: [owner as Hex, cfg.ProofPayEscrow] }),
+    const [balRes, allowRes, missionActiveRes, missionAvailRes, agentBalRes] = await Promise.allSettled([
+      pub.readContract({ address: cfg.DemoUSD, abi: CONTRACT_ABIS.DemoUSD, functionName: "balanceOf", args: [normOwner as Hex] }),
+      pub.readContract({ address: cfg.DemoUSD, abi: CONTRACT_ABIS.DemoUSD, functionName: "allowance", args: [normOwner as Hex, cfg.ProofPayEscrow] }),
       missionId && cfg.MissionRegistry
         ? pub.readContract({ address: cfg.MissionRegistry, abi: CONTRACT_ABIS.MissionRegistry, functionName: "isActive", args: [missionId as Hex] })
         : Promise.resolve(null),
       missionId && cfg.MissionRegistry
         ? pub.readContract({ address: cfg.MissionRegistry, abi: CONTRACT_ABIS.MissionRegistry, functionName: "available", args: [missionId as Hex] })
         : Promise.resolve(null),
+      validAgent
+        ? pub.readContract({ address: cfg.DemoUSD, abi: CONTRACT_ABIS.DemoUSD, functionName: "balanceOf", args: [validAgent as Hex] })
+        : Promise.resolve(null),
     ]);
+
+    const ownerWallet: WalletBalanceStatus =
+      balRes.status === "fulfilled"
+        ? { ok: true, address: normOwner, balance: rawTokenUnitsToWhole(BigInt(String(balRes.value))) }
+        : { ok: false, address: normOwner, error: "Could not read owner balance from EVM node." };
+
+    const agentWalletStatus: WalletBalanceStatus | null = !validAgent
+      ? null
+      : agentBalRes.status === "fulfilled" && agentBalRes.value !== null
+        ? { ok: true, address: validAgent, balance: rawTokenUnitsToWhole(BigInt(String(agentBalRes.value))) }
+        : { ok: false, address: validAgent, error: "Could not read agent wallet balance from EVM node." };
+
+    if (!ownerWallet.ok && (!agentWalletStatus || !agentWalletStatus.ok)) {
+      return {
+        available: false as const,
+        network: cfg.network,
+        ownerWallet,
+        agentWallet: agentWalletStatus,
+      };
+    }
+
+    const allow = allowRes.status === "fulfilled" ? rawTokenUnitsToWhole(BigInt(String(allowRes.value))) : null;
+    const missionActive = missionActiveRes.status === "fulfilled" ? missionActiveRes.value : null;
+    const missionAvail = missionAvailRes.status === "fulfilled" ? missionAvailRes.value : null;
+
     return {
       available: true as const,
       network: cfg.network,
-      balanceDemoUsd: Number(bal) / 1e6,
-      allowanceDemoUsd: Number(allow) / 1e6,
+      balanceDemoUsd: ownerWallet.ok ? ownerWallet.balance : null,
+      allowanceDemoUsd: allow,
       missionActive,
       missionAvailableDemoUsd: missionAvail !== null ? Number(missionAvail) / 100 : null,
+      ownerWallet,
+      agentWallet: agentWalletStatus,
     };
   } catch {
-    return { available: false as const, network: cfg.network };
+    const errMsg = "Could not reach EVM node to read balances.";
+    return {
+      available: false as const,
+      network: cfg.network,
+      ownerWallet: { ok: false as const, address: normOwner, error: errMsg } satisfies WalletBalanceStatus,
+      agentWallet: validAgent ? ({ ok: false as const, address: validAgent, error: errMsg } satisfies WalletBalanceStatus) : null,
+    };
   }
 }
 

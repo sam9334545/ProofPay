@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
+import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -12,6 +13,7 @@ import {
   guardianAccount,
   guardianKeyStatus,
   readOnChainGuardianStatus,
+  readOnChainWalletState,
   signGuardianAttestation,
   verifyEscrowReceiptWithClient,
   verifyKillSwitchReceiptWithClient,
@@ -669,4 +671,82 @@ test("AUDIT 3: queued multi-milestone anchor jobs still verify accurately after 
   }));
   assert.equal(ops.commitAnchorResults(db, outcomes, T0 + 60), true);
   assert.equal(db.anchorJobs?.every((j) => j.status === "VERIFIED"), true);
+});
+
+test("UI/WALLET BALANCE: readOnChainWalletState returns explicit error without 0 fallback and reads owner/agent independently", async () => {
+  const ownerAddr = "0x1111111111111111111111111111111111111111";
+  const agentAddr = "0x2222222222222222222222222222222222222222";
+  const savedEnv = {
+    CONTRACT_RPC_URL: process.env.CONTRACT_RPC_URL,
+    NEXT_PUBLIC_CONTRACT_RPC_URL: process.env.NEXT_PUBLIC_CONTRACT_RPC_URL,
+    DEMO_USD_ADDRESS: process.env.DEMO_USD_ADDRESS,
+    PROOF_PAY_ESCROW_ADDRESS: process.env.PROOF_PAY_ESCROW_ADDRESS,
+    MISSION_REGISTRY_ADDRESS: process.env.MISSION_REGISTRY_ADDRESS,
+  };
+
+  try {
+    // 1. Unreachable RPC must return ok: false, never 0
+    process.env.CONTRACT_RPC_URL = "http://127.0.0.1:1";
+    process.env.NEXT_PUBLIC_CONTRACT_RPC_URL = "";
+    const unreachable = await readOnChainWalletState(ownerAddr, undefined, agentAddr);
+    assert.equal(unreachable.available, false);
+    assert.equal(unreachable.ownerWallet.ok, false);
+    assert.equal(unreachable.agentWallet?.ok, false);
+    assert.ok(!("balance" in unreachable.ownerWallet), "failed owner wallet state must not fabricate a numeric 0 balance");
+
+    // 2. Spin up minimal EVM JSON-RPC server: owner balance succeeds (5,000.25 tokens = 5000250000n), agent call fails
+    let failAgentCall = true;
+    const server = http.createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(c as Buffer);
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { id: number; method: string; params?: Array<{ data?: string }> };
+      const data = body.params?.[0]?.data?.toLowerCase() ?? "";
+      // eth_call for balanceOf(owner) -> contains 1111...; allowance -> 0xdd62ed3e; balanceOf(agent) -> contains 2222...
+      if (body.method === "eth_call" && data.startsWith("0x70a08231") && data.includes("1111111111111111111111111111111111111111")) {
+        const encoded = encodeAbiParameters([{ type: "uint256" }], [BigInt(5_000_250_000)]); // 5,000.25 with 6 decimals
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: encoded }));
+        return;
+      }
+      if (body.method === "eth_call" && data.startsWith("0x70a08231") && data.includes("2222222222222222222222222222222222222222")) {
+        if (failAgentCall) {
+          res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, error: { code: -32000, message: "simulated agent read failure" } }));
+          return;
+        }
+        const encoded = encodeAbiParameters([{ type: "uint256" }], [BigInt(125_500_000)]); // 125.5 with 6 decimals
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: encoded }));
+        return;
+      }
+      const zero = encodeAbiParameters([{ type: "uint256" }], [BigInt(0)]);
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: zero }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const port = (server.address() as { port: number }).port;
+
+    try {
+      process.env.CONTRACT_RPC_URL = `http://127.0.0.1:${port}`;
+      process.env.DEMO_USD_ADDRESS = "0x3333333333333333333333333333333333333333";
+      process.env.PROOF_PAY_ESCROW_ADDRESS = "0x4444444444444444444444444444444444444444";
+      process.env.MISSION_REGISTRY_ADDRESS = "0x5555555555555555555555555555555555555555";
+
+      const partial = await readOnChainWalletState(ownerAddr, undefined, agentAddr);
+      assert.equal(partial.available, true);
+      assert.equal(partial.ownerWallet.ok, true);
+      if (partial.ownerWallet.ok) assert.equal(partial.ownerWallet.balance, 5000.25);
+      assert.equal(partial.agentWallet?.ok, false, "failed agent balance read must stay ok:false independently of owner");
+
+      failAgentCall = false;
+      const bothOk = await readOnChainWalletState(ownerAddr, undefined, agentAddr);
+      assert.equal(bothOk.ownerWallet.ok, true);
+      assert.equal(bothOk.agentWallet?.ok, true);
+      if (bothOk.agentWallet?.ok) assert.equal(bothOk.agentWallet.balance, 125.5);
+    } finally {
+      server.close();
+    }
+  } finally {
+    process.env.CONTRACT_RPC_URL = savedEnv.CONTRACT_RPC_URL;
+    process.env.NEXT_PUBLIC_CONTRACT_RPC_URL = savedEnv.NEXT_PUBLIC_CONTRACT_RPC_URL;
+    process.env.DEMO_USD_ADDRESS = savedEnv.DEMO_USD_ADDRESS;
+    process.env.PROOF_PAY_ESCROW_ADDRESS = savedEnv.PROOF_PAY_ESCROW_ADDRESS;
+    process.env.MISSION_REGISTRY_ADDRESS = savedEnv.MISSION_REGISTRY_ADDRESS;
+  }
 });

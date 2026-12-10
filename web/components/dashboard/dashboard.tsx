@@ -294,7 +294,7 @@ export function Dashboard() {
       )}
 
       <main className="mx-auto grid w-full max-w-[1640px] gap-8 px-6 pb-20 sm:px-10 lg:grid-cols-[minmax(0,430px)_minmax(0,1fr)]">
-        <div className="lg:sticky lg:top-4 lg:self-start lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:pr-2 lg:pb-2">
+        <div data-lenis-prevent className="lg:sticky lg:top-4 lg:self-start lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-2 lg:pb-2">
           <VoiceAgent agents={agents} onCreate={create} />
         </div>
 

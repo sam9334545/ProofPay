@@ -338,8 +338,8 @@ export function plainSummary(f: Pick<CapsuleFields, "name" | "budget" | "expires
   const until = new Date(f.expiresAt).toLocaleString("en-GB", { weekday: "long", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   const p = f.policy;
   const rules = [
-    p?.perTxCap !== undefined ? `no single purchase above ${p.perTxCap.toLocaleString("en-US")}` : "",
-    p?.reviewAbove !== undefined ? `your approval for anything above ${p.reviewAbove.toLocaleString("en-US")}` : "",
+    p?.perTxCap !== undefined ? `no single purchase above ${p.perTxCap.toLocaleString("en-IN", { maximumFractionDigits: 2 })}` : "",
+    p?.reviewAbove !== undefined ? `your approval for anything above ${p.reviewAbove.toLocaleString("en-IN", { maximumFractionDigits: 2 })}` : "",
     p?.vendors?.length ? `only ${p.vendors.length} approved vendor${p.vendors.length > 1 ? "s" : ""}` : "",
   ].filter(Boolean);
   const deleg = f.parentHash

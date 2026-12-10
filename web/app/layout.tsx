@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { Inter_Tight, IBM_Plex_Mono, Noto_Sans_Devanagari } from "next/font/google";
-import { SmoothScroll } from "@/components/smooth-scroll";
 import "./globals.css";
 
 // One sans family for display and body; mono carries every piece of data.
@@ -38,7 +37,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       data-theme="light"
     >
       <body className="min-h-full flex flex-col text-ink">
-        <SmoothScroll>{children}</SmoothScroll>
+        {children}
       </body>
     </html>
   );

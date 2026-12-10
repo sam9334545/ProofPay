@@ -16,7 +16,8 @@ export async function GET(req: NextRequest) {
   if (s instanceof NextResponse) return s;
   const status = await contractStatus();
   const missionId = req.nextUrl.searchParams.get("missionId") ?? undefined;
-  const wallet = await readOnChainWalletState(s.address, missionId);
+  const agentWallet = req.nextUrl.searchParams.get("agentWallet") ?? undefined;
+  const wallet = await readOnChainWalletState(s.address, missionId, agentWallet);
   return NextResponse.json({ ...status, wallet });
 }
 
