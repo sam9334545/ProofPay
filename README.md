@@ -6,12 +6,12 @@ ProofPay lets an organisation create AI agents with scoped spending budgets, sig
 
 > [!IMPORTANT]
 > **Simulated vs. Real Guarantees:**
-> - **Simulated:** Token balances, escrow accounting (`DemoUSD`, 6 decimals), the Digital Immune System anomaly detector (`SIMULATED · ADVISORY ONLY`), Time Machine historical replay, and local EVM JSON-RPC (`http://127.0.0.1:8545`) when run without live Base Sepolia credentials. `DemoUSD` has zero real-world monetary value.
-> - **Real:** EIP-712 typed-data signatures (`MissionCapsule` v2, `PurchaseIntent`, `GuardianAttestation`, `AgentRegistration`), deterministic Guardian policy enforcement, Solidity contract reverts (`MissionRegistry`, `ProofPayEscrow`, `AgentRegistry`, `AnchorLog`, `ReputationRegistry`), SHA-256 hash-chained activity logs, client-side cryptographic verification on `/verify/[token]`, and PostgreSQL/PGlite persistence.
+> - **Simulated:** Token balances, escrow accounting (`DemoINR` display currency backed by the 6-decimal `DemoUSD` ERC-20 test token), the Digital Immune System anomaly detector (`SIMULATED · ADVISORY ONLY`), Time Machine historical replay, offline GSTIN check-digit invoices (`GET /api/market/orders/:id/invoice`, non-statutory / no IRN), and local EVM JSON-RPC (`http://127.0.0.1:8545`) when run without live Base Sepolia deployment. Test tokens have zero real-world monetary value.
+> - **Real:** EIP-712 typed-data signatures (`MissionCapsule` v2, `PurchaseIntent`, `GuardianAttestation`, `AgentRegistration`), audience-separated JWT auth (`pp_challenge` vs. `pp_session`), deterministic Guardian policy enforcement, Solidity contract reverts (`MissionRegistry`, `ProofPayEscrow`, `AgentRegistry`, `AnchorLog`, `ReputationRegistry`), SHA-256 hash-chained activity logs, client-side cryptographic verification on `/verify/[token]`, and PostgreSQL/PGlite persistence.
 
 ![ProofPay Interactive 3D Landing Page](docs/screenshots/01-landing.png)
 
-*Editorial 3D scroll experience (`/`) pairing a signed `mission-capsule.json` preview with an animated Guardian delegation tree (`Agent A` `5,000 DemoUSD` → `Helper B` `1,500 DemoUSD`), vertical depth rail navigation, and session-aware routing to Owner/Vendor workspaces.*
+*Editorial 3D scroll experience (`/`) pairing a signed `mission-capsule.json` preview with an animated Guardian delegation tree (`Agent A` → `Helper B`), vertical depth rail navigation, and session-aware routing to Owner/Vendor workspaces. (Historical screenshots below capture the earlier `DemoUSD` label prior to the `DemoINR` / India-first localization update.)*
 
 ---
 
@@ -56,7 +56,7 @@ Authentication uses cryptographic wallet signatures instead of passwords, suppor
 
 An autonomous agent cannot spend a single cent until its human owner signs an **EIP-712 v2 Mission Capsule** specifying exact, immutable authority bounds.
 - **How it works:** `/api/market/agents/[id]/register` and `/api/market/agents/[id]/sign` build typed data bound to `domainV2(verifyingContract)` (`ProofPay`, version `"2"`, `chainId: 84532`, `verifyingContract: MissionRegistry`). The signed struct includes `owner`, `agentId`, deterministic `agentWallet`, `category`, `budgetCents`, `perTxCapCents`, `reviewAboveCents`, `allowedVendors`, `expiresAt`, `parentCapsuleHash`, `delegationAllowed`, a random anti-replay `nonce`, and `capsuleHash` (keeping raw private task text off-chain).
-- **What you see in the screenshot:** Before clicking **Register wallet & sign v2 limits**, the modal presents a plain-English summary alongside every raw EIP-712 field, registers the dual-signed (`ownerSig` + `agentSig`) identity on `AgentRegistry.sol`, and records the Mission Capsule in `MissionRegistry.sol`.
+- **Live Balances & Modal UX:** Before clicking **Register wallet & sign v2 limits**, the modal (`SignCapsule`) presents a plain-English summary alongside every raw EIP-712 field, queries `/api/market/contracts?agentWallet=...` to display independent on-chain `DemoINR` balances for both **Your wallet** and **Agent wallet** (or explicit unavailability errors without `0` fallbacks), adds `Full`/`Hide` and `Copy` controls, and locks background page scroll natively while open. Clicking sign registers the dual-signed (`ownerSig` + `agentSig`) identity on `AgentRegistry.sol` and records the Mission Capsule in `MissionRegistry.sol`.
 
 ---
 
@@ -248,8 +248,9 @@ ProofPay separates **agent reasoning** from **spending authority**:
 - **Attenuated Multi-Agent Delegation (Max Depth 3):** Parent agents can spawn sub-agents whose budget, expiry, category, per-tx cap, and approval thresholds can only stay equal or become stricter (`validateDelegationRules`). Revoking a parent cascades instantaneously to all descendants.
 - **Temporary Suspend/Resume & Emergency Kill Switch (`/api/market/agents`, `/api/market/kill-switch`):** Owners can temporarily **Pause / Resume** individual agents (`SUSPENDED` in `MissionRegistry.sol`) without forfeiting helper budget allocations, or trigger the account-wide **Emergency Kill Switch** to pause the workspace, cancel open negotiations, and permanently revoke all active agents.
 - **Marketplace, Reverse-Auction & Post-Delivery Negotiation Court:** Owners search vendor listings cleanly, run structured pre-purchase price negotiations (`negotiate.ts` hiding `floorPrice`), or escalate partial/disputed orders to **Negotiation Court** (`ProofPayEscrow.raiseDispute` / `respondToDispute` / `resolveDispute` + `web/lib/court.ts`) for rule evaluation and atomic `vendorBps` split payouts.
-- **Escrow State Machine & Delivery Verification:** Transitions orders cleanly across `PROPOSED` → `PENDING` → `ACCEPTED` → `SUBMITTED` → `RELEASED` (plus `DISPUTED`, `SPLIT_SETTLED`, `BLOCKED`, `REJECTED`, `DECLINED`, `CANCELLED`, `EXPIRED`, `REFUNDED`). Format/size checks run automatically on submitted deliverables while final payout release remains an explicit owner action.
-- **Contextual Per-Skill Reputation (`Reputation`, `/api/market/reputation`, `ReputationRegistry.sol`):** Computes real Black Box–linked, per-category track records (`verifiedDeliveries`, `blockedAttempts`, `disputedOrders`, settled DemoUSD volume, unique counterparties, and cold-start `"No history"`) for both buyer agents and vendors, with clickable drill-down links to receipts.
+- **Escrow State Machine, Payment Promise & Delivery Verification:** Transitions orders cleanly across `PROPOSED` → `PENDING` → `ACCEPTED` → `SUBMITTED` → `RELEASED` (plus `DISPUTED`, `SPLIT_SETTLED`, `BLOCKED`, `REJECTED`, `DECLINED`, `CANCELLED`, `EXPIRED`, `REFUNDED`). Format/size checks run automatically on submitted deliverables while final payout release remains an explicit owner action—backed by a **Payment Promise** clock (`REVIEW_WINDOW_HOURS`, default `72h`, clamped to the 15-day MSMED Act s.15 threshold) that auto-releases verified deliveries if the owner stays silent while holding failed deliverables (`releaseHeld`) for manual review or Negotiation Court.
+- **India-First Localization & Illustrative GST Layer (`DemoINR`):** Formats monetary values in Indian numbering (`en-IN` lakh/crore grouping) across UI and proofs, adds an **English / Hindi** (`Noto Sans Devanagari`) UI toggle (`web/lib/i18n.tsx`), validates 15-character GSTIN check digits (`web/lib/gstin.ts`), splits 18% GST into intra-state `CGST + SGST` or inter-state `IGST` with indicative SAC headings, and serves a CSP-isolated printable HTML/JSON invoice at `GET /api/market/orders/[id]/invoice` (explicitly marked as simulated `DemoINR` / non-statutory).
+- **Contextual Per-Skill Reputation (`Reputation`, `/api/market/reputation`, `ReputationRegistry.sol`):** Computes real Black Box–linked, per-category track records (`verifiedDeliveries`, `blockedAttempts`, `disputedOrders`, settled volume, unique counterparties, and cold-start `"No history"`) for both buyer agents and vendors, with clickable drill-down links to receipts.
 - **Hash-Chained Black Box & Public Verifier (`/verify/[token]`):** Computes deterministic SHA-256 event links, recomputes EIP-712 signatures client-side in the browser, verifies 72-byte `PPA1` calldata anchors against EVM JSON-RPC, and lets observers simulate tampering (`Change an amount`, `Delete the newest entry`, `Try raising the budget x10`) to see live verification failure.
 - **4-Minute Guided Demo (`GuidedDemo`):** Interactive 7-step Acme Corp vs. Helper B vs. CleanCo scenario directly inside `/dashboard`.
 - **Operational Controls:** Interactive SVG Lineage Graph (`List` / `Map`), Spend Review & CSV/JSON Audit Export, Transaction Time Machine (historical state replay), Simulated Digital Immune System (`ImmunePanel`), Scoped Dataset Sharing with SHA-256 fingerprinting and instant revocation (`DatasetsPanel`), and Streaming Voice Guardian (`/api/voice/*` with Gnani STT/TTS + OpenAI streaming + offline deterministic parser fallback).
@@ -377,16 +378,16 @@ ProofPay/
 │   │   └── verify-local-e2e.mjs     # End-to-end JSON-RPC verification script
 │   └── test/
 │       ├── harness.mjs              # EthereumJS VM test harness
-│       └── proofpay.test.mjs        # 14 contract verification suites
+│       └── proofpay.test.mjs        # 15 contract verification suites
 ├── web/
 │   ├── app/
-│   │   ├── page.tsx                 # Editorial 3D scroll landing page
+│   │   ├── page.tsx                 # Editorial 3D scroll landing page (Lenis scoped to /)
 │   │   ├── welcome/page.tsx         # MetaMask & Demo Wallet sign-in wizard
 │   │   ├── dashboard/page.tsx       # Owner command center & tabs
 │   │   ├── vendor/page.tsx          # Vendor desk, negotiations & catalog
-│   │   ├── profile/page.tsx         # Wallet, export & account management
+│   │   ├── profile/page.tsx         # Wallet, GSTIN, export & account management
 │   │   ├── verify/[token]/page.tsx  # Public zero-login proof verifier
-│   │   └── api/                     # Auth, Market, Contracts, Voice, Verify API routes
+│   │   └── api/                     # Auth, Market, Contracts, Voice, Verify & Invoice API routes
 │   ├── components/
 │   │   ├── dashboard/               # AgentTree, LineageMap, GuidedDemo, SignCapsule, Orders, Reputation, TimeMachine, Immune, Datasets
 │   │   ├── vendor/                  # VendorDashboard, NegotiationInbox, InsightsPanel, ServicesPanel
@@ -395,21 +396,24 @@ ProofPay/
 │   │   └── verify-proofs.tsx        # Client-side EIP-712 + on-chain anchor verification
 │   ├── lib/
 │   │   ├── capsule.ts & intents.ts  # EIP-712 v2 schemas, W3C VC 2.0 export & signature checks
-│   │   ├── agents.ts                # Hierarchy, temporary suspend/resume & attenuation rules
-│   │   ├── market.ts & market-ops.ts# Guardian, negotiation, escrow & order engine
+│   │   ├── agents.ts                # Hierarchy, DemoINR formatting, temporary suspend/resume & attenuation
+│   │   ├── market.ts & market-ops.ts# Guardian, negotiation, escrow, Payment Promise & order engine
 │   │   ├── court.ts & reputation.ts # Post-delivery Negotiation Court & per-category reputation
-│   │   ├── market-store.ts          # Serialized PostgreSQL / PGlite JSON+event store
+│   │   ├── gst.ts, gstin.ts & i18n.tsx # India GSTIN checksum, CGST/SGST/IGST invoice & EN/HI localization
+│   │   ├── market-store.ts          # Serialized PostgreSQL / PGlite store + persistent nonces/rate limits
 │   │   ├── anchor.ts & anchor-relay.ts # 72-byte PPA1 encoding & RPC anchor submission
-│   │   ├── contracts.ts & contract-relay.ts # Viem contract readers & relayer helpers
+│   │   ├── contracts.ts & contract-relay.ts # Viem contract readers, wallet balance checks & relayer helpers
 │   │   ├── scope-drift-ai.ts        # Escalate-only AI + deterministic heuristic checker
 │   │   ├── advanced-features.ts     # Time Machine & Simulated Digital Immune System
 │   │   └── voice*.ts                # Gnani + OpenAI voice pipeline & deterministic fallback
-│   ├── tests/                       # 141 unit/integration tests + 5 Python E2E suites + verify_chain.py
+│   ├── tests/                       # 172 unit/integration tests + 5 Python E2E suites + verify_chain.py
+│   ├── vercel.json                  # Vercel Next.js build & install configuration
 │   ├── .env.example                 # Template environment configuration
-│   └── next.config.ts               # Cache Components + security headers config
+│   └── next.config.ts               # Cache Components + CSP & security headers config
 └── docs/
     ├── AUDIT.md
     ├── HANDOFF.md
+    ├── ProofPay-India-update.pdf    # India-first, GST, Payment Promise & security summary
     ├── PROOFPAY_PRD_TRD.md
     └── screenshots/                 # 20 verified live screenshots captured from localhost:3000
 ```
@@ -449,7 +453,8 @@ Copy `web/.env.example` to `web/.env.local` and set at minimum `AUTH_SECRET` and
 | `ANCHOR_RPC_URL` | No | `https://sepolia.base.org` | JSON-RPC URL used when anchoring/verifying `PPA1` 72-byte commitments. |
 | `ANCHOR_PRIVATE_KEY` | No | *(local test key only)* | Server relayer key used for on-chain anchoring & contract relays. **Never commit real keys.** |
 | `GUARDIAN_PRIVATE_KEY` | When attesting | *(local dedicated test key only)* | Dedicated signer key for EIP-712 `GuardianAttestation` payloads. Must differ from `ANCHOR_PRIVATE_KEY` (refuses to attest or fall back if unset). |
-| `NEXT_PUBLIC_*_ADDRESS` | No | *(read from local-evm manifest)* | Overrides deployed `DEMO_USD`, `AGENT_REGISTRY`, `MISSION_REGISTRY`, `PROOF_PAY_ESCROW`, `ANCHOR_LOG`, and `REPUTATION_REGISTRY` addresses. |
+| `NEXT_PUBLIC_*_ADDRESS` | No | *(read from manifest)* | Explicit overrides for `DEMO_USD`, `AGENT_REGISTRY`, `MISSION_REGISTRY`, `PROOF_PAY_ESCROW`, `ANCHOR_LOG`, and `REPUTATION_REGISTRY` addresses (set all 6 explicitly on Vercel when Root Directory is `web`). |
+| `REVIEW_WINDOW_HOURS` | No | `72` *(clamped 15d)* | Payment Promise review window before auto-releasing check-passing deliveries. |
 | `OPENAI_API_KEY` | No | *(empty → heuristic fallback)* | Optional OpenAI key for streaming voice interpretation (`gpt-4o-mini`), scope drift advisory, and fallback STT/TTS. |
 | `GNANI_API_KEY` | No | *(empty)* | Optional Gnani.ai key **exclusively for voice STT/TTS** (`prisma-v3.0`, `timbre-v2.5`). |
 
@@ -472,6 +477,16 @@ npm run build && npm run start
 ```
 
 Open **`http://localhost:3000`**, click **Get started**, choose **"No MetaMask? Use a demo wallet"** (or connect MetaMask), and open the **4-min guided demo** inside `/dashboard`.
+
+### 4. Deploying to Vercel & Base Sepolia
+
+1. **Deploy smart contracts to Base Sepolia:** Compile contracts (`cd contracts && npm run compile`) and deploy with a funded Base Sepolia deployer key plus an explicit dedicated `GUARDIAN_SIGNER` address:
+   ```bash
+   DEPLOYER_PRIVATE_KEY=0x... GUARDIAN_SIGNER=0x<guardian_address> node scripts/deploy.mjs
+   ```
+   Ensure `ANCHOR_PRIVATE_KEY` (relayer) is also funded with Base Sepolia ETH and differs from `GUARDIAN_PRIVATE_KEY`.
+2. **Provision PostgreSQL (`DATABASE_URL`):** Embedded `PGlite` is local-only and cannot persist on Vercel serverless functions. Point `DATABASE_URL` to a managed PostgreSQL instance (e.g., Neon; outbound port `5432` required; never Supabase).
+3. **Configure Vercel (`web/vercel.json`):** Set the Vercel project **Root Directory** to `web`, set `AUTH_SECRET` (32+ chars), `AGENT_KEY_SECRET` (32+ chars / 64 hex), `DATABASE_URL`, `CONTRACT_RPC_URL` / `ANCHOR_RPC_URL`, `ANCHOR_PRIVATE_KEY`, `GUARDIAN_PRIVATE_KEY`, `DEMO_MODE` (`0` for strict mode or `1` for showcase demos), and all 6 `NEXT_PUBLIC_*_ADDRESS` contract addresses (`../contracts/deployments/base-sepolia.json` sits outside `web/`).
 
 ---
 
@@ -510,6 +525,7 @@ All routes under `/api/market/*` require a valid authenticated `pp_session` cook
 | | `GET \| POST /api/market/orders` | Lists role-scoped orders; proposes orders through Guardian + AI drift + `PurchaseIntent`. |
 | | `GET \| POST /api/market/orders/[id]` | Advances escrow & Negotiation Court (`fund`, `accept`, `submit`, `reject`, `release`, `cancel`, `decline`, `dispute`, `dispute_respond`, `dispute_resolve`). |
 | | `POST /api/market/orders/[id]/anchor` | Records an on-chain 72-byte `PPA1` anchor hash against an order's log head. |
+| | `GET /api/market/orders/[id]/invoice` | Generates a self-contained printable HTML or `?format=json` illustrative GST invoice for paid/settled orders. |
 | | `POST /api/market/orders/[id]/share` | Creates or revokes a privacy-preserving public `/verify/[token]` share token. |
 | | `GET /api/market/activity` · `/review` · `/reputation` · `/export` · `/stats` · `/insights` | Audit timeline, spend review, per-category agent/vendor contextual reputation, CSV/JSON export, vendor metrics, and pricing insights. |
 | **Negotiation** | `GET \| POST /api/market/negotiations` & `[id]` | Starts structured reverse-auction negotiations, submits owner follow-ups, handles vendor counter-offers. |
@@ -532,7 +548,7 @@ All routes under `/api/market/*` require a valid authenticated `pp_session` cook
 3. **Fair Negotiation Court Settlement:** Neither side can unilaterally override settlement payouts (`dispute_resolve` requires counterparty `dispute_respond` or `DISPUTE_RESPONSE_WINDOW` expiry; identical proposals settle via `mutual`, disagreeing proposals settle via deterministic `rule` evaluation, and client-supplied `arbitrator` overrides are rejected off-chain and in `ProofPayEscrow.sol`).
 4. **Non-Blocking 3-Stage Anchoring:** Anchor jobs claim a short `SENDING` lock token inside Postgres/PGlite, execute blockchain RPC sends outside any database advisory lock, and commit results idempotently in a second short transaction (`POST /api/market/anchors/retry` requires `orderId`, verifies order ownership, and enforces a 10/hr/wallet limit).
 5. **Encrypted Agent Keys & Dedicated Guardian Signer:** Server-custodied agent private keys are encrypted with **AES-256-GCM** using `AGENT_KEY_SECRET` (auto-migrating legacy plaintext entries idempotently and failing closed if unset). `GUARDIAN_PRIVATE_KEY` must be configured independently from `ANCHOR_PRIVATE_KEY` with no ephemeral fallback, and its public address + `ProofPayEscrow.guardianSigner()` alignment are surfaced on `/verify/[token]`.
-6. **Gated Guided Demo & Auth Hardening:** `/api/market/demo/scenario` returns `403` unless `DEMO_MODE=1`, requires EIP-191 signatures from `[DEMO]` test wallets, marks demo accounts/services/orders `DEMO`, and uses synthetic CSV rows (`user1@example.com`). Login challenge nonces (`pp_used_nonces`) and rate limits (`pp_rate_limits`) persist in Postgres/PGlite, and responses include a restrictive `Content-Security-Policy` header.
+6. **Gated Guided Demo & Auth Hardening:** `/api/market/demo/scenario` returns `403` unless `DEMO_MODE=1`, requires EIP-191 signatures from `[DEMO]` test wallets, and uses synthetic CSV rows (`user1@example.com`). Challenge and session cookies enforce separate JWT audiences (`proofpay:challenge` vs. `proofpay:session`), single-use login nonces (`pp_used_nonces`) and API rate limits (`pp_rate_limits`) persist in Postgres/PGlite, and responses enforce a restrictive `Content-Security-Policy` header.
 7. **Secrets Hygiene:** No private keys or API secrets live in client bundles (`NEXT_PUBLIC_*` only holds contract addresses). `.env.local` and PGlite data directories remain untracked.
 
 ---
@@ -545,7 +561,7 @@ All automated checks were executed after the final changes on branch `saima`:
 | :--- | :--- | :--- | :--- |
 | **Solidity Compilation & Contract Tests** | `cd contracts && npm test` | **15 / 15 passed** (0 failed, 0 skipped) | Compiled 6 Solidity `0.8.28` contracts + ran EthereumJS VM suites (`proofpay.test.mjs`), including fair dispute windows/mutual/rule settlement & contract-written `ReputationRegistry`. |
 | **Local EVM JSON-RPC E2E** | `node --import ../web/tests/register.mjs contracts/scripts/verify-local-e2e.mjs` | **PASSED** (`LOCAL EVM JSON-RPC END-TO-END VERIFICATION PASSED`) | Spawns `local-rpc.mjs` on `:18545`, signs v2 capsules + intents + dedicated Guardian attestations and executes transactions + reverts on-chain. |
-| **Web Unit & Security Regression Tests** | `cd web && npm test` | **150 / 150 passed** (0 failed, 0 skipped) | Includes 9 security & adversarial regression suites (`security-fixes.test.mts`) covering receipt/replay spoofing, symmetric dispute fairness, 3-stage locking, prefix anchor verification, AES-256-GCM key vault/migration, dedicated Guardian key checks, persistent login nonce replay, and DB rate limits. |
+| **Web Unit & Security Regression Tests** | `cd web && npm test` | **172 / 172 passed** (0 failed, 0 skipped) | Covers capsule v2/intents, policy/delegation, court/negotiation, auth token audience separation (`auth-tokens.test.mts`), Payment Promise (`payment-promise.test.mts`), GSTIN/GST math (`gst.test.mts`), wallet balance reads, and 9 security/audit suites (`security-fixes.test.mts`). |
 | **TypeScript & ESLint** | `cd web && npx tsc --noEmit && npm run lint` | **0 errors, 0 warnings** | Full TypeScript & Next.js ESLint check across `web/`. |
 | **Production Build** | `cd web && npm run build` | **Passed** (39 routes compiled) | Next.js `16.4.6` Turbopack production build. |
 | **Full-Stack E2E Suites** | `cd web && python tests/run_e2e.py` | **5 / 5 suites passed** | Live HTTP workflows against `next start`: `e2e_market.py` (`DEMO_MODE=0`, nonce replay, fake `verify_tx`/kill-switch rejection), `e2e_profile.py`, `e2e_verify.py`, `e2e_insights.py`, and `e2e_demo_and_features.py` (`DEMO_MODE=1`, signed demo delivery, fair Negotiation Court, anchor retry rate limit). |
@@ -558,7 +574,7 @@ All automated checks were executed after the final changes on branch `saima`:
 ## Current Status, Limitations & Manual MetaMask Guide
 
 ### Honest Scope & Verified Limitations
-- **Simulated Funds (`DemoUSD`):** All token balances and escrow settlements inside the marketplace use simulated 6-decimal `DemoUSD` without fiat rails or mainnet value.
+- **Simulated Funds (`DemoINR` / `DemoUSD`):** All token balances and escrow settlements inside the marketplace use simulated display `DemoINR` backed by the 6-decimal `DemoUSD` ERC-20 test token without fiat rails or mainnet value.
 - **Automated Checks Used Local EVM & Demo Wallet:** Smart contracts, EIP-712 v2 signatures, and EVM reverts (`local-evm`, Chain ID `84532`) were verified live against the local EthereumJS JSON-RPC node (`local-rpc.mjs`). **Live Base Sepolia RPC transactions, external MetaMask browser extension prompts, live OpenAI API inference, and live Gnani.ai STT/TTS audio calls were NOT executed in this offline environment** (API keys were intentionally unset; voice and scope-drift cleanly exercised deterministic fallbacks).
 - **Landing Mobile Viewport Measurement:** Interactive app routes (`/welcome`, `/dashboard`, `/vendor`, `/verify/[token]`) measure `scrollWidth <= innerWidth` at `1280×800`, `768×1024`, and `390×844`. On the 3D landing stage (`/`), Chrome mobile emulation scaled initial layout viewport to `453px` width without visible clipping (`overflow-hidden` stage).
 
