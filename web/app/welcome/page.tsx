@@ -29,9 +29,10 @@ export default function Welcome() {
       </header>
       <main className="welcome-rise flex min-h-[calc(100svh-5rem)] items-center justify-center px-6 pb-16 lg:justify-start lg:pl-[6vw]">
         <WelcomeWizard />
-        <GuardianBot />
-        <DoodleField />
       </main>
+      {/* Outside <main>: its entrance animation uses a transform, which would pin these to the page instead of the window. */}
+      <GuardianBot />
+      <DoodleField />
     </>
   );
 }
