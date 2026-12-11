@@ -291,13 +291,6 @@ const GOOD = [
   "Every step goes into a tamper-evident record that anyone can verify.",
   "You can just talk to it, use it in Hindi, and get GST invoices.",
 ];
-const NOT_YET = [
-  "Money is simulated (DemoINR) on a test network. No real UPI or bank payments yet.",
-  "The smart contracts have not been audited.",
-  "Delivery checks look only at format and size, so a person judges the quality.",
-  "On-chain steps rely on a free test network that can be slow or run out of test funds.",
-];
-
 function Points({ title, items, mark, tone }: { title: string; items: string[]; mark: string; tone: string }) {
   const t = useT();
   return (
@@ -336,12 +329,11 @@ function Ask() {
             <CloseButton onClick={() => setMode("off")} label={t("Close the guide")} />
           </div>
           <p className="mt-3 font-display text-2xl leading-snug font-semibold tracking-[-0.02em] text-ink">
-            {why ? t("Why ProofPay, honestly") : t("Hi! I'm the Guardian. I'll be guiding you through ProofPay.")}
+            {why ? t("Why ProofPay") : t("Hi! I'm the Guardian. I'll be guiding you through ProofPay.")}
           </p>
           {why && (
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <div className="mt-4">
               <Points title="What is good" items={GOOD} mark="✓" tone="text-verified" />
-              <Points title="Not there yet" items={NOT_YET} mark="!" tone="text-blocked" />
             </div>
           )}
           <div className="mt-5 flex flex-wrap items-center gap-3">
@@ -352,7 +344,7 @@ function Ask() {
               {t("I'll explore myself")}
             </button>
             <button type="button" onClick={() => setWhy((v) => !v)} className="text-sm text-ink underline">
-              {why ? t("Back") : t("Why ProofPay? Strengths and limits")}
+              {why ? t("Back") : t("Why ProofPay?")}
             </button>
           </div>
         </div>
