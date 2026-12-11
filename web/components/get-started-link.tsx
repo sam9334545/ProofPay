@@ -59,7 +59,7 @@ export function GetStartedLink({ className, children }: { className?: string; ch
 
   return (
     <>
-      <a href="/welcome" onClick={go} className={className}>
+      <a href="/welcome" data-guide="get-started" onClick={go} className={className}>
         {children}
       </a>
       {wipe && (

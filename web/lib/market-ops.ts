@@ -1117,15 +1117,18 @@ export function signingRequest(
 
   const cfg = resolveContracts();
   const agentWallet = ensureAgentWallet(db, agent);
-  const nonce = newNonce();
+  // Reuse an unanswered request: two requests at once must not leave the first one unsignable.
+  const nonce = agent.pendingNonce ?? newNonce();
   agent.pendingNonce = nonce;
   const vc = cfg.MissionRegistry ?? defaultVerifyingContract();
   const fields = { ...capsuleFields(agent, s.address), parentHash, agentWallet, version: "2" as const, verifyingContract: vc };
 
   let registration: { typedData: ReturnType<typeof registerAgentTypedData>; agentWallet: string; nonce: string; deadline: number } | undefined;
   if (!agent.agentRegistration) {
-    const regNonce = newNonce();
-    const deadlineSec = Math.floor(now / 1000) + 3600;
+    const nowSec = Math.floor(now / 1000);
+    const open = agent.pendingReg && agent.pendingReg.deadline > nowSec + 600 ? agent.pendingReg : null;
+    const regNonce = open?.nonce ?? newNonce();
+    const deadlineSec = open?.deadline ?? nowSec + 3600;
     const regVc = cfg.AgentRegistry ?? defaultVerifyingContract();
     const regTd = registerAgentTypedData({ owner: s.address, agentId: agent.id, agentWallet, nonce: regNonce, deadlineSec, verifyingContract: regVc });
     agent.pendingReg = { nonce: regNonce, deadline: deadlineSec, agentSig: "", verifyingContract: regVc };

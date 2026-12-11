@@ -264,6 +264,7 @@ export function WelcomeWizard() {
                   key={r}
                   type="button"
                   role="radio"
+                  data-guide={r === "owner" ? "role-owner" : undefined}
                   aria-checked={role === r}
                   onClick={() => switchRole(r)}
                   className={`border-2 border-ink px-3 py-2.5 text-left transition-colors ${role === r ? "bg-verified text-paper" : "bg-paper-raised text-ink hover:bg-paper"}`}
@@ -302,7 +303,7 @@ export function WelcomeWizard() {
             {mode === "login" && signedIn && signedIn.role === role && (
               <div className="mt-6 border-2 border-ink bg-[#e3f4ec] p-4">
                 <p className="font-mono text-[0.72rem] text-ink-soft">You are already logged in as {short(signedIn.address)}</p>
-                <Link href={home} className={`${primary} mt-3 block text-center`}>
+                <Link href={home} data-guide="go-dashboard" className={`${primary} mt-3 block text-center`}>
                   {role === "vendor" ? t("Go to your vendor dashboard") : t("Go to your dashboard")}
                 </Link>
                 <button type="button" onClick={signOut} className="mt-3 w-full text-center text-sm text-ink-soft underline">
@@ -310,7 +311,7 @@ export function WelcomeWizard() {
                 </button>
               </div>
             )}
-            <button type="button" onClick={connect} disabled={busy} className={`${primary} mt-7 w-full`}>
+            <button type="button" data-guide="metamask" onClick={connect} disabled={busy} className={`${primary} mt-7 w-full`}>
               {busy ? t("Waiting for MetaMask…") : mode === "login" ? t("Log in with MetaMask") : t("Connect MetaMask")}
             </button>
             {error && (
@@ -325,6 +326,7 @@ export function WelcomeWizard() {
             )}
             <button
               type="button"
+              data-guide="demo-wallet"
               onClick={useDemoWallet}
               className="mt-3 w-full border border-line-strong bg-paper-raised px-6 py-3.5 text-sm font-medium text-ink transition-colors hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
             >
@@ -413,7 +415,7 @@ export function WelcomeWizard() {
                 {error}
               </p>
             )}
-            <button type="submit" disabled={!org.trim() || !name.trim() || busy} className={`${primary} mt-7 w-full`}>
+            <button type="submit" data-guide="wizard-continue" disabled={!org.trim() || !name.trim() || busy} className={`${primary} mt-7 w-full`}>
               {busy ? t("Creating your account…") : t("Continue")}
             </button>
           </form>
@@ -451,7 +453,7 @@ export function WelcomeWizard() {
                 ? "Next you list what you sell and answer requests from agents. No funds move at any step."
                 : "Next you create agents and set what each one may spend. No funds move at any step."}
             </p>
-            <Link href={home} className={`${primary} mt-7 block text-center`}>
+            <Link href={home} data-guide="wizard-open" className={`${primary} mt-7 block text-center`}>
               {role === "vendor" ? t("Open your vendor dashboard") : t("Open your dashboard")}
             </Link>
             <Link href="/" className="mt-4 block text-center text-sm text-ink-soft underline">

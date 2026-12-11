@@ -291,6 +291,7 @@ export function VoiceAgent({
       <div className="mt-6 flex flex-col items-center">
         <button
           type="button"
+          data-guide="voice-mic"
           onClick={toggleMic}
           aria-pressed={listening}
           aria-label={listening ? "Stop and send" : status === "speaking" ? "Skip speech" : "Start talking"}
