@@ -7,6 +7,8 @@ import { ActivityFeed } from "@/components/activity-feed";
 import { AgentTree } from "@/components/dashboard/agent-tree";
 import { DatasetsPanel } from "@/components/dashboard/datasets-panel";
 import { GuidedDemo } from "@/components/dashboard/guided-demo";
+import { GuardianGuide, useVoiceDone } from "@/components/guardian-guide";
+import { dashboardScene, demoProgress } from "@/lib/guide";
 import { ImmunePanel } from "@/components/dashboard/immune-panel";
 import { ManualForm } from "@/components/dashboard/manual-form";
 import { SignCapsule } from "@/components/dashboard/sign-capsule";
@@ -64,6 +66,13 @@ export function Dashboard() {
   const [demoOpen, setDemoOpen] = useState(false);
   const [contracts, setContracts] = useState<ContractInfo | null>(null);
   const statuses = useRef<Map<string, string> | null>(null);
+  const [demoEnabled, setDemoEnabled] = useState<boolean | null>(null);
+  const voiceDone = useVoiceDone();
+
+  useEffect(() => {
+    if (!account) return;
+    void api<{ enabled: boolean }>("/api/market/demo/scenario").then((r) => setDemoEnabled(r.ok && r.data.enabled));
+  }, [account]);
 
   const refresh = useCallback(async () => {
     const [a, o, s, k, c] = await Promise.all([
@@ -306,7 +315,7 @@ export function Dashboard() {
               <p className="mt-2 inline-block border border-line-strong px-2 py-1 font-mono text-[0.68rem] text-ink-soft"><strong className="text-ink">SIMULATED:</strong> money and escrow are DemoINR, nothing real moves. <strong className="text-ink">REAL:</strong> wallet signatures, the Guardian rules, the hash-chained record and on-chain anchors.</p>
             </div>
             <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={() => setDemoOpen((v) => !v)} className="border-2 border-ink bg-paper-raised px-3.5 py-2.5 text-sm font-medium text-ink hover:bg-paper">
+              <button type="button" data-guide="demo-toggle" onClick={() => setDemoOpen((v) => !v)} className="border-2 border-ink bg-paper-raised px-3.5 py-2.5 text-sm font-medium text-ink hover:bg-paper">
                 {demoOpen ? "Hide 4-min demo" : "4-min guided demo"}
               </button>
               {killState?.paused ? (
@@ -318,7 +327,7 @@ export function Dashboard() {
                   Kill switch
                 </button>
               )}
-              <button type="button" onClick={() => { setTab("agents"); setForm({ open: true, parentId: null }); }} className="border-2 border-ink bg-ink px-4 py-2.5 text-sm font-medium text-paper transition-colors hover:bg-authority">
+              <button type="button" data-guide="new-agent" onClick={() => { setTab("agents"); setForm({ open: true, parentId: null }); }} className="border-2 border-ink bg-ink px-4 py-2.5 text-sm font-medium text-paper transition-colors hover:bg-authority">
                 + New agent
               </button>
             </div>
@@ -364,7 +373,7 @@ export function Dashboard() {
 
           <div role="tablist" aria-label="Workspace" className="flex flex-wrap gap-2 border-b-2 border-ink pb-3">
             {TABS.map((tb) => (
-              <button key={tb.id} type="button" role="tab" aria-selected={tab === tb.id} onClick={() => setTab(tb.id)} className={`border-2 border-ink px-4 py-2 text-sm font-medium ${tab === tb.id ? "bg-ink text-paper" : "bg-paper-raised text-ink hover:bg-paper"}`}>
+              <button key={tb.id} type="button" role="tab" data-guide={`tab-${tb.id}`} aria-selected={tab === tb.id} onClick={() => setTab(tb.id)} className={`border-2 border-ink px-4 py-2 text-sm font-medium ${tab === tb.id ? "bg-ink text-paper" : "bg-paper-raised text-ink hover:bg-paper"}`}>
                 {t(tb.label)} {["agents", "market", "orders"].includes(tb.id) && <span className="ml-1 font-mono text-xs opacity-70">{tb.n}</span>}
               </button>
             ))}
@@ -491,6 +500,9 @@ export function Dashboard() {
           {tab === "datasets" && <DatasetsPanel agents={agents} orders={orders} services={services} />}
         </section>
       </main>
+      {demoEnabled !== null && now > 0 && (
+        <GuardianGuide scene={dashboardScene(demoProgress(agents, orders, services), { demoEnabled, demoOpen, signing: !!signing, voiceDone }, agents, orders)} />
+      )}
     </>
   );
 }

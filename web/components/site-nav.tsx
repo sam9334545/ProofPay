@@ -70,6 +70,7 @@ export function SiteNav() {
           </span>
           {signedIn ? (
             <Link
+              data-guide="open-app"
               href={signedIn === "vendor" ? "/vendor" : "/dashboard"}
               className="bg-ink px-5 py-2.5 text-sm font-medium text-paper transition-colors hover:bg-authority focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
             >

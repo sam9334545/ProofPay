@@ -149,3 +149,15 @@ test("a shared receipt re-verifies on its own, from public data alone", async ()
   assert.notEqual(await recoverSigner(tampered, receipt.capsule.signature), receipt.capsule.signer, "an edited budget no longer matches the signature");
   assert.ok(!JSON.stringify(receipt).includes(agent.task), "the private task text is not in the receipt");
 });
+
+test("asking twice gives the same request, so an earlier copy can still be signed", async () => {
+  // The browser can ask twice at once (React runs effects twice in development); neither answer may be left stale.
+  const { db } = world();
+  const a = fresh(db);
+  const first = ops.signingRequest(db, owner, a.id, T0);
+  const second = ops.signingRequest(db, owner, a.id, T0 + 5);
+  assert.ok(first.ok && second.ok);
+  const sign = (td: unknown) => ownerAcct.signTypedData(toViem(td as AnyTypedData) as Parameters<typeof ownerAcct.signTypedData>[0]);
+  const r = await ops.submitSignature(db, owner, a.id, await sign(first.data.typedData), T0 + 10, await sign(first.data.registration!.typedData));
+  assert.ok(r.ok, r.ok ? "" : r.error);
+});

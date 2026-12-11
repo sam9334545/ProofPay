@@ -6,6 +6,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { api } from "@/lib/market-client";
 import type { Agent } from "@/lib/agents";
 import type { Order, Service } from "@/lib/market";
+import { demoProgress } from "@/lib/guide";
 
 type Props = {
   agents: Agent[];
@@ -48,13 +49,7 @@ export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgen
     };
   }, []);
 
-  const agentA = agents.find((a) => a.name === "Agent A (Acme)");
-  const helperB = agents.find((a) => a.name === "Helper B");
-  const cleanSvc = services.find((s) => s.demo && s.title.startsWith("Q3 Customer Dataset Cleaning"));
-  const streamSvc = services.find((s) => s.demo && s.title.startsWith("4K Streaming Team Bundle"));
-
-  const blockedOrder = orders.find((o) => helperB && o.agentId === helperB.id && o.status === "BLOCKED");
-  const legitOrder = orders.find((o) => agentA && o.agentId === agentA.id && cleanSvc && o.serviceId === cleanSvc.id);
+  const { agentA, helperB, cleanSvc, streamSvc, blockedOrder, legitOrder, done } = demoProgress(agents, orders, services);
 
   const call = async <T,>(step: string, body: Record<string, unknown> = {}) => {
     setBusy(true);
@@ -93,13 +88,7 @@ export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgen
     );
   }
 
-  const step1Done = !!agentA?.capsule;
-  const step2Done = !!helperB?.capsule;
-  const step3Done = !!blockedOrder;
-  const step4Done = !!helperB && helperB.status === "revoked";
-  const step5Done = !!legitOrder && legitOrder.status !== "PROPOSED" && legitOrder.status !== "BLOCKED";
-  const step6Done = !!legitOrder && legitOrder.status === "RELEASED";
-  const step7Done = !!legitOrder && (legitOrder.anchors?.length ?? 0) > 0 && !!legitOrder.shareToken;
+  const [step1Done, step2Done, step3Done, step4Done, step5Done, step6Done, step7Done] = done;
 
   const steps = [
     { n: 1, title: "Setup & sign Agent A (₹5,000 DemoINR)", done: step1Done },
@@ -159,11 +148,11 @@ export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgen
             {st.n === 1 && !step1Done && (
               <div className="flex gap-2">
                 {!agentA ? (
-                  <button type="button" disabled={busy} onClick={() => void call("setup")} className="border-2 border-ink bg-ink px-3 py-1.5 text-xs font-medium text-paper hover:bg-authority disabled:opacity-50">
+                  <button type="button" disabled={busy} data-guide="demo-setup" onClick={() => void call("setup")} className="border-2 border-ink bg-ink px-3 py-1.5 text-xs font-medium text-paper hover:bg-authority disabled:opacity-50">
                     1. Create Acme setup
                   </button>
                 ) : (
-                  <button type="button" onClick={() => onSignAgent(agentA)} className="border-2 border-ink bg-verified px-3 py-1.5 text-xs font-medium text-paper">
+                  <button type="button" data-guide="demo-sign-a" onClick={() => onSignAgent(agentA)} className="border-2 border-ink bg-verified px-3 py-1.5 text-xs font-medium text-paper">
                     Sign Agent A (manual)
                   </button>
                 )}
@@ -173,11 +162,11 @@ export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgen
             {st.n === 2 && step1Done && !step2Done && (
               <div className="flex gap-2">
                 {!helperB ? (
-                  <button type="button" disabled={busy} onClick={() => void call("create_helper", { parentId: agentA!.id })} className="border-2 border-ink bg-ink px-3 py-1.5 text-xs font-medium text-paper hover:bg-authority disabled:opacity-50">
+                  <button type="button" disabled={busy} data-guide="demo-create-helper" onClick={() => void call("create_helper", { parentId: agentA!.id })} className="border-2 border-ink bg-ink px-3 py-1.5 text-xs font-medium text-paper hover:bg-authority disabled:opacity-50">
                     Create Helper B (₹1,500)
                   </button>
                 ) : (
-                  <button type="button" onClick={() => onSignAgent(helperB)} className="border-2 border-ink bg-verified px-3 py-1.5 text-xs font-medium text-paper">
+                  <button type="button" data-guide="demo-sign-b" onClick={() => onSignAgent(helperB)} className="border-2 border-ink bg-verified px-3 py-1.5 text-xs font-medium text-paper">
                     Sign Helper B (manual)
                   </button>
                 )}
@@ -188,7 +177,7 @@ export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgen
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => void call("attempt_blocked", { agentId: helperB!.id, serviceId: streamSvc.id })}
+                data-guide="demo-block" onClick={() => void call("attempt_blocked", { agentId: helperB!.id, serviceId: streamSvc.id })}
                 className="border-2 border-blocked bg-blocked px-3 py-1.5 text-xs font-medium text-paper disabled:opacity-50"
               >
                 Simulate bad purchase (StreamFlix)
@@ -202,7 +191,7 @@ export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgen
             )}
 
             {st.n === 4 && step3Done && !step4Done && helperB && (
-              <button type="button" disabled={busy} onClick={() => void onRevokeAgent(helperB.id)} className="border-2 border-blocked px-3 py-1.5 text-xs font-medium text-blocked hover:bg-blocked hover:text-paper">
+              <button type="button" disabled={busy} data-guide="demo-revoke" onClick={() => void onRevokeAgent(helperB.id)} className="border-2 border-blocked px-3 py-1.5 text-xs font-medium text-blocked hover:bg-blocked hover:text-paper">
                 Revoke Helper B (manual)
               </button>
             )}
@@ -212,13 +201,13 @@ export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgen
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void call("propose_legit", { agentId: agentA.id, serviceId: cleanSvc.id })}
+                  data-guide="demo-propose" onClick={() => void call("propose_legit", { agentId: agentA.id, serviceId: cleanSvc.id })}
                   className="border-2 border-ink bg-ink px-3 py-1.5 text-xs font-medium text-paper"
                 >
                   Agent A proposes CleanCo (₹1,400)
                 </button>
               ) : (
-                <button type="button" onClick={() => onOpenOrder(legitOrder.id)} className="border-2 border-ink bg-verified px-3 py-1.5 text-xs font-medium text-paper">
+                <button type="button" data-guide="demo-open-order" onClick={() => onOpenOrder(legitOrder.id)} className="border-2 border-ink bg-verified px-3 py-1.5 text-xs font-medium text-paper">
                   Open order & fund escrow (manual)
                 </button>
               )
@@ -229,13 +218,13 @@ export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgen
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void call("vendor_deliver", { orderId: legitOrder.id })}
+                  data-guide="demo-deliver" onClick={() => void call("vendor_deliver", { orderId: legitOrder.id })}
                   className="border-2 border-ink bg-ink px-3 py-1.5 text-xs font-medium text-paper"
                 >
                   Have CleanCo deliver CSV
                 </button>
               ) : (
-                <button type="button" onClick={() => onOpenOrder(legitOrder.id)} className="border-2 border-ink bg-verified px-3 py-1.5 text-xs font-medium text-paper">
+                <button type="button" data-guide="demo-inspect" onClick={() => onOpenOrder(legitOrder.id)} className="border-2 border-ink bg-verified px-3 py-1.5 text-xs font-medium text-paper">
                   Inspect CSV & release payout (manual)
                 </button>
               )
@@ -244,12 +233,12 @@ export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgen
             {st.n === 7 && step6Done && legitOrder && (
               <div className="flex flex-wrap items-center gap-2">
                 {!legitOrder.shareToken && (
-                  <button type="button" disabled={busy} onClick={() => void shareAndAnchor()} className="border-2 border-ink bg-ink px-3 py-1.5 text-xs font-medium text-paper">
+                  <button type="button" disabled={busy} data-guide="demo-anchor" onClick={() => void shareAndAnchor()} className="border-2 border-ink bg-ink px-3 py-1.5 text-xs font-medium text-paper">
                     Anchor & create verify link
                   </button>
                 )}
                 {legitOrder.shareToken && (
-                  <Link href={`/verify/${legitOrder.shareToken}`} target="_blank" className="border-2 border-verified px-3 py-1.5 text-xs font-medium text-verified hover:bg-verified hover:text-paper">
+                  <Link data-guide="demo-verify" href={`/verify/${legitOrder.shareToken}`} target="_blank" className="border-2 border-verified px-3 py-1.5 text-xs font-medium text-verified hover:bg-verified hover:text-paper">
                     Open public verify page →
                   </Link>
                 )}

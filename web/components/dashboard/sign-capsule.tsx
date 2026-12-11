@@ -267,7 +267,7 @@ export function SignCapsule({ agent, address, onSigned, onClose }: { agent: Agen
           </p>
         )}
         <div className="mt-5 flex items-center gap-4">
-          <button type="button" onClick={sign} disabled={busy || !req} className="flex-1 border-2 border-ink bg-ink px-5 py-3 text-sm font-medium text-paper hover:bg-authority disabled:opacity-40">
+          <button type="button" data-guide="sign-confirm" onClick={sign} disabled={busy || !req} className="flex-1 border-2 border-ink bg-ink px-5 py-3 text-sm font-medium text-paper hover:bg-authority disabled:opacity-40">
             {busy ? "Waiting for your wallet…" : req?.registration ? "Register wallet & sign v2 limits" : "Sign v2 limits with my wallet"}
           </button>
           <button type="button" onClick={onClose} className="text-sm text-ink-soft underline">

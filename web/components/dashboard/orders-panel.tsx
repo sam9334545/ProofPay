@@ -199,7 +199,7 @@ function Card({ order, now, open, onToggle, onChange }: { order: Order; now: num
           <div className="flex flex-wrap gap-3">
             {order.status === "PROPOSED" && (
               <>
-                <button type="button" disabled={busy} onClick={() => void act("fund", { confirm: order.verdict.decision === "REVIEW" })} className="border-2 border-ink bg-verified px-5 py-2.5 text-sm font-medium text-paper hover:brightness-95 disabled:opacity-50">
+                <button type="button" disabled={busy} data-guide="order-fund" onClick={() => void act("fund", { confirm: order.verdict.decision === "REVIEW" })} className="border-2 border-ink bg-verified px-5 py-2.5 text-sm font-medium text-paper hover:brightness-95 disabled:opacity-50">
                   {order.verdict.decision === "REVIEW" ? "Approve, lock" : "Lock"} {amountText(order.amount)} and send
                 </button>
                 <button type="button" disabled={busy} onClick={() => void act("cancel")} className="px-3 text-sm text-ink-soft underline">
@@ -214,7 +214,7 @@ function Card({ order, now, open, onToggle, onChange }: { order: Order; now: num
             )}
             {order.status === "SUBMITTED" && (
               <>
-                <button type="button" disabled={busy} onClick={() => void act("release")} className="border-2 border-ink bg-verified px-5 py-2.5 text-sm font-medium text-paper hover:brightness-95 disabled:opacity-50">
+                <button type="button" disabled={busy} data-guide="order-release" onClick={() => void act("release")} className="border-2 border-ink bg-verified px-5 py-2.5 text-sm font-medium text-paper hover:brightness-95 disabled:opacity-50">
                   {t("Release {amount} to {vendor}", { amount: amountText(order.amount), vendor: order.vendorName })}
                 </button>
                 <button type="button" onClick={() => setRejecting((v) => !v)} className="border-2 border-ink bg-paper-raised px-5 py-2.5 text-sm font-medium text-ink hover:bg-paper">

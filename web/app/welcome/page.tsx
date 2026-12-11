@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { DoodleField } from "@/components/doodle-field";
 import { GuardianBot } from "@/components/guardian-bot";
+import { WelcomeGuide } from "@/components/welcome-guide";
 import { WelcomeWizard } from "@/components/welcome-wizard";
 
 export const metadata: Metadata = {
@@ -33,6 +34,7 @@ export default function Welcome() {
       {/* Outside <main>: its entrance animation uses a transform, which would pin these to the page instead of the window. */}
       <GuardianBot />
       <DoodleField />
+      <WelcomeGuide />
     </>
   );
 }
