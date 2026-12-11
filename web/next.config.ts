@@ -23,6 +23,7 @@ const nextConfig: NextConfig = {
               "frame-ancestors 'none'",
               "form-action 'self'",
               "img-src 'self' data: blob:",
+              "media-src 'self' blob:",
               "font-src 'self' data:",
               "style-src 'self' 'unsafe-inline'",
               // React's development build needs eval for its error overlay and stacks; production never gets it.
