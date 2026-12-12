@@ -86,3 +86,56 @@ To demo alone with no second person, click the demo setup so the [DEMO] vendors 
 - **Live site** needs `DEMO_MODE=1` and `OPENAI_API_KEY` to match the demo; the relayer wallet needs test ETH for on-chain steps.
 - **Honest wording** for judges: test money on a public test network, contracts not audited, GST invoice illustrative, helper limits are not on-chain.
 - **Disk:** if your laptop disk is full, point Claude Code's temp folder at another drive: `CLAUDE_CODE_TMPDIR=/path/on/ssd`.
+
+---
+
+## 7. How payment works (explain it like this)
+
+Money is locked **before** the work and paid out **after** the work is delivered and checked.
+
+1. **Propose:** the agent proposes a purchase. The Guardian checks it against the signed limits (budget, category, per-purchase cap, vendors). If it fails: blocked, no money moves.
+2. **Fund (before the work):** the money is locked in escrow. An autonomous agent does this itself when the Guardian approves. In "ask me first" mode, or when the Guardian wants a review, the owner confirms.
+3. **Accept:** the vendor sees the order with the money already locked. If they decline or do not answer in time: full refund.
+4. **Deliver:** the vendor uploads the work. The app runs automatic checks (format, minimum length, size) and records the file's SHA-256 fingerprint.
+5. **Release (after the work):** the owner clicks **Release**, or the **payment-promise clock** pays the vendor automatically if the checks passed and the owner stayed silent (72 hours by default, never more than 15 days). Through the agent API the agent itself releases when the checks pass, or sends the order to dispute when they fail.
+6. **Problems:** reject once for a redo, or open a dispute. Negotiation Court can split the payment. No delivery in time: refund. Failed checks: the money stays held until the owner or the Court decides.
+7. **Record:** every step goes into the hash-chained record behind the public proof link.
+
+**Real vs simulated:** balances, escrow and payouts are tracked inside the app in simulated DemoINR. The escrow contracts are deployed on Base Sepolia, but **on-chain payment through the live app has not been tested**; do not claim it works live until someone has done it. A real rail (UPI) needs a licensed partner.
+
+In the hands-off job: the agent funds the escrow itself, the vendor delivers, then the owner releases (or the 72-hour promise pays). Only the labelled [DEMO] vendors are paid by the agent automatically, so the demo can run alone.
+
+## 8. "How do we know the vendor is not a scammer?"
+
+What protects the buyer today, in layers (none is perfect):
+
+- **Escrow:** a scammer is not paid until work arrives.
+- **Automatic delivery checks** and a file fingerprint. If the checks fail, the money stays held.
+- **Owner review** before release, one redo, then dispute and Negotiation Court (split or refund).
+- **Vendor reputation** (jobs paid, acceptance rate, reply speed) and the Guardian's vendor allow-list.
+- **The signed limits** cap how much any one bad purchase can cost, and helpers get only a small share.
+
+**The honest weak spot is quality.** The checks prove the file has the right shape, not that the cleaning is good. A vendor could return a junk file that passes. Things to build, most useful first:
+
+1. **Quality checks against the input file** (for data-cleaning style jobs). Compare the delivery with `Order.input`:
+   - it must not be identical to the input (catches "send it back unchanged"),
+   - same columns as the input,
+   - no duplicate rows left, row count not larger than the input,
+   - every email valid, no blank required fields, trimmed spaces and consistent casing,
+   - the checks and their results are shown to the owner in plain words.
+   Add them next to `checkDeliverable` in `web/lib/market.ts`, with unit tests; show them in `orders-panel.tsx`.
+2. **Start small with new vendors:** cap the first orders from a vendor with no history (for example, a low per-order limit), and raise it after verified deliveries.
+3. **Milestone payments for bigger jobs:** release part of the money on a first sample, the rest on the final delivery.
+4. **Optional AI quality review** of the delivery (advisory only: it may hold a release, never approve one).
+5. **Vendor identity and a bond:** a vendor deposit that is lost on a lost dispute.
+
+Trust principle to keep: **AI may make a decision stricter, never looser.** Keep every new check in that spirit.
+
+## 9. Order of work for you (suggested)
+
+1. Run the app once end to end by eye (Section 5) and fix what you see. Record the demo video.
+2. Vendor selection: relevance first, then trust; new-vendor boost; synonyms or embeddings (Section 3).
+3. Quality checks against the input file (Section 8, item 1).
+4. Jobs that are not only files: `file`, `link`, `details`, or `nothing` (Section 4).
+5. Per-order buyer and vendor chat (Section 4, item 3).
+6. Test one real on-chain escrow on Base Sepolia through the app (needs test ETH in the relayer wallet).

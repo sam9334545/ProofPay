@@ -80,6 +80,8 @@ This follows the **Guardian guide** (the robot helper inside the app), in the sa
 - **Say:** "This one is inside the limits, so it is approved. The money is locked in escrow. The vendor is not paid yet."
 - **Why use it:** the vendor knows the money exists. The buyer knows it is not paid until the work arrives. Both sides are protected.
 
+> **Say about payment (30 seconds, any time):** "The money is locked in escrow before the work starts, so the vendor knows it exists. It is paid out only after the work is delivered and checked. If the vendor never delivers, I am refunded. If I say nothing and the checks passed, the vendor is paid after 72 hours. If we disagree, the Negotiation Court can split it. The money in this demo is test money."
+
 ### Step 9a of 9. The vendor delivers, then release the payment
 - **Click:** **Deliver** (the demo vendor submits the work), **Inspect** the delivery checks, then **Release**.
 - **Say:** "The work arrived. The delivery is checked automatically. Then the payment is released and a GST invoice is ready."
