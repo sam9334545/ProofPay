@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { executeAutonomousAgentRun } from "@/lib/agent-runner";
 import { seedLaptopMarket } from "@/lib/demo-market";
 import { authed, bad, readJson, run } from "@/lib/market-api";
-import { actOnOrder, listable, startNegotiation, vendorBadges } from "@/lib/market-ops";
+import { listable, sellerAgentAnswer, startNegotiation, vendorBadges } from "@/lib/market-ops";
 import { floorOf, scoreParts } from "@/lib/negotiate";
 import { sellerStance } from "@/lib/seller-agent";
 import { judgeSellers, type Situation } from "@/lib/seller-judgment";
@@ -93,13 +93,15 @@ export async function POST(req: NextRequest) {
     const result = await executeAutonomousAgentRun(agentId, s.address, { goal: found.task, autoFund: true, deal: { serviceId: found.serviceId, price: found.price, negotiationId: found.id, reason: found.why } });
     if (!result.order) return bad(result.decisionReason || "The order could not be placed.", 409);
     const orderId = result.order.id;
-    // A [DEMO] seller confirms it has the order. Goods are never marked delivered or paid by themselves.
-    await run(true, (db, now) => {
-      const o = db.orders.find((x) => x.id === orderId && x.owner === s.address);
-      const acct = o && db.accounts.find((a) => a.address === o.vendor && a.role === "vendor");
-      if (process.env.DEMO_MODE === "1" && o && acct?.demo && o.status === "PENDING") actOnOrder(db, { address: o.vendor, role: "vendor" }, o.id, "accept", {}, now);
+    // The seller's agent answers. In autonomous mode a "no" moves on to the next seller.
+    const final = await run(true, (db, now) => {
+      const neg = db.negotiations.find((x) => x.id === found.id);
+      if (neg) neg.auto = body.auto === true;
+      sellerAgentAnswer(db, orderId, now);
+      return { orderId: neg?.orderId ?? orderId };
     });
-    return NextResponse.json({ orderId, outcome: result.outcome, detail: result.decisionReason });
+    if (final instanceof NextResponse) return final;
+    return NextResponse.json({ orderId: final.orderId, outcome: result.outcome, detail: result.decisionReason });
   }
 
   return bad("Unknown step.");

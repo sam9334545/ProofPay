@@ -19,19 +19,19 @@ async function talkFor(order: Order, side: "buyer" | "seller"): Promise<{ thread
   return r.ok ? { thread: r.data.negotiations.find((n) => n.id === order.negotiation!.id)?.thread } : {};
 }
 
-async function describe(o: Order, side: "buyer" | "seller"): Promise<Notice> {
+async function describe(o: Order, side: "buyer" | "seller", saidNo?: Order): Promise<Notice> {
   const { thread, budget } = await talkFor(o, side);
   const off = thread ? Math.max(0, thread.ask - o.amount) : 0;
   if (side === "seller")
     return {
       id: o.id,
-      title: "New order received",
+      title: o.status === "ACCEPTED" ? "New order, your agent accepted it" : "New order received",
       lines: [`${o.ownerOrg}: ${o.task}`, `Worth ₹${money(o.amount)}, already held for you`, ...(off ? [`Your agent came down ₹${money(off)} from your asking price`] : [])],
     };
   return {
     id: o.id,
     title: "Your order has been placed",
-    lines: [`${o.vendorName.replace("[DEMO] ", "")}: ${o.task}`, `Spent ₹${money(o.amount)}${budget ? ` of your ₹${money(budget)}` : ""}`, ...(off ? [`You saved ₹${money(off)} by negotiating`] : []), "The seller is paid only after delivery"],
+    lines: [...(saidNo ? [`${saidNo.vendorName.replace("[DEMO] ", "")} said no, so your agent moved to the next seller`] : []), `${o.vendorName.replace("[DEMO] ", "")}: ${o.task}`, o.status === "ACCEPTED" ? "The seller's agent accepted it" : "Waiting for the seller to accept", `Spent ₹${money(o.amount)}${budget ? ` of your ₹${money(budget)}` : ""}`, ...(off ? [`You saved ₹${money(off)} by negotiating`] : []), "The money is held and paid only after delivery"],
   };
 }
 
@@ -46,7 +46,10 @@ export function OrderNotice({ orders, ready, side, onView }: { orders: Order[]; 
     seen.current = new Set(orders.map((o) => o.id));
     if (!before) return;
     const fresh = orders.find((o) => !before.has(o.id) && (o.status === "PENDING" || o.status === "ACCEPTED"));
-    if (fresh) void describe(fresh, side).then(setNotice);
+    if (fresh) {
+      const saidNo = fresh.negotiation ? orders.find((o) => o.id !== fresh.id && o.status === "DECLINED" && o.negotiation?.id === fresh.negotiation!.id) : undefined;
+      void describe(fresh, side, saidNo).then(setNotice);
+    }
   }, [orders, ready, side]);
 
   useEffect(() => {

@@ -103,7 +103,7 @@ export function useProcure(address: string | null, onRefresh: () => void, onOrde
     ordering.current = true;
     setError("");
     setPhase("placing");
-    const r = await api<{ orderId: string }>("/api/market/procure", { body: { step: "place", agentId: a.id, negotiationId: p.negotiationId } });
+    const r = await api<{ orderId: string }>("/api/market/procure", { body: { step: "place", agentId: a.id, negotiationId: p.negotiationId, auto: mode === "auto" } });
     ordering.current = false;
     if (!r.ok) {
       setError(r.error);
@@ -199,7 +199,7 @@ export function GuardianDesk({ procure }: { procure: ReturnType<typeof useProcur
         </dl>
         {phase === "asking" && <p className="mt-3 text-sm text-ink">{QUESTION[missing(want)!]} Say it or type it above.</p>}
         {phase === "ready" && (
-          <div className="mt-4">
+          <div data-guide="choose-mode" className="mt-4">
             <p className="text-sm font-semibold text-ink">Assign ₹{money(want.budget!)} to an agent. How should it work?</p>
             <div className="mt-2 grid gap-3 sm:grid-cols-2">
               <button type="button" onClick={() => void procure.start("auto")} className="breathe border-2 border-ink bg-verified p-3 text-left text-paper">
@@ -257,7 +257,7 @@ export function GuardianDesk({ procure }: { procure: ReturnType<typeof useProcur
             You save ₹{money(Math.max(0, chosen.ask - (chosen.price ?? chosen.ask)))} against the asking price. Your money is only held until the laptops arrive. Demo money only.
           </p>
           {mode === "auto" && phase === "planned" && !error && <p className="mt-2 text-sm font-semibold text-ink">Autonomous mode: placing this order in a few seconds. Press Cancel above to stop it.</p>}
-          <button type="button" disabled={phase === "placing"} onClick={() => void procure.place()} className="breathe mt-3 w-full border-2 border-ink bg-ink px-4 py-3 text-base font-semibold text-paper disabled:opacity-60">
+          <button type="button" data-guide="place-order" disabled={phase === "placing"} onClick={() => void procure.place()} className="breathe mt-3 w-full border-2 border-ink bg-ink px-4 py-3 text-base font-semibold text-paper disabled:opacity-60">
             {phase === "placing" ? "Placing your order…" : "Place the order"}
           </button>
         </div>

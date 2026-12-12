@@ -391,6 +391,7 @@ export function VoiceAgent({
           placeholder="Or type it here"
           maxLength={500}
           aria-label="Type your request"
+          data-guide="voice-type"
           className="min-w-0 flex-1 border-2 border-ink bg-paper-raised px-4 py-3.5 text-base text-ink placeholder:text-ink-soft/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-verified"
         />
         <button type="submit" disabled={!typed.trim()} className="border-2 border-ink bg-ink px-4 text-sm font-medium text-paper disabled:opacity-40">

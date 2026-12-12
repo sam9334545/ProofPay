@@ -179,3 +179,44 @@ export function landing(t: Box, view: { w: number; h: number }, cost: (box: Box)
   const best = options.reduce((a, b) => (b.score < a.score ? b : a));
   return { side: best.side, robot: best.robot, bubble: best.bubble };
 }
+
+/* ---- The current journey: ask, watch the agents talk, order, check the proof ---- */
+
+export type Journey = { phase: "idle" | "asking" | "ready" | "working" | "planned" | "placing"; talked: boolean; auto: boolean; tab: string; orders: number };
+
+export function journeyScene(p: Journey): Scene {
+  const say = (step: number, id: string, targets: string[], text: string, more: Partial<Scene> = {}): Scene => ({ id: `journey:${id}`, targets, text, mood: "point", step, total: 3, stay: true, ...more });
+  if (p.phase === "working" || (p.phase === "planned" && !p.talked))
+    return say(1, "talk", [], "Watch the live talk. Your agent is bargaining with three sellers. Each seller has its own agent.", { mood: "cheer" });
+  if (p.phase === "planned")
+    return p.auto
+      ? say(1, "auto", [], "A deal is ready. You chose autonomous, so I am placing the order now.", { mood: "cheer" })
+      : say(1, "place", ["place-order"], "A deal is ready. Read it, then press Place the order.", { stay: false });
+  if (p.phase === "placing") return say(1, "placing", [], "Placing your order and holding the money safely.");
+  if (p.phase === "ready") return say(1, "mode", ["choose-mode"], "Choose how I work: Autonomous does it all, or Ask me first waits for your yes.");
+  if (p.phase === "asking") return say(1, "answer", ["voice-type", "voice-mic"], "Answer my question. Say it, or type it here and press Send.");
+  if (p.tab === "proof")
+    return say(3, "proof", [], "This is the proof. Every step has a hash, and each one holds the hash before it, so nobody can change the past quietly.", { mood: "cheer" });
+  if (p.orders > 0 && p.tab === "orders")
+    return say(2, "order", ["tab-proof"], "Your order is here, with the money held. You can replay the talk inside it. Next, open Proof record.");
+  if (p.orders > 0 && p.tab !== "agents") return say(2, "orders", ["tab-orders"], "Open Orders to see your order.");
+  if (p.tab !== "agents") return say(1, "home", ["tab-agents"], "Go to My agents to ask for something.");
+  return say(1, "ask", ["voice-type", "voice-mic"], "Tell me what to buy. Say it with the mic, or type it here.", {
+    lines: ['Try: "I need 100 laptops with 16 GB, budget 45 lakh".', "Press Send."],
+  });
+}
+
+export function vendorScene(p: { verified: boolean; services: number; tab: string; orders: Order[] }): Scene {
+  const say = (step: number, id: string, targets: string[], text: string, more: Partial<Scene> = {}): Scene => ({ id: `vendor:${id}`, targets, text, mood: "point", step, total: 4, stay: true, ...more });
+  if (!p.verified) return say(1, "verify", ["verify-business"], "First, get verified. Fill in your business details here. Buyers only see verified sellers.", { mood: "wave" });
+  if (p.services === 0)
+    return p.tab !== "services"
+      ? say(2, "services", ["vtab-services"], "Now add what you sell. Open My services.")
+      : say(2, "form", ["service-form"], "Fill in your product, your price and your lowest price. Then set how your selling agent should bargain.", {
+          lines: ['Name it like "Business laptop 16 GB".', "Category: Laptops and electronics."],
+        });
+  if (p.orders.some((o) => o.status === "PENDING")) return say(4, "answer", ["vtab-requests"], "A paid order is waiting for you. Open New requests and accept or reject it.");
+  if (p.orders.some((o) => o.status === "ACCEPTED" || o.status === "SUBMITTED"))
+    return say(4, "deliver", ["vtab-work"], "You have the order. Do the work and deliver it, and you are paid when the buyer approves.", { mood: "cheer" });
+  return say(3, "wait", [], "Stay on this page. When a buyer's agent talks to your agent, you will see it live here.", { mood: "wave" });
+}

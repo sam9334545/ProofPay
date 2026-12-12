@@ -70,6 +70,10 @@ export type Negotiation = {
   orderId?: string;
   /** When both sides' screens start playing the messages. */
   liveAt?: number;
+  /** The owner chose autonomous: if a seller says no, the agent moves to the next one. */
+  auto?: boolean;
+  /** Sellers already ordered from who said no, by listing id. */
+  tried?: string[];
 };
 
 /* ------------------------------------------------------------------ heap */

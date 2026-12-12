@@ -313,13 +313,13 @@ export function WelcomeWizard() {
             <form onSubmit={withPassword} aria-label="ID and password" className="mb-6 space-y-3">
               <label className="block text-sm font-medium text-ink">
                 Your ID
-                <input className="mt-1 w-full border-2 border-ink bg-paper-raised px-3 py-2.5 text-base text-ink" value={loginId} onChange={(e) => setLoginId(e.target.value)} autoComplete="username" maxLength={30} placeholder="sharma.traders" required />
+                <input className="mt-1 w-full border-2 border-ink bg-paper-raised px-3 py-2.5 text-base text-ink" data-guide="login-id" value={loginId} onChange={(e) => setLoginId(e.target.value)} autoComplete="username" maxLength={30} placeholder="sharma.traders" required />
               </label>
               <label className="block text-sm font-medium text-ink">
                 Password
-                <input type="password" className="mt-1 w-full border-2 border-ink bg-paper-raised px-3 py-2.5 text-base text-ink" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={8} maxLength={100} required />
+                <input type="password" data-guide="login-pass" className="mt-1 w-full border-2 border-ink bg-paper-raised px-3 py-2.5 text-base text-ink" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={8} maxLength={100} required />
               </label>
-              <button type="submit" disabled={busy} className="w-full border-2 border-ink bg-ink px-5 py-3 text-sm font-semibold text-paper disabled:opacity-50">
+              <button data-guide="login-go" type="submit" disabled={busy} className="w-full border-2 border-ink bg-ink px-5 py-3 text-sm font-semibold text-paper disabled:opacity-50">
                 {mode === "login" ? "Log in" : "Create my account"}
               </button>
               {error && <p role="alert" className="text-sm text-blocked">{error}</p>}

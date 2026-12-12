@@ -51,7 +51,7 @@ function Form({ initial, defaultCategory, onSaved, onClose }: { initial?: Servic
   };
 
   return (
-    <form onSubmit={submit} className="sketch-card sketch-card-sm bg-paper-raised p-5">
+    <form data-guide="service-form" onSubmit={submit} className="sketch-card sketch-card-sm bg-paper-raised p-5">
       <h3 className="font-display text-lg font-semibold text-ink">{initial ? "Edit service" : "Add a service"}</h3>
       <label className="mt-4 block text-sm font-medium text-ink">
         What do you sell?
@@ -112,6 +112,13 @@ function Form({ initial, defaultCategory, onSaved, onClose }: { initial?: Servic
                 <input className={field} type="number" min={0} max={1000} value={rules.bulkFrom} onChange={(e) => setRules({ ...rules, bulkFrom: Number(e.target.value) })} />
               </label>
             </div>
+            <label className="mt-3 block text-sm text-ink">
+              When a paid order arrives
+              <select className={field} value={rules.orders ?? "auto"} onChange={(e) => setRules({ ...rules, orders: e.target.value as "auto" | "manual" })}>
+                <option value="auto">My agent accepts it if I am free, and says no if I am very busy</option>
+                <option value="manual">I accept or reject each order myself</option>
+              </select>
+            </label>
             {Number(price) > 0 && Number(floor) > 0 && Number(floor) <= Number(price) && (
               <p className="mt-2 text-sm text-ink">
                 Today your agent will go down to <strong>₹{money(sellerStance(Number(price), Number(floor), rules, 1).floor)}</strong> for one piece

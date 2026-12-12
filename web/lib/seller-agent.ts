@@ -9,6 +9,8 @@ export type SellerRules = {
   busy: "free" | "normal" | "busy";
   /** Give a little more on orders of at least this many pieces. 0 means never. */
   bulkFrom: number;
+  /** New orders: the agent takes them when free, or the seller answers each one. */
+  orders?: "auto" | "manual";
 };
 
 export const NORMAL_RULES: SellerRules = { stock: "normal", busy: "normal", bulkFrom: 20 };
@@ -34,6 +36,7 @@ export function cleanRules(raw: unknown): SellerRules {
     stock: r.stock === "high" || r.stock === "low" ? r.stock : "normal",
     busy: r.busy === "free" || r.busy === "busy" ? r.busy : "normal",
     bulkFrom: Number.isFinite(bulk) && bulk > 0 ? Math.min(1000, bulk) : 0,
+    orders: r.orders === "manual" ? "manual" : "auto",
   };
 }
 

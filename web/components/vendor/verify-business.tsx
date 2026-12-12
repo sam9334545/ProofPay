@@ -19,7 +19,7 @@ const FIELDS: [keyof BusinessDetails, string, string][] = [
 ];
 
 /** The seller's badge: shows it, or asks for the details that earn it. */
-export function VerifyBusiness() {
+export function VerifyBusiness({ onDone }: { onDone?: () => void } = {}) {
   const [state, setState] = useState<"loading" | "none" | "done">("loading");
   const [open, setOpen] = useState(false);
   const [d, setD] = useState<BusinessDetails>(EMPTY);
@@ -38,6 +38,7 @@ export function VerifyBusiness() {
     setBusy(false);
     if (!r.ok) return setError(r.error);
     setState("done");
+      onDone?.();
   };
 
   if (state === "loading") return null;
@@ -48,7 +49,7 @@ export function VerifyBusiness() {
       </p>
     );
   return (
-    <section aria-label="Get verified" className="border-2 border-review bg-paper-raised p-4">
+    <section data-guide="verify-business" aria-label="Get verified" className="border-2 border-review bg-paper-raised p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-display text-lg font-semibold text-ink">Get your Verified badge</h2>

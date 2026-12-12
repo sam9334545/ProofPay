@@ -13,12 +13,13 @@ import { AgentTree } from "@/components/dashboard/agent-tree";
 import { DatasetsPanel } from "@/components/dashboard/datasets-panel";
 import { GuidedDemo } from "@/components/dashboard/guided-demo";
 import { GuardianGuide, finishShop, useExplored, useShopDone, useVoiceDone } from "@/components/guardian-guide";
-import { dashboardScene, demoProgress } from "@/lib/guide";
+import { dashboardScene, demoProgress, exploreScene, journeyScene } from "@/lib/guide";
 import { ImmunePanel } from "@/components/dashboard/immune-panel";
 import { ManualForm } from "@/components/dashboard/manual-form";
 import { SignCapsule } from "@/components/dashboard/sign-capsule";
 import { Marketplace } from "@/components/dashboard/marketplace";
 import { LineageMap } from "@/components/dashboard/lineage-map";
+import { ChainProof } from "@/components/dashboard/chain-proof";
 import { OrderNotice } from "@/components/order-notice";
 import { OrdersPanel } from "@/components/dashboard/orders-panel";
 import { SpendReview } from "@/components/dashboard/spend-review";
@@ -36,8 +37,8 @@ import { useT, LangToggle } from "@/lib/i18n";
 import { isFinal, STATUS_LABEL, type Account, type Order, type Service } from "@/lib/market";
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
-const MAIN_TABS = ["agents", "ask", "processing", "orders", "market"];
-type Tab = "agents" | "market" | "orders" | "review" | "activity" | "reputation" | "timemachine" | "immune" | "datasets" | "ask" | "processing" | "how";
+const MAIN_TABS = ["agents", "ask", "processing", "orders", "market", "proof"];
+type Tab = "agents" | "market" | "orders" | "review" | "activity" | "reputation" | "timemachine" | "immune" | "datasets" | "ask" | "processing" | "how" | "proof";
 type KillState = { paused: boolean; at: number | null; reason: string | null; activeAgentsCount: number; revokedAgentsCount: number };
 type ContractInfo = { network: string; deployed: boolean; rpcReachable: boolean; addresses: Record<string, string | null> };
 
@@ -269,6 +270,7 @@ export function Dashboard() {
     { id: "timemachine", label: "Time Machine", n: 0 },
     { id: "immune", label: "Immune (SIM)", n: 0 },
     { id: "datasets", label: "Datasets", n: 0 },
+    { id: "proof", label: "Proof record", n: 0 },
     { id: "how", label: "How it works", n: 0 },
   ];
 
@@ -454,6 +456,7 @@ export function Dashboard() {
               <Requests orders={orders} version={asked} />
             </>
           )}
+          {tab === "proof" && <ChainProof orders={orders} />}
           {tab === "how" && <HowItWorks agents={agents} now={now} />}
 
           {tab === "agents" && (
@@ -584,7 +587,16 @@ export function Dashboard() {
         </section>
       </main>
       {demoEnabled !== null && now > 0 && (
-        <GuardianGuide scene={dashboardScene(demoProgress(agents, orders, services), { demoEnabled, demoOpen, signing: !!signing, voiceDone, shopDone, explored }, agents, orders)} onContinue={finishExplore} />
+        <GuardianGuide
+          scene={
+            demoOpen
+              ? dashboardScene(demoProgress(agents, orders, services), { demoEnabled, demoOpen, signing: !!signing, voiceDone, shopDone, explored }, agents, orders)
+              : !explored
+                ? exploreScene("dashboard")
+                : journeyScene({ phase: procure.phase, talked: procure.talked, auto: procure.mode === "auto", tab, orders: orders.length })
+          }
+          onContinue={finishExplore}
+        />
       )}
     </>
   );

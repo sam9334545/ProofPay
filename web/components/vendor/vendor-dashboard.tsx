@@ -14,6 +14,8 @@ import { MarketPanel } from "@/components/vendor/market-panel";
 import { OrderCard } from "@/components/vendor/order-card";
 import { ServicesPanel } from "@/components/vendor/services-panel";
 import { CATEGORIES, categoryLabel, type Category } from "@/lib/agents";
+import { GuardianGuide } from "@/components/guardian-guide";
+import { vendorScene } from "@/lib/guide";
 import { OrderNotice } from "@/components/order-notice";
 import { useT, LangToggle } from "@/lib/i18n";
 import { api, amountText, timeLeft } from "@/lib/market-client";
@@ -148,10 +150,11 @@ export function VendorDashboard() {
         </div>
       </header>
 
+      <GuardianGuide scene={vendorScene({ verified: !account.needsVerify || !!account.verification, services: services.length, tab, orders })} />
       <OrderNotice orders={orders} ready={ordersLoaded} side="seller" onView={(id) => { setTab("all"); setOpen(id); }} />
 
       <main className="mx-auto w-full max-w-[1640px] space-y-6 px-6 pb-20 sm:px-10">
-        <VerifyBusiness />
+        <VerifyBusiness onDone={() => setAccount((a) => (a ? { ...a, needsVerify: false } : a))} />
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="font-display text-3xl leading-tight font-semibold tracking-[-0.04em] text-ink">{account.org}</h1>
@@ -182,6 +185,7 @@ export function VendorDashboard() {
                 key={tb.id}
                 type="button"
                 role="tab"
+                data-guide={`vtab-${tb.id}`}
                 aria-selected={tab === tb.id}
                 onClick={() => setTab(tb.id)}
                 className={`border-2 border-ink px-4 py-2 text-sm font-medium ${tab === tb.id ? "bg-ink text-paper" : "bg-paper-raised text-ink hover:bg-paper"}`}

@@ -60,13 +60,13 @@ import { linkToLedger, rebuildLedger, verifyEventsSync, verifyLedger } from "@/l
 import { allCategories, categoryStats, digest, normaliseQuery, opportunities, position, topSearches } from "@/lib/insights";
 import { searchServices, SORTS, type Badge, type Params, type Sort } from "@/lib/search";
 import { withDb, type Db, type OwnedAgent, type Signal } from "@/lib/market-store";
-import { floorOf, negotiate, type Negotiation } from "@/lib/negotiate";
+import { floorOf, negotiate, type Negotiation, NEGOTIATION_TTL_MS } from "@/lib/negotiate";
 
 export type Res<T> = { ok: true; data: T } | { ok: false; status: number; error: string };
 const ok = <T,>(data: T): Res<T> => ({ ok: true, data });
 const fail = (status: number, error: string): Res<never> => ({ ok: false, status, error });
 
-const MAX_ORDERS_PER_OWNER = 60;
+const MAX_ORDERS_PER_OWNER = process.env.DEMO_MODE === "1" ? 500 : 60;
 const MAX_SERVICES_PER_VENDOR = 12;
 
 /* ------------------------------------------------------------ legacy cleanup */
@@ -708,6 +708,40 @@ export function proposeOrder(db: Db, s: Session, input: { agentId?: string; serv
   return ok(newOrder(db, owner, agent, svc, Number(input.amount), task, parseCriteria(input.criteria), now));
 }
 
+/* ---- The seller's agent, and moving on when it says no ---- */
+
+/** A new paid order reaches the seller's agent: it takes it when free and turns it down when full. */
+export function sellerAgentAnswer(db: Db, orderId: string, now: number): void {
+  const o = db.orders.find((x) => x.id === orderId);
+  if (!o || o.status !== "PENDING") return;
+  const svc = db.services.find((x) => x.id === o.serviceId);
+  if (!svc || svc.autoNegotiate === false || svc.agent?.orders === "manual") return;
+  if (!svc.agent && !(process.env.DEMO_MODE === "1" && svc.demo)) return;
+  const vendor: Session = { address: o.vendor, role: "vendor" };
+  if (svc.agent?.busy === "busy") actOnOrder(db, vendor, o.id, "decline", { reason: "Our order book is full right now." }, now);
+  else actOnOrder(db, vendor, o.id, "accept", {}, now);
+}
+
+/** After a no, an autonomous agent orders from the next seller it had already agreed a price with. */
+export function passToNextSeller(db: Db, declined: Order, now: number): Order | null {
+  const neg = declined.negotiation ? db.negotiations.find((n) => n.id === declined.negotiation!.id) : undefined;
+  if (!neg?.auto || neg.orderId !== declined.id) return null;
+  neg.tried = [...(neg.tried ?? []), declined.serviceId];
+  const next = neg.threads
+    .filter((t) => t.state === "AGREED" && t.price !== undefined && !neg.tried!.includes(t.serviceId))
+    .sort((a, b) => a.price! - b.price!)[0];
+  if (!next) return null;
+  neg.chosen = { serviceId: next.serviceId, vendor: next.vendor, price: next.price!, floor: next.price!, transcriptHash: next.rounds[next.rounds.length - 1].hash };
+  neg.status = "AGREED";
+  neg.expiresAt = now + NEGOTIATION_TTL_MS;
+  const owner: Session = { address: declined.owner, role: "owner" };
+  const made = proposeOrder(db, owner, { agentId: declined.agentId, serviceId: next.serviceId, negotiationId: neg.id, task: declined.task }, now);
+  if (!made.ok || made.data.verdict.decision !== "APPROVE") return null;
+  if (!actOnOrder(db, owner, made.data.id, "fund", {}, now).ok) return null;
+  sellerAgentAnswer(db, made.data.id, now);
+  return made.data;
+}
+
 /* ---- Agents that decide for themselves ---- */
 
 /** What an agent may choose from: listings in its own category that fit what it can still spend. */
@@ -938,6 +972,7 @@ export function actOnOrder(
       if (!["PENDING", "ACCEPTED", "REJECTED"].includes(o.status)) return fail(409, "This order cannot be declined now.");
       if (!reason) return fail(400, "Please give a reason.");
       refund(db, o, "DECLINED", now, "vendor", reason);
+      passToNextSeller(db, o, now);
       return ok(o);
     }
     case "submit": {
