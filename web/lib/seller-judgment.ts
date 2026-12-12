@@ -19,7 +19,7 @@ export async function judgeSellers(list: Situation[]): Promise<Map<string, Judgm
       body: JSON.stringify({
         model: models.chat,
         temperature: 0.4,
-        max_tokens: 2500,
+        max_tokens: 300,
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: 'You are the judgment of a seller\'s sales agent in India. For each seller decide "keep" from 0 (give the biggest discount) to 100 (do not move on price), thinking about stock, work load, order size, the asking price against the market middle price, and delivery time. Give "why": at most 10 words the seller could say to the buyer, with no numbers. Reply as JSON: {"sellers":[{"i":0,"keep":50,"why":"..."}]} with one entry per seller.' },

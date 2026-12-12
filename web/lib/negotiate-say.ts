@@ -28,7 +28,7 @@ export async function narrate(n: Negotiation, signal?: AbortSignal): Promise<str
       body: JSON.stringify({
         model: models.chat,
         temperature: 0.5,
-        max_tokens: 900,
+        max_tokens: 700,
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: 'You write one short, polite, natural sentence for each message in a price negotiation between a buyer\'s agent and vendors. Message i is spoken by "who" and offers or accepts exactly its "price" in DemoINR. Write the price once, exactly as given, and mention no other number. Never mention budgets, limits or floors. Reply as JSON: {"lines": ["...", ...]} with exactly one line per message, in order.' },

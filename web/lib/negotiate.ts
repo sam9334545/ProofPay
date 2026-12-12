@@ -11,7 +11,8 @@ import { sellerStance, type Judgment, type Stance } from "@/lib/seller-agent";
  */
 
 export const SHORTLIST_SIZE = 3;
-export const MAX_ROUNDS = 5;
+/** Three rounds each at most, so one request never costs more than 18 short messages. */
+export const MAX_ROUNDS = 3;
 export const NEGOTIATION_TTL_MS = 10 * 60_000;
 /** The buyer's first offer, as a share of the asking price. */
 export const OPENING_SHARE = 0.6;
@@ -266,12 +267,15 @@ export function negotiate(inp: StartInput): Negotiation {
           thread.price = offer;
           thread.reason = "Good offer. Waiting for the vendor to approve.";
         } else {
-          add("vendor", offer, "Accepted.");
+          // With only a few rounds the buyer can overshoot, so the two meet halfway. Never above the
+          // buyer's offer and never below what the seller would take.
+          const deal = round2((offer + counter) / 2);
+          add("vendor", deal, "Accepted.");
           thread.state = "AGREED";
-          thread.price = offer;
+          thread.price = deal;
           thread.reason = "Agreed within the vendor's rules.";
           const preferred = !!best && best.thread.vendor === inp.prefer;
-          if (!best || (!preferred && offer < best.price)) best = { thread, price: offer };
+          if (!best || (!preferred && deal < best.price)) best = { thread, price: deal };
         }
         break;
       }

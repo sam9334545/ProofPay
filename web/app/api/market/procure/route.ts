@@ -5,7 +5,7 @@ import { authed, bad, readJson, run } from "@/lib/market-api";
 import { actOnOrder, listable, startNegotiation, vendorBadges } from "@/lib/market-ops";
 import { floorOf, scoreParts } from "@/lib/negotiate";
 import { sellerStance } from "@/lib/seller-agent";
-import { judgeSellers } from "@/lib/seller-judgment";
+import { judgeSellers, type Situation } from "@/lib/seller-judgment";
 import { allowDb } from "@/lib/rate-limit";
 import { RAM_CHOICES } from "@/lib/procure";
 
@@ -27,21 +27,27 @@ export async function POST(req: NextRequest) {
     if (!(quantity >= 1 && quantity <= 1000)) return bad("Choose between 1 and 1000 laptops.");
     if (!RAM_CHOICES.includes(ram)) return bad("Choose 8, 16 or 32 GB.");
     const fits = (title: string) => title.includes(`${ram} GB`);
-    // The AI's half is asked for before the database is locked.
-    const situations = await run(true, (db, now) => {
+    // Pick the best three by rules alone, then ask the AI about only those three. So one request always
+    // costs the same, whether there are a hundred sellers or a hundred thousand.
+    const picked = await run(true, (db, now) => {
       if (process.env.DEMO_MODE === "1") seedLaptopMarket(db, now);
-      const list = db.services.filter((x) => x.active && x.category === "ELECTRONICS" && x.vendor !== s.address && x.agent && fits(x.title));
+      // A trial run on a copy: nothing from it is saved.
+      const trial = startNegotiation(structuredClone(db), s, { agentId, task: `${quantity} laptops, ${ram} GB`, quantity, only: (x) => fits(x.title), seatLive: true }, now);
+      if (!trial.ok) return { ids: [] as string[], situations: [] as Situation[] };
+      const list = db.services.filter((x) => x.active && x.category === "ELECTRONICS" && x.vendor !== s.address && fits(x.title));
       const middle = [...list].sort((a, b) => a.price - b.price)[Math.floor(list.length / 2)]?.price ?? 0;
-      // Real sellers first, then the cheapest: enough for every seller that could reach the best three.
-      return list
-        .sort((a, b) => Number(!!a.demo) - Number(!!b.demo) || a.price - b.price)
-        .slice(0, 40)
-        .map((x) => ({ id: x.id, ask: x.price, marketMiddle: middle, quantity, deliveryDays: Math.round(x.turnaroundHours / 24), stock: x.agent!.stock, workLoad: x.agent!.busy }));
+      const ids = trial.data.threads.map((t) => t.serviceId);
+      return {
+        ids,
+        situations: list
+          .filter((x) => ids.includes(x.id) && x.agent)
+          .map((x) => ({ id: x.id, ask: x.price, marketMiddle: middle, quantity, deliveryDays: Math.round(x.turnaroundHours / 24), stock: x.agent!.stock, workLoad: x.agent!.busy })),
+      };
     });
-    if (situations instanceof NextResponse) return situations;
-    const judgments = await judgeSellers(situations);
+    if (picked instanceof NextResponse) return picked;
+    const judgments = await judgeSellers(picked.situations);
     const out = await run(true, (db, now) => {
-      const res = startNegotiation(db, s, { agentId, task: `${quantity} laptops, ${ram} GB`, quantity, only: (x) => fits(x.title), judgments, seatLive: true }, now);
+      const res = startNegotiation(db, s, { agentId, task: `${quantity} laptops, ${ram} GB`, quantity, only: (x) => fits(x.title) && (!picked.ids.length || picked.ids.includes(x.id)), judgments, seatLive: true }, now);
       if (!res.ok) return { error: res.error };
       const n = res.data;
       const all = db.services.filter((x) => x.active && x.category === n.category && x.vendor !== s.address);
