@@ -182,10 +182,10 @@ export function landing(t: Box, view: { w: number; h: number }, cost: (box: Box)
 
 /* ---- The current journey: ask, watch the agents talk, order, check the proof ---- */
 
-export type Journey = { phase: "idle" | "asking" | "ready" | "working" | "planned" | "placing"; talked: boolean; auto: boolean; tab: string; orders: number };
+export type Journey = { phase: "idle" | "asking" | "ready" | "working" | "planned" | "placing"; talked: boolean; auto: boolean; tab: string; orders: number; seenProof?: boolean; done?: boolean };
 
 export function journeyScene(p: Journey): Scene {
-  const say = (step: number, id: string, targets: string[], text: string, more: Partial<Scene> = {}): Scene => ({ id: `journey:${id}`, targets, text, mood: "point", step, total: 3, stay: true, ...more });
+  const say = (step: number, id: string, targets: string[], text: string, more: Partial<Scene> = {}): Scene => ({ id: `journey:${id}`, targets, text, mood: "point", step, total: 4, stay: true, ...more });
   if (p.phase === "working" || (p.phase === "planned" && !p.talked))
     return say(1, "talk", [], "Watch the live talk. Your agent is bargaining with three sellers. Each seller has its own agent.", { mood: "cheer" });
   if (p.phase === "planned")
@@ -196,7 +196,11 @@ export function journeyScene(p: Journey): Scene {
   if (p.phase === "ready") return say(1, "mode", ["choose-mode"], "Choose how I work: Autonomous does it all, or Ask me first waits for your yes.");
   if (p.phase === "asking") return say(1, "answer", ["voice-type", "voice-mic"], "Answer my question. Say it, or type it here and press Send.");
   if (p.tab === "proof")
-    return say(3, "proof", [], "This is the proof. Every step has a hash, and each one holds the hash before it, so nobody can change the past quietly.", { mood: "cheer" });
+    return say(3, "proof", ["tab-agents"], "This is the proof. Every step holds the hash of the step before it, so nobody can change the past quietly. Now go back to My agents.", { mood: "cheer" });
+  if (p.seenProof && p.tab === "agents")
+    return p.done
+      ? say(4, "done", [], "That is the whole journey. Press Continue to see why we are different once more.", { mood: "cheer", explore: true })
+      : say(4, "problems", ["problems"], "These are the five problems in India we solve. Look through them, then press Continue.", { explore: true });
   if (p.orders > 0 && p.tab === "orders")
     return say(2, "order", ["tab-proof"], "Your order is here, with the money held. You can replay the talk inside it. Next, open Proof record.");
   if (p.orders > 0 && p.tab !== "agents") return say(2, "orders", ["tab-orders"], "Open Orders to see your order.");

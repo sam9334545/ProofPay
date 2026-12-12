@@ -22,6 +22,7 @@ import { LineageMap } from "@/components/dashboard/lineage-map";
 import { ChainProof } from "@/components/dashboard/chain-proof";
 import { Highlights } from "@/components/dashboard/highlights";
 import { Problems } from "@/components/dashboard/problems";
+import { Finale } from "@/components/dashboard/finale";
 import { OrderNotice } from "@/components/order-notice";
 import { OrdersPanel } from "@/components/dashboard/orders-panel";
 import { SpendReview } from "@/components/dashboard/spend-review";
@@ -80,6 +81,9 @@ export function Dashboard() {
   const [demoOpen, setDemoOpen] = useState(false);
   // Counts finished requests, so "Processing" reloads and opens the newest one step by step.
   const [asked, setAsked] = useState(0);
+  // The end of the Guardian's tour: the proof was seen, then the closing card.
+  const [seenProof, setSeenProof] = useState(false);
+  const [finale, setFinale] = useState<"no" | "open" | "done">("no");
   const [ordersLoaded, setOrdersLoaded] = useState(false);
   // The home tab shows only the Guardian; totals, agents and activity open on request.
   const [details, setDetails] = useState(false);
@@ -258,6 +262,7 @@ export function Dashboard() {
   const free = roots.reduce((s, a) => s + remaining(agents, a), 0);
   const openCount = orders.filter((o) => !isFinal(o.status)).length;
   const unsigned = agents.filter((a) => a.status === "active" && !a.capsule);
+  if (tab === "proof" && !seenProof) setSeenProof(true);
   const waitingOnYou = orders.filter((o) => o.status === "SUBMITTED" || o.status === "PROPOSED").length;
 
   const TABS: { id: Tab; label: string; n: number }[] = [
@@ -351,6 +356,7 @@ export function Dashboard() {
         </div>
       )}
 
+      {finale === "open" && <Finale onClose={() => setFinale("done")} />}
       <OrderNotice orders={orders} ready={ordersLoaded} side="buyer" onView={(id) => { setTab("orders"); setOpenOrder(id); }} />
 
       <nav aria-label="Main tabs" className="sticky top-0 z-40 mb-6 border-y-2 border-ink bg-paper-raised">
@@ -378,7 +384,7 @@ export function Dashboard() {
           <GuardianDesk procure={procure} />
         </div>
 
-        {tab === "agents" && procure.phase === "idle" && <Highlights agents={agents} orders={orders} onKill={() => setKillModal(true)} onTab={setTab} />}
+        {tab === "agents" && procure.phase === "idle" && <Highlights agents={agents} orders={orders} onKill={() => setKillModal(true)} onTab={setTab} onWhy={() => setFinale("open")} />}
         {tab === "agents" && procure.phase === "idle" && <Problems onTab={setTab} />}
 
         {tab === "agents" && (
@@ -597,9 +603,9 @@ export function Dashboard() {
               ? dashboardScene(demoProgress(agents, orders, services), { demoEnabled, demoOpen, signing: !!signing, voiceDone, shopDone, explored }, agents, orders)
               : !explored
                 ? exploreScene("dashboard")
-                : journeyScene({ phase: procure.phase, talked: procure.talked, auto: procure.mode === "auto", tab, orders: orders.length })
+                : journeyScene({ phase: procure.phase, talked: procure.talked, auto: procure.mode === "auto", tab, orders: orders.length, seenProof, done: finale === "done" })
           }
-          onContinue={finishExplore}
+          onContinue={explored && !demoOpen ? () => setFinale("open") : finishExplore}
         />
       )}
     </>

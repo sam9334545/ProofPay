@@ -11,6 +11,8 @@ test("the buyer's tour follows asking, watching, ordering and the proof", () => 
   assert.equal(journeyScene({ ...base, phase: "planned", talked: true }).targets[0], "place-order");
   assert.equal(journeyScene({ ...base, orders: 1, tab: "orders" }).targets[0], "tab-proof");
   assert.equal(journeyScene({ ...base, orders: 1, tab: "proof" }).step, 3);
+  assert.equal(journeyScene({ ...base, orders: 1, seenProof: true }).id, "journey:problems");
+  assert.equal(journeyScene({ ...base, orders: 1, seenProof: true, done: true }).id, "journey:done");
 });
 
 test("the seller's tour starts with verification, then the listing, then waiting", () => {

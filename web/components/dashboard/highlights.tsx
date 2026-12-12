@@ -18,7 +18,7 @@ const COMPARE: [string, string][] = [
 type Tried = { reasons: string[]; amount: number; seller: string };
 
 /** What using ProofPay actually gets you, in live numbers, plus a way to test its promises. */
-export function Highlights({ agents, orders, onKill, onTab }: { agents: Agent[]; orders: Order[]; onKill: () => void; onTab: (tab: "proof" | "orders") => void }) {
+export function Highlights({ agents, orders, onKill, onTab, onWhy }: { agents: Agent[]; orders: Order[]; onKill: () => void; onWhy: () => void; onTab: (tab: "proof" | "orders") => void }) {
   const [talks, setTalks] = useState<Negotiation[]>([]);
   const [tried, setTried] = useState<Tried | null>(null);
   const [note, setNote] = useState("");
@@ -104,6 +104,7 @@ export function Highlights({ agents, orders, onKill, onTab }: { agents: Agent[];
           <button type="button" onClick={onKill} className={action}>Emergency stop</button>
           <button type="button" onClick={() => onTab("orders")} className={action}>GST receipt and share link</button>
           <button type="button" onClick={() => onTab("proof")} className={action}>Check the proof</button>
+          <button type="button" onClick={onWhy} className={action}>Why we are different</button>
         </div>
 
         {note && <p role="status" className="mt-3 text-sm text-ink">{note}</p>}
