@@ -14,6 +14,7 @@ const ACTIONS: Action[] = [
   "dispute",
   "dispute_respond",
   "dispute_resolve",
+  "message",
 ];
 type Ctx = { params: Promise<{ id: string }> };
 

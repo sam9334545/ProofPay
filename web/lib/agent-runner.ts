@@ -244,7 +244,7 @@ export async function executeAutonomousAgentRun(
       q: goal,
       category: opts.preferredCategory || undefined,
       max: opts.maxPrice,
-      sort: "trusted",
+      sort: goal.trim() ? "relevance" : "trusted",
     });
     if (!searchResults.length) {
       searchResults = searchServices(pool, badges, { q: "", category: agent.category, sort: "trusted" });

@@ -841,7 +841,8 @@ export type Action =
   | "reject"
   | "dispute"
   | "dispute_respond"
-  | "dispute_resolve";
+  | "dispute_resolve"
+  | "message";
 
 export function actOnOrder(
   db: Db,
@@ -862,7 +863,7 @@ export function actOnOrder(
   const o = find(db, s, id);
   if (!o) return fail(404, "Order not found.");
   const ownerOnly: Action[] = ["fund", "cancel", "release", "reject", "dispute_resolve"];
-  const bothSides: Action[] = ["dispute", "dispute_respond"];
+  const bothSides: Action[] = ["dispute", "dispute_respond", "message"];
   if (!bothSides.includes(action) && ownerOnly.includes(action) !== (s.role === "owner")) {
     return fail(403, "That action is for the other side of the order.");
   }
@@ -1070,6 +1071,19 @@ export function actOnOrder(
       event(db, o, "DISPUTE_SETTLED", "owner", { resolvedBy: derivedAuthority, vendorBps, vendorPayout, ownerRefund, rationaleSha256: sha256(rationale) }, now);
       queueMilestoneAnchor(db, o, "DISPUTE_SETTLED", now);
       if (vendorPayout > 0) record(db, { at: now, type: "paid", category: o.category, amount: vendorPayout, vendor: o.vendor });
+      return ok(o);
+    }
+    case "message": {
+      if (!["PENDING", "ACCEPTED", "SUBMITTED", "REJECTED", "DISPUTED", "RELEASED", "SPLIT_SETTLED"].includes(o.status)) {
+        return fail(409, "Messages are available once an order has been funded.");
+      }
+      const msgText = cleanText(body.text ?? "", 600);
+      if (!msgText) return fail(400, "Write a message before sending.");
+      const list = (o.messages ??= []);
+      if (list.length >= 50) return fail(409, "This order thread has reached the 50-message limit.");
+      const msgId = `msg_${randomBytes(4).toString("hex")}`;
+      list.push({ id: msgId, sender: s.role, text: msgText, at: now });
+      event(db, o, "MESSAGE_SENT", s.role, { messageId: msgId, sender: s.role, length: msgText.length, sha256: sha256(msgText) }, now);
       return ok(o);
     }
   }

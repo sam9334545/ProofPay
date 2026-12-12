@@ -139,4 +139,4 @@ Show each for two seconds with one line:
 
 ## Say it honestly if asked
 
-The money is test money on a public test network, the contracts are not audited, and the GST invoice is illustrative. Do not say "real money", "production ready" or "audited". The agent-and-vendor chat and file exchange are not built, so do not show them.
+The money is test money on a public test network, the contracts are not audited, helper delegation limits live off-chain in app/Black Box records, and the GST invoice is illustrative. Do not say "real money", "production ready" or "audited". For binary video/image files, owners share a reference link and brief rather than raw binary uploads.

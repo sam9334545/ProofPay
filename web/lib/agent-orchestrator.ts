@@ -35,6 +35,8 @@ export type JobResult = {
   summary: string;
   needsOwner: boolean;
   file?: { name: string; size: number };
+  links?: string[];
+  brief?: string;
   /** Where the money went: the owner can see exactly how the agent's budget was divided. */
   budget: { agentBudget: number; free: number; jobBudget: number; perHelper: number; kept: number };
 };
@@ -90,11 +92,25 @@ async function demoDeliver(owner: string, orderId: string): Promise<boolean> {
   });
 }
 
-/** Hands the owner's file to the vendor with the order. Only the order's owner and vendor can ever read it. */
-async function attachInput(owner: string, orderId: string, file: { name: string; text: string }): Promise<void> {
+/** Hands the owner's inputs (file, links, and/or brief) to the vendor with the order. Only the order's owner and vendor can ever read them. */
+async function attachInput(
+  owner: string,
+  orderId: string,
+  inputs: { file?: { name: string; text: string } | null; links?: string[]; brief?: string }
+): Promise<void> {
+  const hasFile = !!inputs.file;
+  const hasLinks = !!inputs.links?.length;
+  const hasBrief = !!inputs.brief;
+  if (!hasFile && !hasLinks && !hasBrief) return;
   await runWithDbAndAnchor(true, (db, now) => {
     const o = db.orders.find((x) => x.id === orderId && x.owner === owner);
-    if (o) o.input = { name: file.name, size: file.text.length, sha256: sha256(file.text), text: file.text, attachedAt: now };
+    if (!o) return;
+    o.input = {
+      ...(inputs.file ? { name: inputs.file.name, size: inputs.file.text.length, sha256: sha256(inputs.file.text), text: inputs.file.text } : {}),
+      ...(hasLinks ? { links: inputs.links } : {}),
+      ...(hasBrief ? { brief: inputs.brief } : {}),
+      attachedAt: now,
+    };
   });
 }
 
@@ -107,17 +123,80 @@ async function finish(owner: string, helperId: string, run: AgentRunResult): Pro
   return settled.ok ? { delivered: true, released: settled.action === "released", status: settled.order.status } : { delivered: true, released: false, status: order.status };
 }
 
+export type JobNeed = "file" | "link" | "brief";
 export type JobOptions = {
   file?: { name?: unknown; text?: unknown };
+  /** One or more http(s) links (Drive, YouTube, Figma, repo) needed for the job. */
+  links?: unknown;
+  /** Short project brief / goals / tone / questions answered for the vendor. */
+  brief?: unknown;
   /** Org name or wallet address of the vendor the owner wants the job to go to. */
   vendor?: unknown;
   /** The owner chose to go on without a file. */
   noFile?: boolean;
+  /** The owner chose to go on without extra inputs (file, link, or brief). */
+  noInput?: boolean;
 };
-export type NeedsFile = { needsFile: true; agentName: string; ask: string };
+export type NeedsInput = { needsFile: boolean; needsInput: true; needs: JobNeed[]; agentName: string; ask: string };
+export type NeedsFile = NeedsInput;
+
+const FILE_NEED_RE = /\b(file|csv|data|dataset|spreadsheet|sheet|document|doc|text|transcript|json|rows|duplicates|dedupe|deduplicate)\b/i;
+const LINK_NEED_RE = /\b(video|reel|clip|audio|podcast|youtube|drive|figma|website|site|url|link|repo|github|thumbnail|poster|image|photo)\b/i;
+const BRIEF_NEED_RE = /\b(summarize|summary|write|article|blog|post|copy|pitch|translate|translation|research|competitor|analysis|report|campaign|design|logo)\b/i;
+
+/** Deterministic job-input classifier: asks only for what the job actually needs (file, link, brief, or nothing). */
+export function classifyJobNeeds(job: string): { needs: JobNeed[]; needsFile: boolean; ask: string } {
+  const needs: JobNeed[] = [];
+  if (FILE_NEED_RE.test(job)) needs.push("file");
+  if (LINK_NEED_RE.test(job)) needs.push("link");
+  if (BRIEF_NEED_RE.test(job)) needs.push("brief");
+
+  const prompts: string[] = [];
+  if (needs.includes("file")) {
+    prompts.push(`upload your file (CSV, TXT, or JSON, up to ${Math.round(MAX_INPUT_CHARS / 1000)} KB)`);
+  }
+  if (needs.includes("link")) {
+    prompts.push("paste any reference link (Drive, YouTube, Figma, or repo URL)");
+  }
+  if (needs.includes("brief")) {
+    prompts.push("add a short brief (audience, tone, or key goals)");
+  }
+  const ask =
+    prompts.length === 0
+      ? ""
+      : needs.length === 1 && needs[0] === "file"
+        ? `I need your file for this job. Please upload it (a text file such as CSV, TXT or JSON, up to ${Math.round(MAX_INPUT_CHARS / 1000)} KB), then I will pick a vendor and send it.`
+        : `To run this accurately, please ${prompts.join(" and ")}, then I will pick a vendor and send it.`;
+  return { needs, needsFile: needs.includes("file"), ask };
+}
 
 /** Does this job sound like it is about a file or data the agent has to hand over? */
-export const jobNeedsFile = (job: string) => /\b(file|csv|data|dataset|spreadsheet|sheet|document|doc|text|transcript)\b/i.test(job);
+export const jobNeedsFile = (job: string) => classifyJobNeeds(job).needsFile;
+
+/** Sanitizes and validates http(s) links provided with a job. */
+export function cleanLinks(raw: unknown): { ok: true; links: string[] } | { ok: false; error: string } {
+  if (raw === undefined || raw === null || raw === "") return { ok: true, links: [] };
+  const list = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/[\s,]+/) : null;
+  if (!list) return { ok: false, error: "Links must be a list of web URLs." };
+  const cleaned: string[] = [];
+  for (const item of list) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    if (trimmed.length > 300) return { ok: false, error: "A link URL must be 300 characters or fewer." };
+    try {
+      const u = new URL(trimmed);
+      if (u.protocol !== "https:" && u.protocol !== "http:") {
+        return { ok: false, error: "Links must start with https:// or http://." };
+      }
+      if (!cleaned.includes(u.toString())) cleaned.push(u.toString());
+    } catch {
+      return { ok: false, error: `That link does not look like a valid URL: ${trimmed.slice(0, 40)}` };
+    }
+    if (cleaned.length >= 5) break;
+  }
+  return { ok: true, links: cleaned };
+}
 
 /** Checks an uploaded text file. Returns the cleaned file or a plain reason. */
 export function cleanUpload(raw: JobOptions["file"]): { ok: true; name: string; text: string } | { ok: false; error: string } {
@@ -134,11 +213,14 @@ export function cleanUpload(raw: JobOptions["file"]): { ok: true; name: string; 
  * lets each shop and buy inside its own limits, and reports back. The owner only reads the result.
  * Every limit is still enforced: the parent's signed limits, the Guardian on every purchase, and escrow.
  */
-export async function executeWholeJob(agentId: string, owner: string, jobText: string, opts: JobOptions = {}): Promise<JobResult | NeedsFile | { error: string; status: number }> {
+export async function executeWholeJob(agentId: string, owner: string, jobText: string, opts: JobOptions = {}): Promise<JobResult | NeedsInput | { error: string; status: number }> {
   const job = cleanText(jobText, 400);
   if (!job) return { error: "Tell the agent what the job is.", status: 400 };
   const file = opts.file ? cleanUpload(opts.file) : null;
   if (file && !file.ok) return { error: file.error, status: 400 };
+  const parsedLinks = cleanLinks(opts.links);
+  if (!parsedLinks.ok) return { error: parsedLinks.error, status: 400 };
+  const brief = typeof opts.brief === "string" ? cleanText(opts.brief, 2000) : "";
 
   const prep = await runWithDbAndAnchor(false, (db, now) => {
     const mine = ownerAgents(db, owner);
@@ -152,10 +234,18 @@ export async function executeWholeJob(agentId: string, owner: string, jobText: s
   if (!prep.ok) return { error: prep.error, status: prep.status };
   const { agent, free } = prep;
 
-  // The agent asks for the file it needs before it goes anywhere.
-  if (!file && !opts.noFile && jobNeedsFile(job)) {
-    return { needsFile: true, agentName: agent.name, ask: `I need your file for this job. Please upload it (a text file such as CSV, TXT or JSON, up to ${Math.round(MAX_INPUT_CHARS / 1000)} KB), then I will pick a vendor and send it.` };
+  // Ask only for what this kind of job genuinely needs (file, link, and/or brief), unless skipped.
+  const spec = classifyJobNeeds(job);
+  const missing = spec.needs.filter(
+    (need) =>
+      (need === "file" && !file) ||
+      (need === "link" && parsedLinks.links.length === 0) ||
+      (need === "brief" && !brief)
+  );
+  if (missing.length > 0 && !opts.noFile && !opts.noInput) {
+    return { needsFile: missing.includes("file"), needsInput: true, needs: missing, agentName: agent.name, ask: spec.ask };
   }
+  const orderInputs = { file: file?.ok ? file : null, links: parsedLinks.links, brief: brief || undefined };
   let vendorAddr: string | undefined;
   const want = typeof opts.vendor === "string" ? cleanText(opts.vendor, 80).toLowerCase() : "";
   if (want) {
@@ -181,7 +271,7 @@ export async function executeWholeJob(agentId: string, owner: string, jobText: s
 
   if (!canHire) {
     const run = await executeAutonomousAgentRun(agent.id, owner, { goal: job, ...runOpts });
-    if (file?.ok && run.order) await attachInput(owner, run.order.id, file);
+    if (run.order) await attachInput(owner, run.order.id, orderInputs);
     const fin = await finish(owner, agent.id, run);
     parts.push(partOf(job, undefined, run, fin));
   } else {
@@ -195,7 +285,7 @@ export async function executeWholeJob(agentId: string, owner: string, jobText: s
       }
       const helper: Agent = hired.data;
       const run = await executeAutonomousAgentRun(helper.id, owner, { goal: task, ...runOpts, maxPrice: share });
-      if (file?.ok && run.order) await attachInput(owner, run.order.id, file);
+      if (run.order) await attachInput(owner, run.order.id, orderInputs);
       const fin = await finish(owner, helper.id, run);
       parts.push({ ...partOf(task, { id: helper.id, name: helper.name, budget: share }, run, fin), why: why(tasks.length) });
     }
@@ -209,10 +299,22 @@ export async function executeWholeJob(agentId: string, owner: string, jobText: s
   const summary =
     `${agent.name} ${canHire ? `hired ${hiredCount} helper${hiredCount === 1 ? "" : "s"} and gave ${hiredCount === 1 ? "it" : "each"} ${money(share)} ${CURRENCY} for this job` : "took the job itself"}. ` +
     `${done} of ${parts.length} part(s) delivered and paid. ` +
-    (parts.some((p) => p.waitingForVendor) ? "The vendor has the file and the money is locked; waiting for their delivery. " : "") +
+    (parts.some((p) => p.waitingForVendor) ? "The vendor has your inputs and the money is locked; waiting for their delivery. " : "") +
     (needsOwner && !parts.some((p) => p.waitingForVendor) ? "Some parts are waiting for you in Orders. " : "") +
     `${money(kept)} ${CURRENCY} stays untouched in ${agent.name}'s budget.`;
-  return { agentId: agent.id, agentName: agent.name, job, delegated: canHire, parts, summary, needsOwner, ...(file?.ok ? { file: { name: file.name, size: file.text.length } } : {}), budget: { agentBudget: agent.budget, free, jobBudget, perHelper: share, kept } };
+  return {
+    agentId: agent.id,
+    agentName: agent.name,
+    job,
+    delegated: canHire,
+    parts,
+    summary,
+    needsOwner,
+    ...(file?.ok ? { file: { name: file.name, size: file.text.length } } : {}),
+    ...(parsedLinks.links.length ? { links: parsedLinks.links } : {}),
+    ...(brief ? { brief } : {}),
+    budget: { agentBudget: agent.budget, free, jobBudget, perHelper: share, kept },
+  };
 }
 
 function partOf(task: string, helper: PartResult["helper"], run: AgentRunResult, fin: { delivered: boolean; released: boolean; status?: Order["status"] }): PartResult {

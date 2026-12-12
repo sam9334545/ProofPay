@@ -15,14 +15,28 @@ const STOP = new Set(["the", "and", "for", "to", "of", "a", "an", "in", "on", "m
 const SYNONYMS: Record<string, string[]> = {
   dedupe: ["duplicate", "duplicates", "deduplicate", "clean"],
   duplicates: ["dedupe", "deduplicate", "clean"],
-  cleaning: ["clean", "tidy", "fix"],
-  clean: ["cleaning", "tidy", "fix"],
-  spreadsheet: ["csv", "excel", "sheet"],
-  csv: ["spreadsheet", "data"],
-  logo: ["design", "brand"],
+  deduplicate: ["dedupe", "duplicates", "clean"],
+  cleaning: ["clean", "tidy", "fix", "normalize"],
+  clean: ["cleaning", "tidy", "fix", "normalize"],
+  spreadsheet: ["csv", "excel", "sheet", "table"],
+  csv: ["spreadsheet", "data", "table"],
+  json: ["data", "parse", "format", "convert"],
+  convert: ["transform", "format", "export"],
+  logo: ["design", "brand", "graphic"],
+  design: ["logo", "ui", "ux", "figma", "graphic", "poster", "thumbnail"],
+  video: ["edit", "reel", "clip", "youtube", "audio"],
+  edit: ["video", "reel", "cut", "proofread"],
   translate: ["translation", "language", "hindi"],
-  research: ["analysis", "report", "competitor"],
-  bug: ["fix", "engineering", "code"],
+  translation: ["translate", "language", "hindi"],
+  summarize: ["summary", "brief", "digest", "notes"],
+  summary: ["summarize", "brief", "digest"],
+  write: ["writing", "article", "blog", "copy", "content"],
+  research: ["analysis", "report", "competitor", "market"],
+  marketing: ["seo", "ads", "campaign", "growth", "social"],
+  seo: ["marketing", "search", "content"],
+  bug: ["fix", "engineering", "code", "debug"],
+  code: ["engineering", "script", "api", "bug", "audit"],
+  scrape: ["extract", "crawl", "parse", "data"],
 };
 
 export function tokenize(q: string): string[] {
@@ -51,7 +65,12 @@ export function scoreService(s: Service, tokens: string[]): number {
   return score;
 }
 
-export const trustScore = (b: Badge) => b.paid * 3 + (b.acceptancePct ?? 0) / 10 + (b.replyMs !== null ? Math.max(0, 10 - b.replyMs / 60_000) : 0);
+/** Trust score balances proven deliveries, acceptance rate, reply speed, and a starter boost so brand-new sellers are still discoverable. */
+export const trustScore = (b: Badge) =>
+  (b.isNew && b.paid === 0 ? 4 : 0) +
+  b.paid * 3 +
+  (b.acceptancePct ?? 0) / 10 +
+  (b.replyMs !== null ? Math.max(0, 10 - b.replyMs / 60_000) : 0);
 
 export function searchServices(services: Service[], badges: Map<string, Badge>, p: Params): Result[] {
   const tokens = tokenize(p.q);
