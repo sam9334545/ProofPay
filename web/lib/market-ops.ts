@@ -706,7 +706,7 @@ export function proposeOrder(db: Db, s: Session, input: { agentId?: string; serv
 /* ---- Agents that decide for themselves ---- */
 
 /** What an agent may choose from: listings in its own category that fit what it can still spend. */
-export function shopContext(db: Db, s: Session, agentId: string, now: number): Res<{ agent: Agent; free: number; results: Candidate[] }> {
+export function shopContext(db: Db, s: Session, agentId: string, now: number, job?: string): Res<{ agent: Agent; free: number; results: Candidate[] }> {
   const all = ownerAgents(db, s.address);
   const agent = all.find((a) => a.id === agentId);
   if (!agent) return fail(404, "Pick one of your agents.");
@@ -714,7 +714,7 @@ export function shopContext(db: Db, s: Session, agentId: string, now: number): R
   if (!agent.capsule) return fail(409, "Sign this agent's limits first, then it can shop.");
   const free = remaining(all, agent);
   const pool = db.services.filter((x) => x.vendor !== s.address && x.active);
-  const results = searchServices(pool, vendorBadges(db), parseSearch({ q: agent.task, category: agent.category, max: free }));
+  const results = searchServices(pool, vendorBadges(db), parseSearch({ q: job || agent.task, category: agent.category, max: free }));
   return ok({ agent, free, results });
 }
 

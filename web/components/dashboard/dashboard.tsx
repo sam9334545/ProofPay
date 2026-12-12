@@ -157,9 +157,9 @@ export function Dashboard() {
     else setNotice(r.error);
   };
 
-  const shop = async (id: string) => {
+  const shop = async (id: string, job: string) => {
     setShopped(null);
-    const r = await api<{ order: Order | null; decision?: ShopResult["decision"]; message?: string }>(`/api/market/agents/${id}/shop`, { method: "POST", body: {} });
+    const r = await api<{ order: Order | null; decision?: ShopResult["decision"]; message?: string }>(`/api/market/agents/${id}/shop`, { method: "POST", body: { job } });
     if (!r.ok) {
       setNotice(r.error);
       return;

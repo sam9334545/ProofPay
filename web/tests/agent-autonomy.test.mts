@@ -75,3 +75,18 @@ test("a purchase an outside agent proposes outside its limits is blocked by the 
   assert.ok(r.ok);
   assert.equal(r.data.status, "BLOCKED");
 });
+
+test("the choice follows the job it is given, not just its standing mission", async () => {
+  const { db, save } = world();
+  const clean = save("Clean customer CSV", 900);
+  ops.saveService(db, db.accounts.find((a) => a.address === vendor.address)!, { title: "Translate documents to Hindi", description: "Translation of business documents", category: "DATA_PROCESSING", price: 400, turnaroundHours: 24 }, T0);
+  const agent = await addSigned(db, ownerAcct, draft, T0);
+  const ctx = ops.shopContext(db, owner, agent.id, T0 + 1, "translate our documents into Hindi");
+  assert.ok(ctx.ok);
+  const choice = decideByRules(ctx.data.agent, ctx.data.free, ctx.data.results, "translate our documents into Hindi");
+  assert.ok(choice);
+  assert.match(choice.task, /Hindi/);
+  assert.equal(choice.job, "translate our documents into Hindi");
+  assert.ok(choice.considered.every((c) => typeof c.hours === "number" && c.track.length > 0));
+  void clean;
+});

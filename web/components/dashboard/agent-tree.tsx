@@ -65,10 +65,11 @@ function Node({
   onSign: (id: string) => void;
   onSuspend?: (id: string) => void;
   onResume?: (id: string) => void;
-  onShop?: (id: string) => Promise<void>;
+  onShop?: (id: string, job: string) => Promise<void>;
   onKey?: (id: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [job, setJob] = useState("");
   const [sure, setSure] = useState(false);
   const live = agent.status === "active" && !isExpired(agent, now);
   const paused = agent.status === "suspended" && !isExpired(agent, now);
@@ -144,13 +145,23 @@ function Node({
                 </button>
               )}
               {live && agent.capsule && onShop && (
+                <input
+                  value={job}
+                  onChange={(e) => setJob(e.target.value)}
+                  maxLength={160}
+                  aria-label="What should it get?"
+                  placeholder="What to get? e.g. clean my sales data"
+                  className="w-52 border-2 border-ink bg-paper px-2 py-1.5 text-xs text-ink"
+                />
+              )}
+              {live && agent.capsule && onShop && (
                 <button
                   type="button"
                   data-guide="agent-shop"
                   disabled={busy}
                   onClick={() => {
                     setBusy(true);
-                    void onShop(agent.id).finally(() => setBusy(false));
+                    void onShop(agent.id, job.trim()).finally(() => setBusy(false));
                   }}
                   className="border-2 border-ink bg-verified px-3 py-1.5 text-xs font-semibold text-paper shadow-[2px_2px_0_0_var(--ink)] hover:brightness-95 disabled:opacity-60"
                 >
@@ -250,7 +261,7 @@ export function AgentTree({
   onSign: (id: string) => void;
   onSuspend?: (id: string) => void;
   onResume?: (id: string) => void;
-  onShop?: (id: string) => Promise<void>;
+  onShop?: (id: string, job: string) => Promise<void>;
   onKey?: (id: string) => void;
 }) {
   const roots = agents.filter((a) => !a.parentId);

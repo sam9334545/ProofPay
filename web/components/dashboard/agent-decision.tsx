@@ -6,7 +6,7 @@ import type { Order } from "@/lib/market";
 export type ShopResult = {
   agent: string;
   order: Order | null;
-  decision?: { reason: string; source: "openai" | "rules"; considered: { title: string; vendor: string; price: number }[] };
+  decision?: { reason: string; source: "openai" | "rules"; job: string; considered: { title: string; vendor: string; price: number; hours: number; track: string; match: number }[] };
   message?: string;
 };
 
@@ -28,8 +28,39 @@ export function AgentDecision({ result, onClose, onOrders }: { result: ShopResul
         <>
           <p className="mt-2 font-display text-lg leading-snug font-semibold text-ink">&ldquo;{decision.reason}&rdquo;</p>
           <p className="mt-2 text-sm text-ink-soft">
-            It looked at {decision.considered.length} listing{decision.considered.length === 1 ? "" : "s"} ({decision.considered.map((c) => `${c.title} · ${money(c.price)}`).join(", ")}) and picked one by itself.
+            The job: <strong className="text-ink">{decision.job}</strong>. It compared {decision.considered.length} listing{decision.considered.length === 1 ? "" : "s"} on how well they fit, price, speed and past results:
           </p>
+          <div className="mt-2 overflow-x-auto">
+            <table className="w-full min-w-[30rem] border-2 border-ink text-left text-xs">
+              <thead className="bg-paper font-mono text-[0.68rem] text-ink-soft uppercase">
+                <tr>
+                  <th className="px-2 py-1.5">Listing</th>
+                  <th className="px-2 py-1.5">Price</th>
+                  <th className="px-2 py-1.5">Speed</th>
+                  <th className="px-2 py-1.5">Track record</th>
+                  <th className="px-2 py-1.5">Fit</th>
+                </tr>
+              </thead>
+              <tbody>
+                {decision.considered.map((c) => {
+                  const chosen = c.title === order.task && c.price === order.amount;
+                  return (
+                    <tr key={`${c.title}${c.vendor}`} className={chosen ? "bg-verified/15 font-semibold text-ink" : "text-ink-soft"}>
+                      <td className="px-2 py-1.5">
+                        {chosen ? "✓ " : ""}
+                        {c.title}
+                        <span className="block font-normal">{c.vendor}</span>
+                      </td>
+                      <td className="px-2 py-1.5">{money(c.price)}</td>
+                      <td className="px-2 py-1.5">{c.hours}h</td>
+                      <td className="px-2 py-1.5">{c.track}</td>
+                      <td className="px-2 py-1.5">{c.match}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
           <div className="mt-3 border-2 border-ink bg-paper p-3 text-sm">
             <p className="text-ink">
               Proposed: <strong>{order.task}</strong> for {money(order.amount)} {CURRENCY}
