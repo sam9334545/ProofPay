@@ -74,6 +74,8 @@ export function Dashboard() {
   const [demoOpen, setDemoOpen] = useState(false);
   // Counts finished requests, so "Processing" reloads and opens the newest one step by step.
   const [asked, setAsked] = useState(0);
+  // The home tab shows only the Guardian; totals, agents and activity open on request.
+  const [details, setDetails] = useState(false);
   const [contracts, setContracts] = useState<ContractInfo | null>(null);
   const statuses = useRef<Map<string, string> | null>(null);
   const [demoEnabled, setDemoEnabled] = useState<boolean | null>(null);
@@ -359,7 +361,13 @@ export function Dashboard() {
           <VoiceAgent agents={agents} onCreate={create} />
         </div>
 
-        <section aria-label="Your workspace" className="min-w-0 space-y-6">
+        {tab === "agents" && (
+          <button type="button" aria-expanded={details} onClick={() => setDetails((v) => !v)} className="self-center border-2 border-line-strong bg-paper-raised px-4 py-2 text-sm font-medium text-ink hover:border-ink">
+            {details ? "Hide details ▴" : "Show my agents and totals ▾"}
+          </button>
+        )}
+
+        <section aria-label="Your workspace" hidden={tab === "agents" && !details} className="min-w-0 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <h1 className="font-display text-3xl leading-tight font-semibold tracking-[-0.04em] text-ink">{account.org}</h1>
