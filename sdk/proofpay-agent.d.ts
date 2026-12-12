@@ -39,6 +39,16 @@ export declare class ProofPayAgentClient {
   }): Promise<Record<string, unknown>>;
   orders(orderId?: string): Promise<{ orders: Record<string, unknown>[] }>;
   verifyAndSettle(orderId: string): Promise<Record<string, unknown>>;
+  shareDataset(params: {
+    vendor: string;
+    orderId?: string;
+    title: string;
+    description?: string;
+    fieldsAllowed: string[];
+    content?: string;
+  }): Promise<Record<string, unknown>>;
+  datasets(): Promise<{ datasets: Record<string, unknown>[] }>;
+  sellerDatasets(orderId?: string): Promise<{ datasets: Record<string, unknown>[] }>;
   sellerOrders(status?: string): Promise<{ orders: Record<string, unknown>[] }>;
   sellerPublishService(service: Record<string, unknown>): Promise<Record<string, unknown>>;
   sellerActOnOrder(

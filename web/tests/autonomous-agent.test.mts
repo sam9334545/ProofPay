@@ -13,10 +13,12 @@ import {
   verifyVendorBearer,
 } from "../lib/agent-auth.ts";
 import { agentVerifyAndSettleOrder, executeAutonomousAgentRun } from "../lib/agent-runner.ts";
+import { createDatasetShare, revokeDatasetShare } from "../lib/advanced-features.ts";
 import * as ops from "../lib/market-ops.ts";
 import { withDb } from "../lib/market-store.ts";
 import { ProofPayAgentClient } from "../../sdk/proofpay-agent.mjs";
 import { handleMcpRequest, MCP_TOOLS } from "../../sdk/proofpay-mcp-server.mjs";
+import { cleanCsvContent, cleanJsonContent } from "../../sdk/seller-worker-agent.mjs";
 import { addSigned, otherAcct, ownerAcct, sessionOf } from "./helpers.mts";
 
 const TEST_DIR = mkdtempSync(path.join(tmpdir(), "pp-auto-agent-"));
@@ -299,4 +301,56 @@ test("SDK & MCP SERVER: handles initialize, tools/list, tools/call with Bearer a
     client
   );
   assert.equal(unknown?.error?.code, -32601);
+});
+
+test("DATASET MINIMIZATION & SELLER WORKER: strips unallowed columns, wipes on revoke, and genuinely deduplicates/cleans CSV and JSON", async () => {
+  const now = Date.now();
+  const ownerSession = sessionOf(ownerAcct, "owner");
+  const vendorSession = sessionOf(otherAcct, "vendor");
+
+  await withDb((db, touch) => {
+    const agent = db.agents.find((a) => a.owner === ownerSession.address && a.status === "active")!;
+    const shareRes = createDatasetShare(
+      db,
+      ownerSession.address,
+      {
+        agentId: agent.id,
+        vendor: vendorSession.address,
+        title: "Customer Cleanup Job",
+        fieldsAllowed: ["customer_id", "name", "email"],
+        content: [
+          "customer_id,name,email,ssn",
+          "1, Alice  Smith ,ALICE@EXAMPLE.COM,123-45-6789",
+          "1,Alice Smith,alice@example.com,123-45-6789",
+          "2,Bob Rao,bob@example.com,987-65-4321",
+        ].join("\n"),
+      },
+      now
+    );
+    assert.equal(shareRes.ok, true);
+    if (!shareRes.ok) throw new Error("share failed");
+
+    const scoped = shareRes.data.scopedPayload ?? "";
+    assert.equal(scoped.includes("123-45-6789"), false, "sensitive unapproved `ssn` column must be stripped");
+    assert.equal(scoped.includes("ssn"), false);
+
+    // Run real CSV cleaning worker logic
+    const cleaned = cleanCsvContent(scoped);
+    assert.equal(cleaned.inputRows, 3);
+    assert.equal(cleaned.outputRows, 2);
+    assert.equal(cleaned.duplicatesRemoved, 1);
+    assert.ok(cleaned.cleanedText.includes("1,Alice Smith,alice@example.com"));
+
+    // JSON cleaner deduplication check
+    const cleanedJson = cleanJsonContent(JSON.stringify([{ email: "A@B.COM" }, { email: "a@b.com" }]));
+    assert.equal(cleanedJson.outputRows, 1);
+    assert.equal(cleanedJson.duplicatesRemoved, 1);
+
+    // Revoking clears scopedPayload immediately
+    const rev = revokeDatasetShare(db, ownerSession.address, shareRes.data.id, now + 10);
+    assert.equal(rev.ok, true);
+    if (rev.ok) assert.equal(rev.data.scopedPayload, undefined);
+
+    touch();
+  });
 });

@@ -349,6 +349,51 @@ export function listOwnerOrVendorDatasets(db: Db, address: string, role: "owner"
   return all.filter((d) => d.vendor === address && d.status === "ACTIVE").sort((a, b) => b.sharedAt - a.sharedAt);
 }
 
+function projectScopedPayload(raw: string, fieldsAllowed: string[]): string {
+  const trimmed = raw.trim().slice(0, 50_000);
+  if (!trimmed) return "";
+  const allowedLower = new Set(fieldsAllowed.map((f) => f.toLowerCase()));
+
+  // JSON array of objects: strip unapproved fields cleanly.
+  if (trimmed.startsWith("[")) {
+    try {
+      const arr = JSON.parse(trimmed) as unknown[];
+      if (Array.isArray(arr) && arr.every((x) => x && typeof x === "object" && !Array.isArray(x))) {
+        const projected = arr.map((row) => {
+          const out: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(row as Record<string, unknown>)) {
+            if (allowedLower.has(k.toLowerCase())) out[k] = v;
+          }
+          return out;
+        });
+        return JSON.stringify(projected, null, 2).slice(0, 50_000);
+      }
+    } catch {
+      /* fall through to CSV/text */
+    }
+  }
+
+  // CSV with header line: retain ONLY columns listed in fieldsAllowed.
+  const lines = trimmed.split(/\r?\n/);
+  if (lines.length >= 2 && lines[0].includes(",")) {
+    const headers = lines[0].split(",").map((h) => h.trim());
+    const keepIdx = headers
+      .map((h, idx) => (allowedLower.has(h.toLowerCase()) ? idx : -1))
+      .filter((idx) => idx >= 0);
+    if (keepIdx.length > 0) {
+      return lines
+        .filter((l) => l.trim().length > 0)
+        .map((line) => {
+          const cols = line.split(",");
+          return keepIdx.map((idx) => (cols[idx] ?? "").trim()).join(",");
+        })
+        .join("\n")
+        .slice(0, 50_000);
+    }
+  }
+  return trimmed;
+}
+
 export function createDatasetShare(
   db: Db,
   owner: string,
@@ -375,6 +420,8 @@ export function createDatasetShare(
   if (fieldsAllowed.length === 0) return { ok: false, status: 400, error: "Specify at least one allowed field or scope." };
 
   const content = String(input.content ?? title);
+  const hasPayload = typeof input.content === "string" && input.content.trim().length > 0 && input.content !== title;
+  const scopedPayload = hasPayload ? projectScopedPayload(input.content!, fieldsAllowed) : undefined;
   const share: DatasetShare = {
     id: `ds_${randomUUID().slice(0, 10)}`,
     owner,
@@ -387,6 +434,7 @@ export function createDatasetShare(
     sha256: sha256(content),
     sizeBytes: Buffer.byteLength(content, "utf8"),
     fieldsAllowed,
+    ...(scopedPayload ? { scopedPayload } : {}),
     status: "ACTIVE",
     sharedAt: now,
   };
@@ -411,6 +459,7 @@ export function revokeDatasetShare(
   if (ds.status === "REVOKED") return { ok: false, status: 409, error: "Dataset access is already revoked." };
   ds.status = "REVOKED";
   ds.revokedAt = now;
+  delete ds.scopedPayload;
   if (ds.orderId && logOrderEvent) {
     const order = db.orders.find((o) => o.id === ds.orderId && o.owner === owner);
     if (order) logOrderEvent(order, "DATASET_REVOKED", { datasetId: ds.id, sha256: ds.sha256 });

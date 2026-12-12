@@ -109,6 +109,22 @@ export const MCP_TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "proofpay_share_dataset",
+    description: "Share a field-minimized dataset payload (strictly projected to fieldsAllowed columns) with a vendor for processing.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        vendor: { type: "string", description: "Target vendor wallet address (0x...)" },
+        orderId: { type: "string", description: "Optional order ID to link in the hash-chained audit trail" },
+        title: { type: "string", description: "Dataset title" },
+        fieldsAllowed: { type: "array", items: { type: "string" }, description: "Whitelist of column/field names exposed to the vendor" },
+        content: { type: "string", description: "Raw CSV/JSON payload (filtered strictly to fieldsAllowed)" },
+      },
+      required: ["vendor", "title", "fieldsAllowed"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 export async function handleMcpRequest(msg, client) {
@@ -167,6 +183,9 @@ export async function handleMcpRequest(msg, client) {
           break;
         case "proofpay_verify_and_settle":
           result = await client.verifyAndSettle(args.orderId);
+          break;
+        case "proofpay_share_dataset":
+          result = await client.shareDataset(args);
           break;
         default:
           return {

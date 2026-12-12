@@ -46,6 +46,8 @@ export type DatasetShare = {
   sha256: string;
   sizeBytes: number;
   fieldsAllowed: string[];
+  /** Field-minimized payload filtered strictly to fieldsAllowed (wiped on revocation). */
+  scopedPayload?: string;
   status: "ACTIVE" | "REVOKED";
   sharedAt: number;
   revokedAt?: number;

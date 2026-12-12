@@ -110,24 +110,41 @@ ok(
 )
 order_id = run_good["order"]["id"]
 
+# 4b. Buyer shares a messy CSV with an unallowed sensitive column (`ssn`) -> ProofPay strips `ssn` server-side
+st, shared = bearer_req(
+    "POST",
+    "/api/agent/datasets",
+    buyer_key,
+    {
+        "vendor": run_good["selectedService"]["vendor"],
+        "orderId": order_id,
+        "title": "Messy Customers CSV",
+        "fieldsAllowed": ["id", "email"],
+        "content": "id,email,ssn\n1,ALICE@EXAMPLE.COM,999-00-1111\n1,alice@example.com,999-00-1111\n2,bob@example.com,999-00-2222",
+    },
+)
+ok(st == 200 and "999-00-1111" not in shared.get("scopedPayload", ""), "buyer agent shared field-minimized CSV (sensitive column stripped)")
+
 # 5. External Buyer Agent attempts out-of-policy entertainment purchase -> BLOCKED BY GUARDIAN
 st, run_bad = bearer_req("POST", "/api/agent/run", buyer_key, {"goal": "4K Streaming Entertainment Bundle"})
 ok(st == 200 and run_bad["outcome"] == "BLOCKED_BY_GUARDIAN" and run_bad["order"]["status"] == "BLOCKED", "external agent off-policy purchase blocked by Guardian")
 
-# 6. External Seller Agent receives funded order, accepts, and delivers verified CSV
+# 6. External Seller Agent receives funded order + scoped dataset, accepts, and delivers real cleaned CSV via seller-worker-agent.mjs
+st, s_ds = bearer_req("GET", f"/api/agent/seller/datasets?orderId={order_id}", seller_key)
+ok(st == 200 and len(s_ds["datasets"]) == 1 and "999-00-1111" not in s_ds["datasets"][0].get("scopedPayload", ""), "seller agent reads only ACTIVE field-minimized dataset")
+
 st, s_orders = bearer_req("GET", "/api/agent/seller/orders?status=PENDING", seller_key)
 ok(st == 200 and any(o["id"] == order_id for o in s_orders["orders"]), "external seller agent sees funded order")
 
-st, _ = bearer_req("POST", f"/api/agent/seller/orders/{order_id}", seller_key, {"action": "accept"})
-ok(st == 200, "external seller agent accepted order")
-
-st, sub = bearer_req(
-    "POST",
-    f"/api/agent/seller/orders/{order_id}",
-    seller_key,
-    {"action": "submit", "name": "cleaned.csv", "text": "id,email\n1,user1@example.com\n2,user2@example.com\n"},
+worker_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "sdk", "seller-worker-agent.mjs"))
+w_proc = subprocess.run(
+    ["node", worker_path, "--once"],
+    text=True,
+    capture_output=True,
+    timeout=20,
+    env={**os.environ, "PROOFPAY_URL": B, "SELLER_AGENT_KEY": seller_key},
 )
-ok(st == 200 and sub["status"] == "SUBMITTED", "external seller agent delivered CSV deliverable")
+ok(w_proc.returncode == 0 and "1 duplicates removed" in w_proc.stdout, "external seller-worker-agent.mjs genuinely deduplicated CSV and delivered it")
 
 # 7. External Buyer Agent verifies deliverable & settles payout autonomously
 st, settled = bearer_req("POST", f"/api/agent/orders/{order_id}/settle", buyer_key, {})

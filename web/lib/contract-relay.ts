@@ -451,10 +451,10 @@ export async function readOnChainWalletState(owner: string, missionId?: string, 
     return {
       available: true as const,
       network: cfg.network,
-      balanceDemoUsd: ownerWallet.ok ? ownerWallet.balance : null,
-      allowanceDemoUsd: allow,
+      balanceDemoInr: ownerWallet.ok ? ownerWallet.balance : null,
+      allowanceDemoInr: allow,
       missionActive,
-      missionAvailableDemoUsd: missionAvail !== null ? Number(missionAvail) / 100 : null,
+      missionAvailableDemoInr: missionAvail !== null ? Number(missionAvail) / 100 : null,
       ownerWallet,
       agentWallet: agentWalletStatus,
     };
