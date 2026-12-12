@@ -200,7 +200,7 @@ export function journeyScene(p: Journey): Scene {
   if (p.seenProof && p.tab === "agents")
     return p.done
       ? say(4, "done", [], "That is the whole journey. Press Continue to see why we are different once more.", { mood: "cheer", explore: true })
-      : say(4, "problems", ["problems"], "These are the five problems in India we solve. Look through them, then press Continue.", { explore: true });
+      : say(4, "problems", ["problems"], "Here you can solve real problems yourself: chase a late payment, check a seller, spot a scam, raise a dispute. Try one, then press Continue.", { explore: true });
   if (p.orders > 0 && p.tab === "orders")
     return say(2, "order", ["tab-proof"], "Your order is here, with the money held. You can replay the talk inside it. Next, open Proof record.");
   if (p.orders > 0 && p.tab !== "agents") return say(2, "orders", ["tab-orders"], "Open Orders to see your order.");

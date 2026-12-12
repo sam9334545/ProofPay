@@ -385,7 +385,7 @@ export function Dashboard() {
         </div>
 
         {tab === "agents" && procure.phase === "idle" && <Highlights agents={agents} orders={orders} onKill={() => setKillModal(true)} onTab={setTab} onWhy={() => setFinale("open")} />}
-        {tab === "agents" && procure.phase === "idle" && <Problems onTab={setTab} />}
+        {tab === "agents" && procure.phase === "idle" && <Problems orders={orders} onTab={setTab} />}
 
         {tab === "agents" && (
           <button type="button" aria-expanded={details} onClick={() => setDetails((v) => !v)} className="self-center border-2 border-line-strong bg-paper-raised px-4 py-2 text-sm font-medium text-ink hover:border-ink">
