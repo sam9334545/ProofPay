@@ -1,3 +1,4 @@
+import { cleanRules, type Judgment } from "@/lib/seller-agent";
 import { randomBytes, randomUUID } from "node:crypto";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { ANCHOR_CHAIN_ID, type Anchor } from "@/lib/anchor";
@@ -59,13 +60,13 @@ import { linkToLedger, rebuildLedger, verifyEventsSync, verifyLedger } from "@/l
 import { allCategories, categoryStats, digest, normaliseQuery, opportunities, position, topSearches } from "@/lib/insights";
 import { searchServices, SORTS, type Badge, type Params, type Sort } from "@/lib/search";
 import { withDb, type Db, type OwnedAgent, type Signal } from "@/lib/market-store";
-import { floorOf, negotiate, type Negotiation } from "@/lib/negotiate";
+import { floorOf, negotiate, type Negotiation, NEGOTIATION_TTL_MS } from "@/lib/negotiate";
 
 export type Res<T> = { ok: true; data: T } | { ok: false; status: number; error: string };
 const ok = <T,>(data: T): Res<T> => ({ ok: true, data });
 const fail = (status: number, error: string): Res<never> => ({ ok: false, status, error });
 
-const MAX_ORDERS_PER_OWNER = 60;
+const MAX_ORDERS_PER_OWNER = process.env.DEMO_MODE === "1" ? 500 : 60;
 const MAX_SERVICES_PER_VENDOR = 12;
 
 /* ------------------------------------------------------------ legacy cleanup */
@@ -466,6 +467,7 @@ export function createAccount(db: Db, s: Session, input: { org?: string; contact
     contact,
     ...(gst ? { gst } : {}),
     ...(s.role === "vendor" && isCategory(input.category) ? { category: input.category } : {}),
+    ...(s.role === "vendor" && db.logins?.some((l) => l.address === s.address.toLowerCase()) ? { needsVerify: true } : {}),
     createdAt: now,
   };
   db.accounts.push(account);
@@ -592,7 +594,7 @@ export const listServices = (db: Db, filter: { category?: string; vendor?: strin
 export function saveService(
   db: Db,
   vendor: Account,
-  input: { id?: string; title?: string; description?: string; category?: string; price?: number; turnaroundHours?: number; active?: boolean; agentBacked?: boolean; floorPrice?: number | null; autoNegotiate?: boolean; questions?: unknown },
+  input: { id?: string; title?: string; description?: string; category?: string; price?: number; turnaroundHours?: number; active?: boolean; agentBacked?: boolean; floorPrice?: number | null; autoNegotiate?: boolean; questions?: unknown; agent?: unknown },
   now: number
 ): Res<Service> {
   const title = cleanText(input.title ?? "", 60);
@@ -613,14 +615,16 @@ export function saveService(
   const autoNegotiate = input.autoNegotiate !== false;
   const questions = (Array.isArray(input.questions) ? input.questions : []).map((q) => cleanText(String(q ?? ""), 100)).filter((q) => q.length >= 5).slice(0, 2);
 
+  const rules = input.agent === undefined ? undefined : cleanRules(input.agent);
+
   if (input.id) {
     const existing = db.services.find((s) => s.id === input.id && s.vendor === vendor.address);
     if (!existing) return fail(404, "Service not found.");
-    Object.assign(existing, { title, description, category: normCat, price: Math.round(price * 100) / 100, turnaroundHours, active, ...(input.agentBacked !== undefined ? { agentBacked } : {}), floorPrice, autoNegotiate, questions });
+    Object.assign(existing, { title, description, category: normCat, price: Math.round(price * 100) / 100, turnaroundHours, active, ...(input.agentBacked !== undefined ? { agentBacked } : {}), floorPrice, autoNegotiate, questions, ...(rules ? { agent: rules } : {}) });
     return ok(existing);
   }
   if (db.services.filter((s) => s.vendor === vendor.address).length >= MAX_SERVICES_PER_VENDOR) return fail(409, "That is the most services this demo holds.");
-  const svc: Service = { id: `sv_${randomUUID().slice(0, 8)}`, vendor: vendor.address, vendorName: vendor.org, title, description, category: normCat, price: Math.round(price * 100) / 100, turnaroundHours, active, ...(agentBacked ? { agentBacked: true } : {}), createdAt: now, ...(floorPrice !== undefined ? { floorPrice, autoNegotiate } : {}), ...(questions.length ? { questions } : {}) };
+  const svc: Service = { id: `sv_${randomUUID().slice(0, 8)}`, vendor: vendor.address, vendorName: vendor.org, title, description, category: normCat, price: Math.round(price * 100) / 100, turnaroundHours, active, ...(agentBacked ? { agentBacked: true } : {}), createdAt: now, ...(floorPrice !== undefined ? { floorPrice, autoNegotiate, ...(rules ? { agent: rules } : {}) } : {}), ...(questions.length ? { questions } : {}) };
   db.services.push(svc);
   return ok(svc);
 }
@@ -702,6 +706,40 @@ export function proposeOrder(db: Db, s: Session, input: { agentId?: string; serv
     return ok(order);
   }
   return ok(newOrder(db, owner, agent, svc, Number(input.amount), task, parseCriteria(input.criteria), now));
+}
+
+/* ---- The seller's agent, and moving on when it says no ---- */
+
+/** A new paid order reaches the seller's agent: it takes it when free and turns it down when full. */
+export function sellerAgentAnswer(db: Db, orderId: string, now: number): void {
+  const o = db.orders.find((x) => x.id === orderId);
+  if (!o || o.status !== "PENDING") return;
+  const svc = db.services.find((x) => x.id === o.serviceId);
+  if (!svc || svc.autoNegotiate === false || svc.agent?.orders === "manual") return;
+  if (!svc.agent && !(process.env.DEMO_MODE === "1" && svc.demo)) return;
+  const vendor: Session = { address: o.vendor, role: "vendor" };
+  if (svc.agent?.busy === "busy") actOnOrder(db, vendor, o.id, "decline", { reason: "Our order book is full right now." }, now);
+  else actOnOrder(db, vendor, o.id, "accept", {}, now);
+}
+
+/** After a no, an autonomous agent orders from the next seller it had already agreed a price with. */
+export function passToNextSeller(db: Db, declined: Order, now: number): Order | null {
+  const neg = declined.negotiation ? db.negotiations.find((n) => n.id === declined.negotiation!.id) : undefined;
+  if (!neg?.auto || neg.orderId !== declined.id) return null;
+  neg.tried = [...(neg.tried ?? []), declined.serviceId];
+  const next = neg.threads
+    .filter((t) => t.state === "AGREED" && t.price !== undefined && !neg.tried!.includes(t.serviceId))
+    .sort((a, b) => a.price! - b.price!)[0];
+  if (!next) return null;
+  neg.chosen = { serviceId: next.serviceId, vendor: next.vendor, price: next.price!, floor: next.price!, transcriptHash: next.rounds[next.rounds.length - 1].hash };
+  neg.status = "AGREED";
+  neg.expiresAt = now + NEGOTIATION_TTL_MS;
+  const owner: Session = { address: declined.owner, role: "owner" };
+  const made = proposeOrder(db, owner, { agentId: declined.agentId, serviceId: next.serviceId, negotiationId: neg.id, task: declined.task }, now);
+  if (!made.ok || made.data.verdict.decision !== "APPROVE") return null;
+  if (!actOnOrder(db, owner, made.data.id, "fund", {}, now).ok) return null;
+  sellerAgentAnswer(db, made.data.id, now);
+  return made.data;
 }
 
 /* ---- Agents that decide for themselves ---- */
@@ -935,6 +973,7 @@ export function actOnOrder(
       if (!["PENDING", "ACCEPTED", "REJECTED"].includes(o.status)) return fail(409, "This order cannot be declined now.");
       if (!reason) return fail(400, "Please give a reason.");
       refund(db, o, "DECLINED", now, "vendor", reason);
+      passToNextSeller(db, o, now);
       return ok(o);
     }
     case "submit": {
@@ -1582,14 +1621,21 @@ const num = (v: unknown) => (v === undefined || v === null || v === "" || !Numbe
 export function parseSearch(input: SearchInput): Params {
   const q = String(input.q ?? "").slice(0, 80).trim();
   const sort = SORTS.find((x) => x === input.sort) ?? "relevance";
-  return { q, category: isCategory(input.category) ? input.category : undefined, min: num(input.min), max: num(input.max), maxHours: num(input.maxHours), sort: sort as Sort };
+  return { q, category: isCategory(input.category) ? input.category : undefined, min: num(input.min), max: num(input.max), maxHours: num(input.maxHours) === undefined ? undefined : Math.min(num(input.maxHours)!, 1_000_000), sort: sort as Sort };
+}
+
+/** Sellers who still have to verify are not shown to buyers or bargained with. */
+export function listable(db: Db, services: Service[]): Service[] {
+  const hidden = new Set(db.accounts.filter((a) => a.role === "vendor" && a.needsVerify && !a.verification).map((a) => a.address));
+  return hidden.size ? services.filter((x) => !hidden.has(x.vendor)) : services;
 }
 
 export function searchMarket(db: Db, s: Session, input: SearchInput, now: number) {
   const p = parseSearch(input);
   // Owners never see their own listings; sellers see everyone's, with their own marked.
-  const pool = s.role === "owner" ? db.services.filter((x) => x.vendor !== s.address) : db.services;
-  const results = searchServices(pool, vendorBadges(db), p).slice(0, 60).map((r) => ({ ...r, service: publicService(r.service, s.address), mine: r.service.vendor === s.address }));
+  const pool = s.role === "owner" ? listable(db, db.services.filter((x) => x.vendor !== s.address)) : db.services;
+  const checked = new Set(db.accounts.filter((a) => a.role === "vendor" && (a.verification || a.demo)).map((a) => a.address));
+  const results = searchServices(pool, vendorBadges(db), p).slice(0, 60).map((r) => ({ ...r, service: publicService(r.service, s.address), mine: r.service.vendor === s.address, verified: checked.has(r.service.vendor) }));
   const norm = normaliseQuery(p.q);
   if (norm.length >= 2) record(db, { at: now, type: "search", category: p.category && isCategory(p.category) ? p.category : results[0]?.service.category, query: norm });
   const related = results.length === 0 ? CATEGORIES.filter((c) => c.id !== "GENERAL" && db.services.some((x) => x.category === c.id && x.active)).slice(0, 4).map((c) => c.id) : [];
@@ -1629,8 +1675,9 @@ export function marketInsights(db: Db, s: Session, categoryParam: string | undef
 
 /* ----------------------------------------------------------- negotiation */
 
-const MAX_NEGOTIATIONS_PER_DAY = 20;
-const MAX_OPEN_NEGOTIATIONS = 5;
+// Demo mode allows many rehearsals in one day.
+const MAX_NEGOTIATIONS_PER_DAY = process.env.DEMO_MODE === "1" ? 500 : 20;
+const MAX_OPEN_NEGOTIATIONS = process.env.DEMO_MODE === "1" ? 100 : 5;
 const DAY = 24 * HOUR;
 const median = (xs: number[]) => {
   const a = [...xs].sort((x, y) => x - y);
@@ -1640,13 +1687,14 @@ const median = (xs: number[]) => {
 /** Hides what only the owner of a listing may see. Buyers never learn the vendor's floor. */
 export function publicService<T extends Service>(svc: T, viewer?: string): T {
   if (viewer && svc.vendor === viewer) return svc;
-  const { floorPrice, autoNegotiate, ...rest } = svc;
+  const { floorPrice, autoNegotiate, agent, ...rest } = svc;
   void autoNegotiate;
+  void agent;
   return { ...rest, negotiable: floorPrice !== undefined } as unknown as T;
 }
 
 
-type EngineParams = { id: string; task: string; category: Category; ceiling: number; maxRounds?: number; minTrust?: number; createdAt?: number };
+type EngineParams = { id: string; task: string; category: Category; ceiling: number; maxRounds?: number; minTrust?: number; createdAt?: number; prefer?: string; quantity?: number; only?: (s: Service) => boolean; judgments?: Map<string, Judgment>; seatLive?: boolean };
 
 /** Runs the negotiation engine for one agent and adds the owner-facing warnings. Shared by start and answer. */
 function runEngine(db: Db, owner: string, agent: OwnedAgent | Agent, p: EngineParams, answers: Record<string, string>, now: number): Negotiation {
@@ -1662,9 +1710,13 @@ function runEngine(db: Db, owner: string, agent: OwnedAgent | Agent, p: EnginePa
     maxRounds: p.maxRounds,
     now,
     createdAt: p.createdAt,
-    services: db.services,
+    services: p.only ? listable(db, db.services).filter(p.only) : listable(db, db.services),
+    quantity: p.quantity,
+    judgments: p.judgments,
+    seatLive: p.seatLive,
     badges: vendorBadges(db),
     minTrust: p.minTrust,
+    prefer: p.prefer,
     answers,
     // The Guardian pre-check, at the lowest price the vendor could ever accept.
     allowed: (svc, price) => guardianCheck({ agent, owner, left, service: svc, amount: price, now, floor: svc.floorPrice }).decision !== "BLOCK",
@@ -1707,13 +1759,15 @@ export function answerNegotiation(db: Db, s: Session, id: string, raw: unknown, 
 }
 
 /** Stores friendlier wording for the rounds of one negotiation. The numbers and the hash-covered notes never change. */
-export function saveNarration(db: Db, s: Session, id: string, lines: string[][]): Res<Negotiation> {
+export function saveNarration(db: Db, s: Session, id: string, lines: string[][], now?: number): Res<Negotiation> {
   const n = db.negotiations.find((x) => x.id === id && x.owner === s.address);
   if (!n) return fail(404, "Negotiation not found.");
   n.threads.forEach((t, ti) => t.rounds.forEach((r, ri) => {
     const line = cleanText(lines[ti]?.[ri] ?? "", 160);
     if (line) r.say = line;
   }));
+  // Both screens start a few seconds from now, so the buyer and the seller see each message together.
+  if (now !== undefined) n.liveAt = now + 5000;
   return ok(n);
 }
 
@@ -1759,7 +1813,7 @@ export function spendReview(db: Db, s: Session, now: number) {
   return { rows, totals: { spent: Math.round(spent * 100) / 100, saved: Math.round(rows.reduce((n, r) => n + r.saved, 0) * 100) / 100, flagged: rows.filter((r) => r.flags.length).length, count: rows.length }, asOf: now };
 }
 
-export function startNegotiation(db: Db, s: Session, input: { agentId?: string; task?: string; ceiling?: number; maxRounds?: number; minTrust?: number }, now: number): Res<Negotiation> {
+export function startNegotiation(db: Db, s: Session, input: { agentId?: string; task?: string; ceiling?: number; maxRounds?: number; minTrust?: number; prefer?: string; quantity?: number; only?: (s: Service) => boolean; judgments?: Map<string, Judgment>; seatLive?: boolean }, now: number): Res<Negotiation> {
   const owner = getAccount(db, s);
   if (!owner || s.role !== "owner") return fail(403, "Create your owner account first.");
   const agent = ownerAgents(db, s.address).find((a) => a.id === input.agentId);
@@ -1777,7 +1831,7 @@ export function startNegotiation(db: Db, s: Session, input: { agentId?: string; 
   if (!(ceiling > 0)) return fail(409, "This agent has no budget left to spend.");
   const task = cleanText(input.task ?? "", 200) || cleanText(agent.task, 200);
 
-  const neg = runEngine(db, s.address, agent, { id: `ng_${randomUUID().slice(0, 10)}`, task, category: agent.category, ceiling, maxRounds: input.maxRounds, minTrust: Number.isFinite(Number(input.minTrust)) ? Number(input.minTrust) : undefined }, {}, now);
+  const neg = runEngine(db, s.address, agent, { id: `ng_${randomUUID().slice(0, 10)}`, task, category: agent.category, ceiling, maxRounds: input.maxRounds, minTrust: Number.isFinite(Number(input.minTrust)) ? Number(input.minTrust) : undefined, prefer: input.prefer, quantity: input.quantity, only: input.only, judgments: input.judgments, seatLive: input.seatLive }, {}, now);
   db.negotiations.push(neg);
   return ok(neg);
 }
@@ -1788,7 +1842,7 @@ export function listNegotiations(db: Db, s: Session): unknown[] {
   return db.negotiations
     .filter((n) => n.threads.some((t) => t.vendor === s.address))
     .sort((a, b) => b.createdAt - a.createdAt)
-    .map((n) => ({ id: n.id, status: n.status, createdAt: n.createdAt, expiresAt: n.expiresAt, task: n.task, thread: n.threads.find((t) => t.vendor === s.address) }));
+    .map((n) => ({ id: n.id, status: n.status, createdAt: n.createdAt, expiresAt: n.expiresAt, task: n.task, liveAt: n.liveAt, thread: n.threads.find((t) => t.vendor === s.address) }));
 }
 
 export function cancelNegotiation(db: Db, s: Session, id: string): Res<Negotiation> {

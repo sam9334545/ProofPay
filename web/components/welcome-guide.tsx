@@ -5,6 +5,9 @@ import { GuardianGuide, useExplored } from "@/components/guardian-guide";
 import { exploreScene, type Scene } from "@/lib/guide";
 
 const SCENES: Record<string, Scene> = {
+  loginId: { id: "loginId", targets: ["login-id"], text: "Make your ID here: any name. No wallet is needed.", mood: "wave" },
+  loginPass: { id: "loginPass", targets: ["login-pass"], text: "Now a password of at least 8 letters.", mood: "point" },
+  loginGo: { id: "loginGo", targets: ["login-go"], text: "Press this to go in.", mood: "point" },
   demo: { id: "demo", targets: ["demo-wallet"], text: "Quickest way in: click this one. No wallet or setup needed.", mood: "wave" },
   metamask: { id: "metamask", targets: ["metamask"], text: "Got a MetaMask account? You can use this button instead.", mood: "point" },
   owner: { id: "owner", targets: ["role-owner"], text: "To try the whole flow, choose Owner here.", mood: "point" },
@@ -34,6 +37,13 @@ export function WelcomeGuide() {
       return "details";
     };
     const look = () => {
+      const id = document.querySelector<HTMLInputElement>('[data-guide="login-id"]');
+      if (id && !has("wizard-continue") && !has("wizard-open")) {
+        const pass = document.querySelector<HTMLInputElement>('[data-guide="login-pass"]');
+        if (document.activeElement === id && id.value) return setScreen(null);
+        if (document.activeElement === pass && pass!.value) return setScreen(null);
+        return setScreen(!id.value.trim() ? "loginId" : !pass?.value ? "loginPass" : "loginGo");
+      }
       const owner = document.querySelector('[data-guide="role-owner"]')?.getAttribute("aria-checked");
       setScreen(
         has("wizard-open") ? "open" : has("wizard-continue") ? details() : has("go-dashboard") ? "back" : has("demo-wallet") ? (owner === "false" ? "owner" : "door") : null

@@ -345,7 +345,7 @@ function Veil({ ring }: { ring: Box }) {
 
 const GOOD = [
   "An agent can never spend past the limits you signed. Fixed rules decide, not the AI.",
-  "Money stays locked in simulated escrow until you check the work and release it.",
+  "Money stays locked in escrow until you check the work and release it.",
   "Every step goes into a tamper-evident record that anyone can verify.",
   "You can just talk to it, use it in Hindi, and get GST invoices.",
 ];

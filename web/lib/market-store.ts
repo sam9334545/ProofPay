@@ -4,6 +4,8 @@ import type { Agent, Category } from "@/lib/agents";
 import type { LedgerHead } from "@/lib/hashchain-sync";
 import type { Account, EventRec, Order, Service } from "@/lib/market";
 import type { Negotiation } from "@/lib/negotiate";
+import type { Login } from "@/lib/password-login";
+import type { JobResult } from "@/lib/agent-orchestrator";
 import { assertNoPlaintextAgentKeys, migratePlaintextAgentKeys, type StoredAgentKeyEntry } from "@/lib/key-vault";
 
 /**
@@ -52,6 +54,8 @@ export type DatasetShare = {
   sharedAt: number;
   revokedAt?: number;
 };
+
+export type JobRecord = { id: string; owner: string; at: number; budget: number; result: JobResult };
 
 export type AnchorJob = {
   id: string;
@@ -122,6 +126,10 @@ export type Db = {
   datasets?: DatasetShare[];
   /** Automatic milestone anchoring queue and retry tracking. */
   anchorJobs?: AnchorJob[];
+  /** Server-only ID and password accounts (hashes and encrypted test wallets). */
+  logins?: Login[];
+  /** What each owner asked for and what their agent did about it. */
+  jobs?: JobRecord[];
 };
 
 const empty = (): Db => ({
@@ -140,6 +148,8 @@ const empty = (): Db => ({
   killSwitch: {},
   datasets: [],
   anchorJobs: [],
+  logins: [],
+  jobs: [],
 });
 
 /* ------------------------------------------------------------------ driver */
@@ -191,7 +201,7 @@ const getDriver = () => (driver ??= openDriver().catch((e) => {
 
 /* ------------------------------------------------------------------ schema */
 
-type TableName = "accounts" | "agents" | "services" | "orders" | "events" | "signals" | "negotiations" | "datasets" | "anchorJobs";
+type TableName = "accounts" | "agents" | "services" | "orders" | "events" | "signals" | "negotiations" | "datasets" | "anchorJobs" | "logins" | "jobs";
 const TABLES: { name: TableName; key: (row: never, i: number) => string }[] = [
   { name: "accounts", key: ((a: Account) => `${a.address}|${a.role}`) as never },
   { name: "agents", key: ((a: OwnedAgent) => a.id) as never },
@@ -202,6 +212,8 @@ const TABLES: { name: TableName; key: (row: never, i: number) => string }[] = [
   { name: "negotiations", key: ((n: Negotiation) => n.id) as never },
   { name: "datasets", key: ((d: DatasetShare) => d.id) as never },
   { name: "anchorJobs", key: ((j: AnchorJob) => j.id) as never },
+  { name: "logins", key: ((l: Login) => l.id) as never },
+  { name: "jobs", key: ((j: JobRecord) => j.id) as never },
 ];
 const LOCK_ID = 7_340_211;
 

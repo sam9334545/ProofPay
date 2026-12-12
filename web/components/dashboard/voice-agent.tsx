@@ -35,6 +35,7 @@ type Line = { who: "you" | "guardian"; text: string };
 type Status = "idle" | "listening" | "thinking" | "speaking";
 
 const EXAMPLES = [
+  "I need 100 laptops with 16 GB, budget 45 lakh",
   "I need data cleaning done, your budget is 5000",
   "Add a helper to Agent A with 1000",
   "Yes, go ahead",
@@ -50,9 +51,12 @@ const STATUS_TEXT: Record<Status, string> = {
 export function VoiceAgent({
   agents,
   onCreate,
+  onRequest,
 }: {
   agents: Agent[];
   onCreate: (draft: Draft, via: Agent["via"]) => Promise<Result>;
+  /** A chance to take the turn first (buying goods). Returns what to say, or null to carry on as usual. */
+  onRequest?: (text: string) => Promise<string | null>;
 }) {
   const [status, setStatus] = useState<Status>("idle");
   const [log, setLog] = useState<Line[]>([]);
@@ -137,6 +141,8 @@ export function VoiceAgent({
     add("you", text);
     setStatus("thinking");
     try {
+      const taken = onRequest ? await onRequest(text) : null;
+      if (taken !== null) return await speak(taken);
       const live = agentsRef.current.filter((a) => isLive(a));
       // Speak the reply as it is written. Only plain answers are spoken live; setting up an agent is
       // announced by the app itself, so those words are never spoken twice.
@@ -269,12 +275,13 @@ export function VoiceAgent({
   const parentOf = proposal?.draft.parentId ? find(agents, proposal.draft.parentId) : null;
 
   return (
-    <section aria-label="Voice agent" className="sketch-card bg-paper-raised p-5 sm:p-6">
+    <section aria-label="Voice agent" className="sketch-card grid gap-6 bg-paper-raised p-5 sm:p-8 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)] lg:gap-10">
+      <div className="flex min-w-0 flex-col justify-center gap-6 lg:border-r-2 lg:border-line-strong lg:pr-10">
       <div className="flex items-start gap-4">
-        <GuardianBot className="pointer-events-none aspect-[560/720] h-28 shrink-0" />
+        <GuardianBot className="pointer-events-none aspect-[560/720] h-36 shrink-0" />
         <div>
-          <h2 className="font-display text-2xl leading-tight font-semibold tracking-[-0.035em] text-ink">Talk to your Guardian</h2>
-          <p className="mt-1.5 text-sm text-ink-soft">Say the job and the budget. I will set the agent up.</p>
+          <h2 className="font-display text-3xl leading-tight font-semibold tracking-[-0.035em] text-ink">Talk to your Guardian</h2>
+          <p className="mt-2 text-base text-ink-soft">Say the job and the budget. I will set the agent up.</p>
           <ol className="mt-3 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[0.72rem] text-ink">
             <li>1 · Talk</li>
             <li>2 · Check</li>
@@ -283,7 +290,7 @@ export function VoiceAgent({
         </div>
       </div>
 
-      <div className="mt-6 flex flex-col items-center">
+      <div className="flex flex-col items-center">
         <button
           type="button"
           data-guide="voice-mic"
@@ -291,7 +298,7 @@ export function VoiceAgent({
           aria-pressed={listening}
           aria-label={listening ? "Stop and send" : status === "speaking" ? "Skip speech" : "Start talking"}
           disabled={status === "thinking"}
-          className="relative grid h-24 w-24 place-items-center rounded-full border-[3px] border-ink bg-verified text-paper shadow-[5px_5px_0_0_var(--ink)] transition-transform active:translate-x-[3px] active:translate-y-[3px] active:shadow-[2px_2px_0_0_var(--ink)] disabled:opacity-60"
+          className="relative grid h-28 w-28 place-items-center rounded-full border-[3px] border-ink bg-verified text-paper shadow-[5px_5px_0_0_var(--ink)] transition-transform active:translate-x-[3px] active:translate-y-[3px] active:shadow-[2px_2px_0_0_var(--ink)] disabled:opacity-60"
         >
           {listening && <span aria-hidden="true" className="mic-ring absolute inset-0 rounded-full border-[3px] border-verified" />}
           {listening ? (
@@ -311,6 +318,9 @@ export function VoiceAgent({
           {STATUS_TEXT[status]}
         </p>
       </div>
+      </div>
+
+      <div className="flex min-w-0 flex-col justify-center">
 
       {log.length > 0 && (
         <ul
@@ -360,12 +370,12 @@ export function VoiceAgent({
       )}
 
       {log.length === 0 && (
-        <div className="mt-5">
-          <p className="font-mono text-[0.7rem] text-ink-soft uppercase">Try saying</p>
+        <div>
+          <p className="font-mono text-[0.75rem] text-ink-soft uppercase">Try saying</p>
           <ul className="mt-2 flex flex-wrap gap-2">
             {EXAMPLES.map((ex) => (
               <li key={ex}>
-                <button type="button" onClick={() => void run(ex)} className="border-2 border-dashed border-line-strong px-3 py-1.5 text-left text-xs text-ink hover:border-ink">
+                <button type="button" onClick={() => void run(ex)} className="border-2 border-dashed border-line-strong px-3.5 py-2 text-left text-sm text-ink hover:border-ink">
                   “{ex}”
                 </button>
               </li>
@@ -381,7 +391,8 @@ export function VoiceAgent({
           placeholder="Or type it here"
           maxLength={500}
           aria-label="Type your request"
-          className="min-w-0 flex-1 border-2 border-ink bg-paper-raised px-3 py-2.5 text-sm text-ink placeholder:text-ink-soft/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-verified"
+          data-guide="voice-type"
+          className="min-w-0 flex-1 border-2 border-ink bg-paper-raised px-4 py-3.5 text-base text-ink placeholder:text-ink-soft/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-verified"
         />
         <button type="submit" disabled={!typed.trim()} className="border-2 border-ink bg-ink px-4 text-sm font-medium text-paper disabled:opacity-40">
           Send
@@ -406,6 +417,7 @@ export function VoiceAgent({
         >
           {muted ? "Sound off" : "Sound on"}
         </button>
+      </div>
       </div>
     </section>
   );

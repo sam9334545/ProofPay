@@ -16,7 +16,11 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
       body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
       cache: "no-store",
     });
-    const data = (await r.json().catch(() => ({}))) as T & { error?: string };
+    // Seed data is tagged [DEMO] in storage; the screens show the plain names.
+    const data = (await r
+      .text()
+      .then((body) => JSON.parse(body.replace(/\[DEMO\] | \[DEMO\]/g, "")))
+      .catch(() => ({}))) as T & { error?: string };
     if (!r.ok) return { ok: false, error: data.error ?? "Something went wrong. Please try again.", status: r.status };
     return { ok: true, data };
   } catch {

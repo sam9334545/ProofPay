@@ -3,16 +3,20 @@
 import { NegotiationInbox } from "@/components/vendor/negotiation-inbox";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { GuardianBot } from "@/components/guardian-bot";
 import { ActivityFeed } from "@/components/activity-feed";
 import { ProfileMenu } from "@/components/profile-menu";
 import { RoleSwitch } from "@/components/role-switch";
+import { VerifyBusiness } from "@/components/vendor/verify-business";
 import { InsightsPanel } from "@/components/vendor/insights-panel";
 import { MarketPanel } from "@/components/vendor/market-panel";
 import { OrderCard } from "@/components/vendor/order-card";
 import { ServicesPanel } from "@/components/vendor/services-panel";
 import { CATEGORIES, categoryLabel, type Category } from "@/lib/agents";
+import { GuardianGuide } from "@/components/guardian-guide";
+import { vendorScene } from "@/lib/guide";
+import { OrderNotice } from "@/components/order-notice";
 import { useT, LangToggle } from "@/lib/i18n";
 import { api, amountText, timeLeft } from "@/lib/market-client";
 import type { Account, Order, Service } from "@/lib/market";
@@ -64,12 +68,11 @@ export function VendorDashboard() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [tab, setTab] = useState<TabId>("requests");
   const [open, setOpen] = useState<string | null>(null);
+  const [ordersLoaded, setOrdersLoaded] = useState(false);
   const [now, setNow] = useState(0); // set after mount: the clock must not be read while prerendering
-  const [toast, setToast] = useState("");
   const [tick, setTick] = useState(0);
   const [marketQuery, setMarketQuery] = useState("");
   const [datasets, setDatasets] = useState<DatasetShare[]>([]);
-  const seen = useRef<Set<string> | null>(null);
 
   const refresh = useCallback(async () => {
     const [o, s, st, ds] = await Promise.all([
@@ -82,12 +85,7 @@ export function VendorDashboard() {
     setTick((t) => t + 1);
     if (o.ok) {
       setOrders(o.data.orders);
-      const pending = o.data.orders.filter((x) => x.status === "PENDING");
-      if (seen.current) {
-        const fresh = pending.filter((x) => !seen.current!.has(x.id));
-        if (fresh.length) setToast(`New request from ${fresh[0].ownerOrg}: ${fresh[0].serviceTitle}`);
-      }
-      seen.current = new Set(pending.map((x) => x.id));
+      setOrdersLoaded(true);
     }
     if (s.ok) setServices(s.data.services);
     if (st.ok) setStats(st.data);
@@ -116,11 +114,6 @@ export function VendorDashboard() {
     return () => window.clearInterval(t);
   }, [account, refresh]);
 
-  useEffect(() => {
-    if (!toast) return;
-    const t = window.setTimeout(() => setToast(""), 6000);
-    return () => window.clearTimeout(t);
-  }, [toast]);
 
   const onChange = (o: Order) => {
     setOrders((list) => list.map((x) => (x.id === o.id ? o : x)));
@@ -151,22 +144,16 @@ export function VendorDashboard() {
           <span className="border border-verified px-2.5 py-1 text-verified">{t("VENDOR")}</span>
           <LangToggle />
           <RoleSwitch role="vendor" />
-          <span className="border border-line px-2.5 py-1">{t("TESTNET · DemoINR has no value")}</span>
           <span className="border border-line px-2.5 py-1 text-ink">{short(address)}</span>
           <ProfileMenu role="vendor" />
         </div>
       </header>
 
-      {toast && (
-        <div role="status" className="fixed top-4 left-1/2 z-50 -translate-x-1/2 border-[3px] border-ink bg-verified px-5 py-3 text-sm font-medium text-paper shadow-[5px_5px_0_0_var(--ink)]">
-          {toast}{" "}
-          <button type="button" onClick={() => { setTab("requests"); setToast(""); }} className="ml-2 underline">
-            View
-          </button>
-        </div>
-      )}
+      <GuardianGuide scene={vendorScene({ verified: !account.needsVerify || !!account.verification, services: services.length, tab, orders })} />
+      <OrderNotice orders={orders} ready={ordersLoaded} side="seller" onView={(id) => { setTab("all"); setOpen(id); }} />
 
       <main className="mx-auto w-full max-w-[1640px] space-y-6 px-6 pb-20 sm:px-10">
+        <VerifyBusiness onDone={() => setAccount((a) => (a ? { ...a, needsVerify: false } : a))} />
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="font-display text-3xl leading-tight font-semibold tracking-[-0.04em] text-ink">{account.org}</h1>
@@ -197,6 +184,7 @@ export function VendorDashboard() {
                 key={tb.id}
                 type="button"
                 role="tab"
+                data-guide={`vtab-${tb.id}`}
                 aria-selected={tab === tb.id}
                 onClick={() => setTab(tb.id)}
                 className={`border-2 border-ink px-4 py-2 text-sm font-medium ${tab === tb.id ? "bg-ink text-paper" : "bg-paper-raised text-ink hover:bg-paper"}`}

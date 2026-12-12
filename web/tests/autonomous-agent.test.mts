@@ -18,7 +18,7 @@ import * as ops from "../lib/market-ops.ts";
 import { withDb } from "../lib/market-store.ts";
 import { ProofPayAgentClient } from "../../sdk/proofpay-agent.mjs";
 import { handleMcpRequest, MCP_TOOLS } from "../../sdk/proofpay-mcp-server.mjs";
-import { cleanCsvContent, cleanJsonContent } from "../../sdk/seller-worker-agent.mjs";
+import { cleanCsvContent, cleanJsonContent, processPendingOrdersOnce } from "../../sdk/seller-worker-agent.mjs";
 import { addSigned, otherAcct, ownerAcct, sessionOf } from "./helpers.mts";
 
 const TEST_DIR = mkdtempSync(path.join(tmpdir(), "pp-auto-agent-"));
@@ -353,4 +353,26 @@ test("DATASET MINIMIZATION & SELLER WORKER: strips unallowed columns, wipes on r
 
     touch();
   });
+});
+
+test("seller worker cleans the file the buyer's agent attached to the order", async () => {
+  const calls: { id: string; body: { action: string; name?: string; text?: string } }[] = [];
+  const client = {
+    sellerOrders: async () => ({
+      orders: [{ id: "ord_1", status: "ACCEPTED", input: { name: "mine.csv", text: "id,email\n1, A@X.com \n1,a@x.com\n2,b@x.com\n" } }],
+    }),
+    sellerDatasets: async () => {
+      throw new Error("must not look for a dataset when the buyer attached a file");
+    },
+    sellerActOnOrder: async (id: string, body: { action: string; name?: string; text?: string }) => {
+      calls.push({ id, body });
+      return { status: "DELIVERED" };
+    },
+  };
+  const out = await processPendingOrdersOnce(client);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].usedBuyerFile, true);
+  assert.equal(out[0].duplicatesRemoved, 1);
+  const sent = calls.find((c) => c.body.action === "submit");
+  assert.ok(sent?.body.text?.includes("a@x.com") && !sent.body.text.includes("sample"), "the delivery is made from the buyer's rows");
 });

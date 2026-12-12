@@ -115,12 +115,17 @@ export async function processPendingOrdersOnce(client) {
       await client.sellerActOnOrder(order.id, { action: "accept" });
     }
 
-    const dsRes = await client.sellerDatasets(order.id).catch(() => ({ datasets: [] }));
-    const fallbackDs = dsRes.datasets?.length ? dsRes.datasets : (await client.sellerDatasets().catch(() => ({ datasets: [] }))).datasets;
-    const targetDataset = dsRes.datasets?.[0] ?? fallbackDs?.[0] ?? null;
-    const rawPayload = targetDataset?.scopedPayload || `customer_id,email,region\n1,Alice@Example.com,IN\n1,alice@example.com,IN\n2,bob@example.com ,IN`;
+    // 1) The file the buyer's agent attached to this order (hands-off jobs), 2) an authorized dataset, 3) a built-in sample.
+    const buyerFile = typeof order.input?.text === "string" && order.input.text.trim() ? order.input : null;
+    let targetDataset = null;
+    if (!buyerFile) {
+      const dsRes = await client.sellerDatasets(order.id).catch(() => ({ datasets: [] }));
+      const fallbackDs = dsRes.datasets?.length ? dsRes.datasets : (await client.sellerDatasets().catch(() => ({ datasets: [] }))).datasets;
+      targetDataset = dsRes.datasets?.[0] ?? fallbackDs?.[0] ?? null;
+    }
+    const rawPayload = buyerFile?.text || targetDataset?.scopedPayload || `customer_id,email,region\n1,Alice@Example.com,IN\n1,alice@example.com,IN\n2,bob@example.com ,IN`;
 
-    const fmt = order.criteria?.format === "json" ? "json" : "csv";
+    const fmt = order.criteria?.format === "json" || /\.json$/i.test(buyerFile?.name ?? "") ? "json" : "csv";
     const cleaned = fmt === "json" ? cleanJsonContent(rawPayload) : cleanCsvContent(rawPayload);
     const finalText = padToMinChars(cleaned.cleanedText, fmt, order.criteria?.minChars ?? 0);
     const fileName = fmt === "json" ? "cleaned-output.json" : "cleaned-output.csv";
@@ -134,6 +139,7 @@ export async function processPendingOrdersOnce(client) {
       orderId: order.id,
       status: delivered.status,
       datasetUsed: targetDataset?.id ?? null,
+      usedBuyerFile: Boolean(buyerFile),
       ...cleaned,
     });
   }

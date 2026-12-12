@@ -60,6 +60,7 @@ export function parseBudget(raw: string): number | null {
 }
 
 const CATEGORY_WORDS: [Category, RegExp][] = [
+  ["ELECTRONICS", /\b(laptops?|computers?|printers?|electronics)\b/],
   ["DATA_PROCESSING", /\b(data|scrap\w*|crawl\w*|clean\w*|dataset|spreadsheet|etl)\b/],
   ["RESEARCH", /\b(research|search|find|analy[sz]e|report|survey)\b/],
   ["DESIGN", /\b(design|logo|graphic|poster|ui|ux)\b/],

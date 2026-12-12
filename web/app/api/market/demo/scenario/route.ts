@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { verifyMessage, type Address } from "viem";
+import { seedDemoMarket } from "@/lib/demo-market";
 import { authed, bad, needAccount, readJson, run } from "@/lib/market-api";
 import { actOnOrder, addAgent, createAccount, enrichOrderAsync, proposeOrder, saveService } from "@/lib/market-ops";
 import { LOCKED } from "@/lib/market";
@@ -113,6 +114,12 @@ export async function POST(req: NextRequest) {
   if (!body || typeof body.step !== "string") return bad("Specify a demo scenario step.");
 
   const step = body.step;
+
+  if (step === "market") {
+    const out = await run(true, (db, now) => ({ added: seedDemoMarket(db, now) }));
+    if (out instanceof NextResponse) return out;
+    return NextResponse.json(out);
+  }
 
   if (step === "setup") {
     const cleanSig = typeof body.cleanSignature === "string" ? body.cleanSignature : "";

@@ -1,3 +1,4 @@
+import type { SellerRules } from "@/lib/seller-agent";
 import { makeChainEvent, sha256, verifyEventsSync } from "@/lib/hashchain-sync";
 import { canonical } from "@/lib/hashchain";
 import { capsuleIntact, defaultVerifyingContract, isLegacyCapsule, type CapsuleFields } from "@/lib/capsule";
@@ -20,6 +21,9 @@ export type Account = {
   category?: Category;
   createdAt: number;
   demo?: boolean;
+  /** Sellers who signed up with ID and password are listed only once verified. */
+  needsVerify?: boolean;
+  verification?: import("@/lib/verify-business").Verification;
 };
 
 export type Service = {
@@ -35,6 +39,8 @@ export type Service = {
   floorPrice?: number;
   /** false: the vendor's agent never accepts alone; a good offer waits for the vendor to approve it. */
   autoNegotiate?: boolean;
+  /** The rules the seller's own agent bargains by. Private, like the lowest price. */
+  agent?: SellerRules;
   /** Up to two things the vendor needs to know before quoting. The buyer's agent asks its owner only when these are needed. */
   questions?: string[];
   /** Added when a listing is sent to buyers: true if the vendor is open to negotiation. The floor itself is never sent. */
@@ -45,6 +51,8 @@ export type Service = {
   agentBacked?: boolean;
   /** Seeded demo vendors answer on their own so an owner can test alone. */
   demo?: boolean;
+  /** Made-up rating and job count for [DEMO] sellers only. Always shown with the word "sample". */
+  sample?: { rating: number; jobs: number };
   createdAt: number;
 };
 

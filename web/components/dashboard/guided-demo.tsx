@@ -214,7 +214,7 @@ export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgen
                 data-guide="demo-block" onClick={() => void call("attempt_blocked", { agentId: helperB.id, serviceId: streamSvc?.id })}
                 className="border-2 border-blocked bg-blocked px-3 py-1.5 text-xs font-medium text-paper disabled:opacity-50"
               >
-                Simulate bad purchase (StreamFlix)
+                Try a bad purchase (StreamFlix)
               </button>
             )}
 

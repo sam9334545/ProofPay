@@ -30,6 +30,7 @@ export async function POST(req: NextRequest) {
         description: String(body.description ?? ""),
         category: String(body.category ?? ""),
         price: Number(body.price),
+        agent: body.agent,
         turnaroundHours: Number(body.turnaroundHours),
         active: body.active !== false,
         ...(body.agentBacked !== undefined ? { agentBacked: body.agentBacked === true } : {}),

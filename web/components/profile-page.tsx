@@ -9,6 +9,7 @@ import { RoleSwitch } from "@/components/role-switch";
 import { CATEGORIES, type Category } from "@/lib/agents";
 import { api } from "@/lib/market-client";
 import type { Account } from "@/lib/market";
+import { setLoginKey } from "@/lib/wallet-client";
 
 type Role = "owner" | "vendor";
 type Me = { account: Account | null; other: Account | null; role: Role; address: string };
@@ -111,6 +112,7 @@ export function ProfilePage() {
   };
 
   const signOut = async () => {
+    setLoginKey(null);
     await fetch("/api/auth/session", { method: "DELETE" }).catch(() => {});
     router.push(`/welcome?${role === "vendor" ? "role=vendor&" : ""}mode=login`);
   };
@@ -123,7 +125,6 @@ export function ProfilePage() {
           ← Back to {role === "vendor" ? "vendor desk" : "dashboard"}
         </Link>
         <div className="flex items-center gap-3">
-          <span className="border border-line px-2.5 py-1 font-mono text-[0.7rem] text-ink-soft">TESTNET · DemoINR has no value</span>
           <ProfileMenu role={role} />
         </div>
       </header>

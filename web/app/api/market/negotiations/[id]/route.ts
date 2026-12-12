@@ -27,7 +27,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     if (!current.ok) return reply(current);
     if (current.data.threads.some((t) => t.rounds.some((r) => r.say))) return reply(current);
     const lines = await narrate(current.data);
-    return reply(await run(true, (db) => saveNarration(db, s, id.slice(0, 40), lines)));
+    return reply(await run(true, (db, now) => saveNarration(db, s, id.slice(0, 40), lines, now)));
   }
   return bad("That action is not valid.");
 }

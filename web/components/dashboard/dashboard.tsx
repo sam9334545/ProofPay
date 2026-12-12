@@ -4,17 +4,27 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityFeed } from "@/components/activity-feed";
+import { Requests } from "@/components/dashboard/requests";
+import { GuardianDesk, useProcure } from "@/components/dashboard/guardian-desk";
+import { Negotiations } from "@/components/dashboard/live-bargain";
+import { BuyerHome } from "@/components/dashboard/buyer-home";
+import { HowItWorks } from "@/components/dashboard/how-it-works";
 import { AgentTree } from "@/components/dashboard/agent-tree";
 import { DatasetsPanel } from "@/components/dashboard/datasets-panel";
 import { FeatureShowcase } from "@/components/dashboard/feature-showcase";
 import { GuidedDemo } from "@/components/dashboard/guided-demo";
 import { GuardianGuide, finishShop, useExplored, useShopDone, useVoiceDone } from "@/components/guardian-guide";
-import { dashboardScene, demoProgress } from "@/lib/guide";
+import { dashboardScene, demoProgress, exploreScene, journeyScene } from "@/lib/guide";
 import { ImmunePanel } from "@/components/dashboard/immune-panel";
 import { ManualForm } from "@/components/dashboard/manual-form";
 import { SignCapsule } from "@/components/dashboard/sign-capsule";
 import { Marketplace } from "@/components/dashboard/marketplace";
 import { LineageMap } from "@/components/dashboard/lineage-map";
+import { ChainProof } from "@/components/dashboard/chain-proof";
+import { Highlights } from "@/components/dashboard/highlights";
+import { Problems } from "@/components/dashboard/problems";
+import { Finale } from "@/components/dashboard/finale";
+import { OrderNotice } from "@/components/order-notice";
 import { OrdersPanel } from "@/components/dashboard/orders-panel";
 import { SpendReview } from "@/components/dashboard/spend-review";
 import { TimeMachinePanel } from "@/components/dashboard/time-machine";
@@ -31,7 +41,8 @@ import { useT, LangToggle } from "@/lib/i18n";
 import { isFinal, STATUS_LABEL, type Account, type Order, type Service } from "@/lib/market";
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
-type Tab = "agents" | "market" | "orders" | "review" | "activity" | "reputation" | "timemachine" | "immune" | "datasets";
+const MAIN_TABS = ["agents", "ask", "processing", "orders", "market", "proof"];
+type Tab = "agents" | "market" | "orders" | "review" | "activity" | "reputation" | "timemachine" | "immune" | "datasets" | "ask" | "processing" | "how" | "proof";
 type KillState = { paused: boolean; at: number | null; reason: string | null; activeAgentsCount: number; revokedAgentsCount: number };
 type ContractInfo = { network: string; deployed: boolean; rpcReachable: boolean; addresses: Record<string, string | null> };
 
@@ -69,6 +80,14 @@ export function Dashboard() {
   const [killModal, setKillModal] = useState(false);
   const [killReason, setKillReason] = useState("");
   const [demoOpen, setDemoOpen] = useState(false);
+  // Counts finished requests, so "Processing" reloads and opens the newest one step by step.
+  const [asked, setAsked] = useState(0);
+  // The end of the Guardian's tour: the proof was seen, then the closing card.
+  const [seenProof, setSeenProof] = useState(false);
+  const [finale, setFinale] = useState<"no" | "open" | "done">("no");
+  const [ordersLoaded, setOrdersLoaded] = useState(false);
+  // The home tab shows only the Guardian; totals, agents and activity open on request.
+  const [details, setDetails] = useState(false);
   const [showcaseOpen, setShowcaseOpen] = useState(false);
   const [contracts, setContracts] = useState<ContractInfo | null>(null);
   const statuses = useRef<Map<string, string> | null>(null);
@@ -98,6 +117,7 @@ export function Dashboard() {
     if (c.ok) setContracts(c.data);
     if (o.ok) {
       setOrders(o.data.orders);
+      setOrdersLoaded(true);
       const prev = statuses.current;
       if (prev) {
         const changed = o.data.orders.find((x) => prev.has(x.id) && prev.get(x.id) !== x.status && ["ACCEPTED", "SUBMITTED", "DECLINED", "EXPIRED"].includes(x.status));
@@ -106,6 +126,8 @@ export function Dashboard() {
       statuses.current = new Map(o.data.orders.map((x) => [x.id, x.status]));
     }
   }, []);
+
+  const procure = useProcure(address, () => void refresh(), () => setTab("orders"));
 
   useEffect(() => {
     let live = true;
@@ -242,18 +264,23 @@ export function Dashboard() {
   const free = roots.reduce((s, a) => s + remaining(agents, a), 0);
   const openCount = orders.filter((o) => !isFinal(o.status)).length;
   const unsigned = agents.filter((a) => a.status === "active" && !a.capsule);
+  if (tab === "proof" && !seenProof) setSeenProof(true);
   const waitingOnYou = orders.filter((o) => o.status === "SUBMITTED" || o.status === "PROPOSED").length;
 
   const TABS: { id: Tab; label: string; n: number }[] = [
     { id: "agents", label: "My agents", n: agents.length },
+    { id: "ask", label: "New work", n: 0 },
+    { id: "processing", label: "Processing", n: 0 },
     { id: "market", label: "Marketplace", n: services.length },
     { id: "orders", label: "Orders", n: openCount },
     { id: "review", label: "Spend review", n: 0 },
     { id: "reputation", label: "Reputation", n: 0 },
     { id: "activity", label: "Activity", n: 0 },
     { id: "timemachine", label: "Time Machine", n: 0 },
-    { id: "immune", label: "Immune (SIM)", n: 0 },
+    { id: "immune", label: "Immune", n: 0 },
     { id: "datasets", label: "Datasets", n: 0 },
+    { id: "proof", label: "Proof record", n: 0 },
+    { id: "how", label: "How it works", n: 0 },
   ];
 
   return (
@@ -331,17 +358,48 @@ export function Dashboard() {
         </div>
       )}
 
-      <main className="mx-auto grid w-full max-w-[1640px] gap-8 px-6 pb-20 sm:px-10 lg:grid-cols-[minmax(0,430px)_minmax(0,1fr)]">
-        <div data-lenis-prevent className="lg:sticky lg:top-4 lg:self-start lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-2 lg:pb-2">
-          <VoiceAgent agents={agents} onCreate={create} />
+      {finale === "open" && <Finale onClose={() => setFinale("done")} />}
+      <OrderNotice orders={orders} ready={ordersLoaded} side="buyer" onView={(id) => { setTab("orders"); setOpenOrder(id); }} />
+
+      <nav aria-label="Main tabs" className="sticky top-0 z-40 mb-6 border-y-2 border-ink bg-paper-raised">
+        <div role="tablist" aria-label="Workspace" className="mx-auto flex w-full max-w-[1640px] gap-2 overflow-x-auto px-6 py-3 sm:px-10">
+          {MAIN_TABS.map((id) => TABS.find((x) => x.id === id)!).map((tb) => (
+            <button key={tb.id} type="button" role="tab" data-guide={`tab-${tb.id}`} aria-selected={tab === tb.id} onClick={() => setTab(tb.id)} className={`shrink-0 border-2 border-ink px-6 py-3.5 font-display text-lg font-semibold whitespace-nowrap ${tab === tb.id ? "bg-ink text-paper shadow-[3px_3px_0_0_var(--verified)]" : "bg-paper text-ink hover:bg-ink hover:text-paper"}`}>
+              {t(tb.label)} {["agents", "market", "orders"].includes(tb.id) && <span className="ml-1 font-mono text-sm opacity-70">{tb.n}</span>}
+            </button>
+          ))}
+          <span aria-hidden="true" className="mx-1 w-0.5 shrink-0 self-stretch bg-line-strong" />
+          {TABS.filter((tb) => !MAIN_TABS.includes(tb.id)).map((tb) => (
+            <button key={tb.id} type="button" role="tab" data-guide={`tab-${tb.id}`} aria-selected={tab === tb.id} onClick={() => setTab(tb.id)} className={`shrink-0 self-center border-2 px-3 py-2 text-sm font-medium whitespace-nowrap ${tab === tb.id ? "border-ink bg-ink text-paper" : "border-line-strong bg-paper text-ink hover:border-ink"}`}>
+              {t(tb.label)}
+            </button>
+          ))}
+        </div>
+      </nav>
+
+      <main className="mx-auto flex w-full max-w-[1640px] flex-col gap-8 px-6 pb-20 sm:px-10">
+        <div className="pr-1" hidden={tab !== "agents"}>
+          <VoiceAgent agents={agents} onCreate={create} onRequest={procure.say} />
         </div>
 
-        <section aria-label="Your workspace" className="min-w-0 space-y-6">
+        <div hidden={tab !== "agents"}>
+          <GuardianDesk procure={procure} />
+        </div>
+
+        {tab === "agents" && procure.phase === "idle" && <Highlights agents={agents} orders={orders} onKill={() => setKillModal(true)} onTab={setTab} onWhy={() => setFinale("open")} />}
+        {tab === "agents" && procure.phase === "idle" && <Problems orders={orders} onTab={setTab} />}
+
+        {tab === "agents" && (
+          <button type="button" aria-expanded={details} onClick={() => setDetails((v) => !v)} className="self-center border-2 border-line-strong bg-paper-raised px-4 py-2 text-sm font-medium text-ink hover:border-ink">
+            {details ? "Hide details ▴" : "Show my agents and totals ▾"}
+          </button>
+        )}
+
+        <section aria-label="Your workspace" hidden={tab === "agents" && !details} className="min-w-0 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <h1 className="font-display text-3xl leading-tight font-semibold tracking-[-0.04em] text-ink">{account.org}</h1>
               <p className="mt-1 text-sm text-ink-soft">Create agents, give each a budget, and let them buy from vendors. You approve every payment.</p>
-              <p className="mt-2 inline-block border border-line-strong px-2 py-1 font-mono text-[0.68rem] text-ink-soft"><strong className="text-ink">SIMULATED:</strong> money and escrow are DemoINR, nothing real moves. <strong className="text-ink">REAL:</strong> wallet signatures, the Guardian rules, the hash-chained record and on-chain anchors.</p>
             </div>
             <div className="flex flex-wrap gap-2">
               <button type="button" data-guide="feature-showcase" onClick={() => setShowcaseOpen((v) => !v)} className={`border-2 border-ink px-3.5 py-2.5 text-sm font-medium ${showcaseOpen ? "bg-verified text-paper" : "bg-paper-raised text-ink hover:bg-paper"}`}>
@@ -396,12 +454,12 @@ export function Dashboard() {
             />
           )}
 
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {tab === "agents" && <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat label="Total budget" value={money(total)} />
             <Stat label="Given to helpers" value={money(given)} />
             <Stat label="Spent on orders" value={money(spent)} />
             <Stat label="Still free" value={money(free)} tone="text-verified" />
-          </div>
+          </div>}
 
           {unsigned.length > 0 && (
             <button type="button" onClick={() => { setTab("agents"); setSigning(unsigned[0]); }} className="w-full border-2 border-review bg-paper-raised px-4 py-3 text-left text-sm text-ink">
@@ -415,13 +473,18 @@ export function Dashboard() {
           )}
           {notice && <p role="alert" className="border-2 border-blocked px-3 py-2 text-sm text-blocked">{notice}</p>}
 
-          <div role="tablist" aria-label="Workspace" className="flex flex-wrap gap-2 border-b-2 border-ink pb-3">
-            {TABS.map((tb) => (
-              <button key={tb.id} type="button" role="tab" data-guide={`tab-${tb.id}`} aria-selected={tab === tb.id} onClick={() => setTab(tb.id)} className={`border-2 border-ink px-4 py-2 text-sm font-medium ${tab === tb.id ? "bg-ink text-paper" : "bg-paper-raised text-ink hover:bg-paper"}`}>
-                {t(tb.label)} {["agents", "market", "orders"].includes(tb.id) && <span className="ml-1 font-mono text-xs opacity-70">{tb.n}</span>}
-              </button>
-            ))}
+          {/* Kept mounted so a half-typed request is not lost when looking at another tab. */}
+          <div hidden={tab !== "ask"}>
+            <BuyerHome address={address} onRefresh={() => void refresh()} onDone={() => { setAsked((v) => v + 1); setTab("processing"); }} />
           </div>
+          {tab === "processing" && (
+            <>
+              <Negotiations version={asked} />
+              <Requests orders={orders} version={asked} />
+            </>
+          )}
+          {tab === "proof" && <ChainProof orders={orders} />}
+          {tab === "how" && <HowItWorks agents={agents} now={now} />}
 
           {tab === "agents" && (
             <div className="space-y-6">
@@ -511,7 +574,7 @@ export function Dashboard() {
               )}
               {agents.length > 0 && (
                 <p className="text-xs text-ink-soft">
-                  Agents and orders are saved on the server for this demo. DemoINR has no value. Signatures are real; writing a record to the public test chain is optional.{" "}
+                  Demo project: sellers, ratings and money shown here are for demonstration.{" "}
                   <button type="button" onClick={() => void reset()} className="underline">Reset my agents</button>
                 </p>
               )}
@@ -552,8 +615,14 @@ export function Dashboard() {
       </main>
       {demoEnabled !== null && now > 0 && (
         <GuardianGuide
-          scene={dashboardScene(demoProgress(agents, orders, services), { demoEnabled, demoOpen, signing: !!signing, voiceDone, shopDone, explored }, agents, orders)}
-          onContinue={finishExplore}
+          scene={
+            demoOpen
+              ? dashboardScene(demoProgress(agents, orders, services), { demoEnabled, demoOpen, signing: !!signing, voiceDone, shopDone, explored }, agents, orders)
+              : !explored
+                ? exploreScene("dashboard")
+                : journeyScene({ phase: procure.phase, talked: procure.talked, auto: procure.mode === "auto", tab, orders: orders.length, seenProof, done: finale === "done" })
+          }
+          onContinue={explored && !demoOpen ? () => setFinale("open") : finishExplore}
           onShowcase={() => {
             setShowcaseOpen(true);
             window.scrollTo({ top: 0, behavior: "smooth" });

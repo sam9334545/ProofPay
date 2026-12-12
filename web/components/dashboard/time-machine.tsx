@@ -62,7 +62,7 @@ export function TimeMachinePanel({ agents, services }: { agents: Agent[]; servic
       <div className="sketch-card sketch-card-sm bg-paper-raised p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-display text-xl font-semibold tracking-[-0.03em] text-ink">Transaction Time Machine</h2>
-          <span className="border border-ink px-2 py-0.5 font-mono text-[0.65rem] uppercase">SIMULATED HISTORICAL REPLAY</span>
+          <span className="border border-ink px-2 py-0.5 font-mono text-[0.65rem] uppercase">WHAT-IF REPLAY</span>
         </div>
         <p className="mt-1 text-sm text-ink-soft">
           Reconstructs historical capsule, revocation, and escrow spend state at a past date/time from audit records and compares it side-by-side with current policy. Never moves funds.

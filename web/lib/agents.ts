@@ -9,8 +9,9 @@
  * backs it is still called DemoUSD in the contracts, so its address and ABI keep that name.
  */
 export const CURRENCY = "DemoINR";
-export const MAX_BUDGET = 1_000_000;
-export const MAX_AGENTS = 12;
+export const MAX_BUDGET = 50_000_000;
+/** Each new purchase uses its own agent, so this leaves room for many demo runs. */
+export const MAX_AGENTS = 60;
 
 export const CATEGORIES = [
   { id: "DATA_PROCESSING", label: "Data processing" },
@@ -20,6 +21,7 @@ export const CATEGORIES = [
   { id: "ENGINEERING", label: "Engineering" },
   { id: "LANGUAGE", label: "Language and writing" },
   { id: "ENTERTAINMENT", label: "Entertainment" },
+  { id: "ELECTRONICS", label: "Laptops and electronics" },
   { id: "GENERAL", label: "General" },
 ] as const;
 

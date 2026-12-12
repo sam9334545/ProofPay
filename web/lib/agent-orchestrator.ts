@@ -3,7 +3,9 @@ import { runWithDbAndAnchor } from "@/lib/agent-runner-helpers";
 import { cleanText, CURRENCY, money, remaining, type Agent } from "@/lib/agents";
 import { MAX_INPUT_CHARS, type Order } from "@/lib/market";
 import { sha256 } from "@/lib/hashchain-sync";
-import { actOnOrder, delegateHelper, ownerAgents } from "@/lib/market-ops";
+import { actOnOrder, cancelNegotiation, delegateHelper, listable, ownerAgents, startNegotiation, vendorBadges } from "@/lib/market-ops";
+import { scoreParts } from "@/lib/negotiate";
+import { cleanCsv } from "@/lib/demo-market";
 
 /** Most helpers one agent hires for one job, and the share of its free budget it keeps back. */
 const MAX_HELPERS = 3;
@@ -25,6 +27,20 @@ export type PartResult = {
   waitingForVendor?: boolean;
   /** Plain-words reason this part got its own helper (shown to the owner). */
   why?: string;
+  /** What really happened on the way to this purchase, for the step-by-step view. */
+  mission?: Mission;
+};
+export type Mission = {
+  market: { sellers: number; withinBudget: number; tooExpensive: number; budget: number; unverified?: number };
+  /** The sellers that just missed the shortlist, and their score. */
+  nextBest?: { vendorName: string; score: number }[];
+  threads: { score?: { price: number; speed: number; record: number }; hours?: number; rating?: number; jobs?: number; vendorName: string; ask: number; price?: number; state: string; chosen: boolean; reason: string; rounds: { from: "buyer" | "vendor"; price: number }[] }[];
+  why?: string;
+  checks: { label: string; ok: boolean }[];
+  record: { type: string; actor: string; hash: string; prevHash: string }[];
+  /** A test-network transaction for this order, only if one really exists. */
+  txHash?: string;
+  cleaned?: { before: number; after: number };
 };
 export type JobResult = {
   agentId: string;
@@ -110,7 +126,10 @@ async function demoDeliver(owner: string, orderId: string): Promise<boolean> {
       const a = actOnOrder(db, vendor, o.id, "accept", {}, now);
       if (!a.ok) return false;
     }
-    return actOnOrder(db, vendor, o.id, "submit", buildDemoDeliverable(o), now + 1).ok;
+    // With a buyer's CSV the demo seller really cleans it; otherwise it sends the labelled sample for that kind of job.
+    const cleaned = o.input?.text && /\.csv$/i.test(o.input.name ?? "") ? cleanCsv(o.input.text) : null;
+    const work = cleaned && cleaned.after > 0 ? { name: "demo_cleaned.csv", text: cleaned.text } : buildDemoDeliverable(o);
+    return actOnOrder(db, vendor, o.id, "submit", work, now + 1).ok;
   });
 }
 
@@ -136,11 +155,73 @@ async function attachInput(
   });
 }
 
-async function finish(owner: string, helperId: string, run: AgentRunResult): Promise<{ delivered: boolean; released: boolean; status?: Order["status"] }> {
+/** Shortlists three sellers for this buyer and bargains with each. No deal means the agent shops the normal way. */
+async function bargain(owner: string, buyerId: string, task: string, budget: number, prefer?: string) {
+  return runWithDbAndAnchor(true, (db, now) => {
+    const res = startNegotiation(db, { address: owner, role: "owner" }, { agentId: buyerId, task, ...(budget > 0 ? { ceiling: budget } : {}), prefer }, now);
+    if (!res.ok) return null;
+    const n = res.data;
+    const category = n.category;
+    const all = db.services.filter((s) => s.active && s.category === category && s.vendor !== owner);
+    const listed = listable(db, all);
+    const badges = vendorBadges(db);
+    const parts = (s: (typeof listed)[number]) => scoreParts(s, badges.get(s.vendor), n.ceiling);
+    const picked = new Set(n.threads.map((t) => t.serviceId));
+    const nextBest = listed
+      .filter((s) => !picked.has(s.id) && (s.floorPrice ?? s.price) <= n.ceiling)
+      .map((s) => { const p = parts(s); return { vendorName: s.vendorName, score: Math.round(p.price + p.speed + p.record) }; })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3);
+    const withinBudget = listed.filter((s) => (s.floorPrice ?? s.price) <= n.ceiling).length;
+    const mission: Mission = {
+      market: { sellers: all.length, withinBudget, tooExpensive: listed.length - withinBudget, budget: n.ceiling, unverified: all.length - listed.length },
+      nextBest,
+      threads: n.threads.map((t) => {
+        const svc = listed.find((s) => s.id === t.serviceId);
+        const p = svc ? parts(svc) : undefined;
+        return { ...(p ? { score: { price: Math.round(p.price), speed: Math.round(p.speed), record: Math.round(p.record) } } : {}), ...(svc ? { hours: svc.turnaroundHours } : {}), ...(svc?.sample ? { rating: svc.sample.rating, jobs: svc.sample.jobs } : {}), vendorName: t.vendorName, ask: t.ask, ...(t.price !== undefined ? { price: t.price } : {}), state: t.state, chosen: n.chosen?.serviceId === t.serviceId, reason: t.reason, rounds: t.rounds.map((r) => ({ from: r.from, price: r.price })) };
+      }),
+      why: n.why,
+      checks: [],
+      record: [],
+    };
+    const c = n.status === "AGREED" ? n.chosen : undefined;
+    // A named vendor that did not agree is left to the normal path, which only looks at that vendor.
+    const usable = c && (!prefer || c.vendor === prefer);
+    if (!usable) {
+      if (n.status !== "FAILED") cancelNegotiation(db, { address: owner, role: "owner" }, n.id);
+      return { mission, deal: undefined };
+    }
+    const negotiable = db.services.find((s) => s.id === c.serviceId)?.floorPrice !== undefined;
+    if (!negotiable) cancelNegotiation(db, { address: owner, role: "owner" }, n.id);
+    return { mission, deal: { serviceId: c.serviceId, price: c.price, reason: n.why ?? "Best deal of the three.", ...(negotiable ? { negotiationId: n.id } : {}) } };
+  });
+}
+
+/** Adds the Guardian's checks and the hash-chained record of the order to what the owner is shown. */
+async function proofOf(owner: string, orderId: string | undefined, base: Mission | undefined): Promise<Mission | undefined> {
+  if (!base || !orderId) return base;
+  return runWithDbAndAnchor(false, (db) => {
+    const o = db.orders.find((x) => x.id === orderId && x.owner === owner);
+    if (!o) return base;
+    const tx = o.anchors?.filter((a) => a.network === "base-sepolia").at(-1)?.tx;
+    const cleaned = o.input?.text && /\.csv$/i.test(o.input.name ?? "") && o.deliverable?.name === "demo_cleaned.csv" ? cleanCsv(o.input.text) : null;
+    return {
+      ...base,
+      checks: (o.verdict?.checks ?? []).map((c) => ({ label: c.label, ok: c.ok })),
+      record: db.events.filter((e) => e.orderId === orderId).map((e) => ({ type: e.type, actor: e.actor, hash: e.hash, prevHash: e.prevHash })),
+      ...(tx ? { txHash: tx } : {}),
+      ...(cleaned ? { cleaned: { before: cleaned.before, after: cleaned.after } } : {}),
+    };
+  });
+}
+
+async function finish(owner: string, helperId: string, run: AgentRunResult, review = false): Promise<{ delivered: boolean; released: boolean; status?: Order["status"] }> {
   const order = run.order;
   if (!order || run.outcome !== "FUNDED_ON_CHAIN_READY") return { delivered: false, released: false, status: order?.status };
   const delivered = await demoDeliver(owner, order.id);
   if (!delivered) return { delivered: false, released: false, status: order.status };
+  if (review) return { delivered: true, released: false, status: "SUBMITTED" };
   const settled = await agentVerifyAndSettleOrder(helperId, owner, order.id);
   return settled.ok ? { delivered: true, released: settled.action === "released", status: settled.order.status } : { delivered: true, released: false, status: order.status };
 }
@@ -156,6 +237,10 @@ export type JobOptions = {
   vendor?: unknown;
   /** The owner chose to go on without a file. */
   noFile?: boolean;
+  /** Treat the whole text as one job: never split it into parts for several helpers. */
+  single?: boolean;
+  /** Stop after delivery and let the owner read the work before the seller is paid. */
+  review?: boolean;
   /** The owner chose to go on without extra inputs (file, link, or brief). */
   noInput?: boolean;
 };
@@ -281,7 +366,7 @@ export async function executeWholeJob(agentId: string, owner: string, jobText: s
 
   const stated = parseJobBudget(job);
   const jobBudget = Math.min(stated.amount ?? free, free);
-  const tasks = splitJob(stated.text || job);
+  const tasks = opts.single ? [stated.text || job] : splitJob(stated.text || job);
   // With a stated amount the agent always hires: each helper gets only what its part needs, and the rest stays safe.
   const canHire = (tasks.length > 1 || stated.amount !== null) && !!agent.capsule && agent.status === "active";
   const parts: PartResult[] = [];
@@ -292,10 +377,12 @@ export async function executeWholeJob(agentId: string, owner: string, jobText: s
       : `The agent hired a helper for this job and gave it only ${money(share)} ${CURRENCY}. The rest of ${agent.name}'s budget stays untouched and safe.`;
 
   if (!canHire) {
-    const run = await executeAutonomousAgentRun(agent.id, owner, { goal: job, ...runOpts });
+    const found = await bargain(owner, agent.id, job, jobBudget, vendorAddr);
+    const run = await executeAutonomousAgentRun(agent.id, owner, { goal: job, ...runOpts, deal: found?.deal });
     if (run.order) await attachInput(owner, run.order.id, orderInputs);
-    const fin = await finish(owner, agent.id, run);
-    parts.push(partOf(job, undefined, run, fin));
+    const fin = await finish(owner, agent.id, run, opts.review);
+    const mission = await proofOf(owner, run.order?.id, found?.mission);
+    parts.push({ ...partOf(job, undefined, run, fin), ...(mission ? { mission } : {}) });
   } else {
     for (const [i, task] of tasks.entries()) {
       const hired = share >= 1
@@ -306,10 +393,12 @@ export async function executeWholeJob(agentId: string, owner: string, jobText: s
         continue;
       }
       const helper: Agent = hired.data;
-      const run = await executeAutonomousAgentRun(helper.id, owner, { goal: task, ...runOpts, maxPrice: share });
+      const found = await bargain(owner, helper.id, task, share, vendorAddr);
+      const run = await executeAutonomousAgentRun(helper.id, owner, { goal: task, ...runOpts, maxPrice: share, deal: found?.deal });
       if (run.order) await attachInput(owner, run.order.id, orderInputs);
-      const fin = await finish(owner, helper.id, run);
-      parts.push({ ...partOf(task, { id: helper.id, name: helper.name, budget: share }, run, fin), why: why(tasks.length) });
+      const fin = await finish(owner, helper.id, run, opts.review);
+      const mission = await proofOf(owner, run.order?.id, found?.mission);
+      parts.push({ ...partOf(task, { id: helper.id, name: helper.name, budget: share }, run, fin), why: why(tasks.length), ...(mission ? { mission } : {}) });
     }
   }
 
@@ -345,7 +434,7 @@ function partOf(task: string, helper: PartResult["helper"], run: AgentRunResult,
     ...(helper ? { helper } : {}),
     outcome: run.outcome,
     detail: run.decisionReason || run.steps.at(-1)?.detail || "",
-    ...(run.selectedService ? { vendor: run.selectedService.vendorName, price: run.selectedService.price } : {}),
+    ...(run.selectedService ? { vendor: run.selectedService.vendorName, price: run.order?.amount ?? run.selectedService.price } : {}),
     ...(run.order ? { orderId: run.order.id } : {}),
     ...(fin.status ? { status: fin.status } : {}),
     released: fin.released,
