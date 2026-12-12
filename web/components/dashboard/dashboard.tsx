@@ -21,6 +21,7 @@ import { Marketplace } from "@/components/dashboard/marketplace";
 import { LineageMap } from "@/components/dashboard/lineage-map";
 import { ChainProof } from "@/components/dashboard/chain-proof";
 import { Highlights } from "@/components/dashboard/highlights";
+import { Problems } from "@/components/dashboard/problems";
 import { OrderNotice } from "@/components/order-notice";
 import { OrdersPanel } from "@/components/dashboard/orders-panel";
 import { SpendReview } from "@/components/dashboard/spend-review";
@@ -378,6 +379,7 @@ export function Dashboard() {
         </div>
 
         {tab === "agents" && procure.phase === "idle" && <Highlights agents={agents} orders={orders} onKill={() => setKillModal(true)} onTab={setTab} />}
+        {tab === "agents" && procure.phase === "idle" && <Problems onTab={setTab} />}
 
         {tab === "agents" && (
           <button type="button" aria-expanded={details} onClick={() => setDetails((v) => !v)} className="self-center border-2 border-line-strong bg-paper-raised px-4 py-2 text-sm font-medium text-ink hover:border-ink">

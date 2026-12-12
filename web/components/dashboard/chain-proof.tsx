@@ -9,6 +9,25 @@ type Detail = { order: Order; events: EventRec[]; chainOk: boolean; head: { hash
 
 const words = (type: string) => type.toLowerCase().replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 
+/** The whole record as a file, to attach to a complaint or hand to an accountant. */
+function download(d: Detail) {
+  const o = d.order;
+  const file = {
+    note: "ProofPay proof record. Each step holds the hash of the step before it.",
+    order: { id: o.id, buyer: o.ownerOrg, seller: o.vendorName, item: o.task, amount: o.amount, status: o.status, createdAt: new Date(o.createdAt).toISOString() },
+    chainMatches: d.chainOk,
+    latestHash: d.head.hash,
+    steps: d.events.map((e) => ({ ...e, at: new Date(e.at).toISOString(), atMs: e.at })),
+    blockchain: o.anchors?.map((a) => a.tx) ?? [],
+  };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `proof-${o.id}.json`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 function Hash({ label, value }: { label: string; value: string }) {
   return (
     <p className="flex gap-2 text-[0.7rem]">
@@ -62,6 +81,9 @@ export function ChainProof({ orders }: { orders: Order[] }) {
           <p className={`border-2 p-3 text-sm font-semibold ${d.chainOk ? "border-verified bg-[#e3f4ec] text-ink" : "border-blocked text-blocked"}`}>
             {d.chainOk ? `✓ Chain checked: all ${d.events.length} steps match` : "✕ The record does not match. Something was changed."}
           </p>
+          <button type="button" onClick={() => download(d)} className="border-2 border-ink bg-paper-raised px-4 py-2.5 text-sm font-semibold text-ink hover:bg-ink hover:text-paper">
+            ⬇ Download proof for a complaint
+          </button>
           <ol className="space-y-0">
             {d.events.map((e, i) => (
               <li key={e.seq}>
