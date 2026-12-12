@@ -33,7 +33,7 @@ import { useT, LangToggle } from "@/lib/i18n";
 import { isFinal, STATUS_LABEL, type Account, type Order, type Service } from "@/lib/market";
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
-type Tab = "agents" | "market" | "orders" | "review" | "activity" | "reputation" | "timemachine" | "immune" | "datasets";
+type Tab = "agents" | "market" | "orders" | "review" | "activity" | "reputation" | "timemachine" | "immune" | "datasets" | "ask" | "processing" | "how";
 type KillState = { paused: boolean; at: number | null; reason: string | null; activeAgentsCount: number; revokedAgentsCount: number };
 type ContractInfo = { network: string; deployed: boolean; rpcReachable: boolean; addresses: Record<string, string | null> };
 
@@ -71,9 +71,6 @@ export function Dashboard() {
   const [killModal, setKillModal] = useState(false);
   const [killReason, setKillReason] = useState("");
   const [demoOpen, setDemoOpen] = useState(false);
-  // Simple by default; everything technical opens from one button.
-  const [tech, setTech] = useState(false);
-  const [simpleTab, setSimpleTab] = useState<"new" | "processing">("new");
   // Counts finished requests, so "Processing" reloads and opens the newest one step by step.
   const [asked, setAsked] = useState(0);
   const [contracts, setContracts] = useState<ContractInfo | null>(null);
@@ -252,6 +249,8 @@ export function Dashboard() {
 
   const TABS: { id: Tab; label: string; n: number }[] = [
     { id: "agents", label: "My agents", n: agents.length },
+    { id: "ask", label: "New work", n: 0 },
+    { id: "processing", label: "Processing", n: 0 },
     { id: "market", label: "Marketplace", n: services.length },
     { id: "orders", label: "Orders", n: openCount },
     { id: "review", label: "Spend review", n: 0 },
@@ -260,6 +259,7 @@ export function Dashboard() {
     { id: "timemachine", label: "Time Machine", n: 0 },
     { id: "immune", label: "Immune (SIM)", n: 0 },
     { id: "datasets", label: "Datasets", n: 0 },
+    { id: "how", label: "How it works", n: 0 },
   ];
 
   return (
@@ -337,49 +337,7 @@ export function Dashboard() {
         </div>
       )}
 
-      <div className="mx-auto w-full max-w-5xl px-6 pb-3">
-        <button type="button" aria-expanded={tech} onClick={() => setTech((v) => !v)} className="border-2 border-ink bg-paper-raised px-4 py-2 text-sm font-medium text-ink hover:bg-ink hover:text-paper">
-          {tech ? "← Back to simple view" : "⚙ Technical details ▾"}
-        </button>
-      </div>
-
-      {!tech && (
-        <main className="mx-auto w-full max-w-5xl space-y-6 px-6 pb-20">
-          <h1 className="font-display text-3xl font-semibold tracking-[-0.04em] text-ink">Namaste, {account.org}</h1>
-          {toast && <p className="sr-only">{toast}</p>}
-          <div role="tablist" aria-label="Your work" className="flex gap-2 border-b-2 border-ink pb-3">
-            {([["new", "New work"], ["processing", "Processing"]] as const).map(([id, name]) => (
-              <button key={id} type="button" role="tab" aria-selected={simpleTab === id} onClick={() => setSimpleTab(id)} className={`border-2 border-ink px-4 py-2 text-sm font-medium ${simpleTab === id ? "bg-ink text-paper" : "bg-paper-raised text-ink"}`}>
-                {name}
-              </button>
-            ))}
-          </div>
-          {/* Kept mounted so a half-typed request is not lost when looking at Processing. */}
-          <div hidden={simpleTab !== "new"}>
-            <BuyerHome address={address} onRefresh={() => void refresh()} onDone={() => { setAsked((v) => v + 1); setSimpleTab("processing"); }} />
-          </div>
-          {simpleTab === "processing" && (
-            <div className="space-y-6">
-              <Requests orders={orders} version={asked} />
-              {orders.length > 0 && (
-                <section aria-label="My orders" className="space-y-3">
-                  <h2 className="font-display text-xl font-semibold text-ink">My orders</h2>
-                  <OrdersPanel orders={orders.slice(0, 5)} now={now} openId={openOrder} onOpen={setOpenOrder} onChange={upsertOrder} />
-                </section>
-              )}
-            </div>
-          )}
-          <p className="text-xs text-ink-soft">Demo money only. Nothing real is paid.</p>
-        </main>
-      )}
-
-      {tech && (
-        <div className="mx-auto w-full max-w-5xl px-6 pb-6">
-          <HowItWorks agents={agents} now={now} />
-        </div>
-      )}
-
-      <main hidden={!tech} className="mx-auto grid w-full max-w-[1640px] gap-8 px-6 pb-20 sm:px-10 lg:grid-cols-[minmax(0,430px)_minmax(0,1fr)]">
+      <main className="mx-auto grid w-full max-w-[1640px] gap-8 px-6 pb-20 sm:px-10 lg:grid-cols-[minmax(0,430px)_minmax(0,1fr)]">
         <div data-lenis-prevent className="lg:sticky lg:top-4 lg:self-start lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-2 lg:pb-2">
           <VoiceAgent agents={agents} onCreate={create} />
         </div>
@@ -455,6 +413,13 @@ export function Dashboard() {
               </button>
             ))}
           </div>
+
+          {/* Kept mounted so a half-typed request is not lost when looking at another tab. */}
+          <div hidden={tab !== "ask"}>
+            <BuyerHome address={address} onRefresh={() => void refresh()} onDone={() => { setAsked((v) => v + 1); setTab("processing"); }} />
+          </div>
+          {tab === "processing" && <Requests orders={orders} version={asked} />}
+          {tab === "how" && <HowItWorks agents={agents} now={now} />}
 
           {tab === "agents" && (
             <div className="space-y-6">
@@ -583,7 +548,7 @@ export function Dashboard() {
           {tab === "datasets" && <DatasetsPanel agents={agents} orders={orders} services={services} />}
         </section>
       </main>
-      {tech && demoEnabled !== null && now > 0 && (
+      {demoEnabled !== null && now > 0 && (
         <GuardianGuide scene={dashboardScene(demoProgress(agents, orders, services), { demoEnabled, demoOpen, signing: !!signing, voiceDone, shopDone, explored }, agents, orders)} onContinue={finishExplore} />
       )}
     </>
