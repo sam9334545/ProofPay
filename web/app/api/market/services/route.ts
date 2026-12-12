@@ -32,6 +32,7 @@ export async function POST(req: NextRequest) {
         price: Number(body.price),
         turnaroundHours: Number(body.turnaroundHours),
         active: body.active !== false,
+        ...(body.agentBacked !== undefined ? { agentBacked: body.agentBacked === true } : {}),
         floorPrice: body.floorPrice === null || body.floorPrice === undefined || body.floorPrice === "" ? null : Number(body.floorPrice),
         autoNegotiate: body.autoNegotiate !== false,
         questions: Array.isArray(body.questions) ? body.questions.slice(0, 2) : [],

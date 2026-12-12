@@ -132,6 +132,7 @@ export function ListingCard({ hit, action }: { hit: Hit; action?: React.ReactNod
     <li className="sketch-card sketch-card-sm flex flex-col bg-paper-raised p-4 sm:p-5">
       <p className="font-mono text-[0.7rem] text-ink-soft uppercase">
         {s.vendorName}
+        {s.agentBacked && <span className="ml-2 border border-ink bg-[#e3f4ec] px-1.5 py-0.5 text-ink">AGENT-BACKED</span>}
         {s.demo && <span className="ml-2 border border-ink px-1.5 py-0.5 text-ink">DEMO</span>}
         {hit.mine && <span className="ml-2 border border-verified px-1.5 py-0.5 text-verified">yours</span>}
       </p>

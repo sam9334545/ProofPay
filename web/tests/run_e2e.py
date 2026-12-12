@@ -9,7 +9,7 @@ import os, shutil, subprocess, sys, tempfile, time, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.dirname(HERE)
 PORT = os.environ.get("E2E_PORT", "3100")
-SCRIPTS = ["e2e_market.py", "e2e_profile.py", "e2e_verify.py", "e2e_insights.py", "e2e_demo_and_features.py"]
+SCRIPTS = ["e2e_market.py", "e2e_profile.py", "e2e_verify.py", "e2e_insights.py", "e2e_demo_and_features.py", "e2e_autonomous.py"]
 
 def start(data_dir, demo_mode="0"):
     env = {

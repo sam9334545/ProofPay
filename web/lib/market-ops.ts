@@ -137,7 +137,7 @@ export function verifyAll(db: Db) {
   return { ok: ledger.ok && bad.length === 0, ledger, orders: bad };
 };
 
-const ownerAgents = (db: Db, owner: string): Agent[] => db.agents.filter((a) => a.owner === owner);
+export const ownerAgents = (db: Db, owner: string): Agent[] => db.agents.filter((a) => a.owner === owner);
 const strip = (a: OwnedAgent): Agent => {
   const { owner: _owner, ...rest } = a;
   void _owner;
@@ -590,7 +590,7 @@ export const listServices = (db: Db, filter: { category?: string; vendor?: strin
 export function saveService(
   db: Db,
   vendor: Account,
-  input: { id?: string; title?: string; description?: string; category?: string; price?: number; turnaroundHours?: number; active?: boolean; floorPrice?: number | null; autoNegotiate?: boolean; questions?: unknown },
+  input: { id?: string; title?: string; description?: string; category?: string; price?: number; turnaroundHours?: number; active?: boolean; agentBacked?: boolean; floorPrice?: number | null; autoNegotiate?: boolean; questions?: unknown },
   now: number
 ): Res<Service> {
   const title = cleanText(input.title ?? "", 60);
@@ -603,6 +603,7 @@ export function saveService(
   const turnaroundHours = Math.round(Number(input.turnaroundHours));
   if (!Number.isFinite(turnaroundHours) || turnaroundHours < 1 || turnaroundHours > 168) return fail(400, "Turnaround must be 1 to 168 hours.");
   const active = input.active !== false;
+  const agentBacked = input.agentBacked === true;
   // The floor is private and may not exceed the asking price. Empty means "not negotiable".
   const rawFloor = input.floorPrice === null || input.floorPrice === undefined || (input.floorPrice as unknown) === "" ? undefined : Number(input.floorPrice);
   if (rawFloor !== undefined && (!Number.isFinite(rawFloor) || rawFloor <= 0 || rawFloor > price)) return fail(400, "The lowest price you will take must be above zero and not above your asking price.");
@@ -613,11 +614,11 @@ export function saveService(
   if (input.id) {
     const existing = db.services.find((s) => s.id === input.id && s.vendor === vendor.address);
     if (!existing) return fail(404, "Service not found.");
-    Object.assign(existing, { title, description, category: normCat, price: Math.round(price * 100) / 100, turnaroundHours, active, floorPrice, autoNegotiate, questions });
+    Object.assign(existing, { title, description, category: normCat, price: Math.round(price * 100) / 100, turnaroundHours, active, ...(input.agentBacked !== undefined ? { agentBacked } : {}), floorPrice, autoNegotiate, questions });
     return ok(existing);
   }
   if (db.services.filter((s) => s.vendor === vendor.address).length >= MAX_SERVICES_PER_VENDOR) return fail(409, "That is the most services this demo holds.");
-  const svc: Service = { id: `sv_${randomUUID().slice(0, 8)}`, vendor: vendor.address, vendorName: vendor.org, title, description, category: normCat, price: Math.round(price * 100) / 100, turnaroundHours, active, createdAt: now, ...(floorPrice !== undefined ? { floorPrice, autoNegotiate } : {}), ...(questions.length ? { questions } : {}) };
+  const svc: Service = { id: `sv_${randomUUID().slice(0, 8)}`, vendor: vendor.address, vendorName: vendor.org, title, description, category: normCat, price: Math.round(price * 100) / 100, turnaroundHours, active, ...(agentBacked ? { agentBacked: true } : {}), createdAt: now, ...(floorPrice !== undefined ? { floorPrice, autoNegotiate } : {}), ...(questions.length ? { questions } : {}) };
   db.services.push(svc);
   return ok(svc);
 }
