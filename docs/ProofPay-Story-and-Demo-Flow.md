@@ -81,7 +81,7 @@ Do it in this order every time. Practice it twice before recording.
 | 2:00 | Try a **bad purchase** (wrong category or over budget) | "Now watch what happens when the agent tries something outside my limits." |
 | 2:15 | Show the **Guardian block** and the reason | "Blocked, with a reason in plain words. Our smart contract also rejects it." |
 | 2:35 | Open the escrow order, show the **delivery** | "The money is held. The vendor delivers. We check the delivery." |
-| 3:05 | **Approve** and release | "I approve, the vendor is paid, and a GST invoice is ready." |
+| 3:05 | **Release** the payment (or show the auto-release rule) | "I approve, the vendor is paid, and a GST invoice is ready." |
 | 3:25 | Open the **receipt link** in a new tab, no login | "Anyone can check this. Every step is chained, so nothing can be edited quietly." |
 | 3:50 | Show **API / SDK / MCP** in one sentence | "Outside agents can buy through the same safe rails." |
 | 4:00 | End | "Agents spend, owners stay in control, and everything is provable." |
@@ -144,7 +144,7 @@ Do it in this order every time. Practice it twice before recording.
 
 ## 8. One honest note on what is still open
 
-- **Release without a human.** The autonomous agent code can release payment by itself when the delivery checks pass. If we promise "a human approves before the final payment", we must switch this on as a setting, or say clearly that release is automatic when the checks pass.
+- **Release is automatic** when the delivery checks pass (or the owner can release earlier). Say it that way. Do not promise that a human always approves first.
 - **File exchange and chat** between the agent and the vendor are not built yet. Delivery is text up to 200 KB. Do not demo them as working.
 - **On-chain payments through the live app** should be tested once before saying they work live.
 
