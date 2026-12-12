@@ -14,6 +14,8 @@ import {
 } from "@/lib/agents";
 import { isLegacyCapsule, capsuleToW3CVC } from "@/lib/capsule";
 import { api } from "@/lib/market-client";
+import { AgentJob } from "@/components/dashboard/agent-job";
+import { finishShop } from "@/components/guardian-guide";
 
 type AgentRunStepView = {
   step: string;
@@ -72,6 +74,8 @@ function Node({
   onSign,
   onSuspend,
   onResume,
+  onShop,
+  onKey,
   onOpenOrder,
   onRefresh,
 }: {
@@ -83,9 +87,13 @@ function Node({
   onSign: (id: string) => void;
   onSuspend?: (id: string) => void;
   onResume?: (id: string) => void;
+  onShop?: (id: string, job: string) => Promise<void>;
+  onKey?: (id: string) => void;
   onOpenOrder?: (orderId: string) => void;
   onRefresh?: () => void;
 }) {
+  const [busy, setBusy] = useState(false);
+  const [job, setJob] = useState("");
   const [sure, setSure] = useState(false);
   const [panel, setPanel] = useState<"none" | "run" | "api">("none");
   const [goal, setGoal] = useState(agent.task);
@@ -233,6 +241,35 @@ function Node({
                   Export W3C VC
                 </button>
               )}
+              {live && agent.capsule && onShop && (
+                <input
+                  value={job}
+                  onChange={(e) => setJob(e.target.value)}
+                  maxLength={160}
+                  aria-label="What should it get?"
+                  placeholder="What to get? e.g. clean my sales data"
+                  className="w-52 border-2 border-ink bg-paper px-2 py-1.5 text-xs text-ink"
+                />
+              )}
+              {live && agent.capsule && onShop && (
+                <button
+                  type="button"
+                  data-guide="agent-shop"
+                  disabled={busy}
+                  onClick={() => {
+                    setBusy(true);
+                    void onShop(agent.id, job.trim()).finally(() => setBusy(false));
+                  }}
+                  className="border-2 border-ink bg-verified px-3 py-1.5 text-xs font-semibold text-paper shadow-[2px_2px_0_0_var(--ink)] hover:brightness-95 disabled:opacity-60"
+                >
+                  {busy ? "Looking around…" : "Let it shop"}
+                </button>
+              )}
+              {live && onKey && (
+                <button type="button" onClick={() => onKey(agent.id)} className="border border-line-strong bg-paper px-2.5 py-1.5 font-mono text-[0.68rem] text-ink-soft hover:border-ink hover:text-ink" title="Let your own agent program act as this agent through the API">
+                  Agent API key
+                </button>
+              )}
               {live && (!agent.capsule || legacy) && (
                 <button type="button" onClick={() => onSign(agent.id)} className="border-2 border-ink bg-verified px-3 py-1.5 text-xs font-medium text-paper hover:brightness-95">
                   {legacy ? "Re-sign v2" : "Sign limits"}
@@ -291,6 +328,9 @@ function Node({
           )}
         </div>
 
+        {live && agent.capsule && !agent.parentId && agent.mode !== "ask_owner" && (
+          <AgentJob agentId={agent.id} agentName={agent.name} budgetLeft={remaining(agents, agent)} onDone={() => { finishShop(); onRefresh?.(); }} />
+        )}
         {panel === "run" && live && agent.capsule && (
           <div className="mt-4 space-y-3 border-t-2 border-ink pt-3 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -392,7 +432,7 @@ function Node({
       {kids.length > 0 && (
         <ul className="mt-4 ml-5 space-y-4 border-l-[3px] border-ink pl-5 sm:ml-7 sm:pl-6">
           {kids.map((k) => (
-            <Node key={k.id} agent={k} agents={agents} now={now} onHelper={onHelper} onRevoke={onRevoke} onSign={onSign} onSuspend={onSuspend} onResume={onResume} onOpenOrder={onOpenOrder} onRefresh={onRefresh} />
+            <Node key={k.id} agent={k} agents={agents} now={now} onHelper={onHelper} onRevoke={onRevoke} onSign={onSign} onSuspend={onSuspend} onResume={onResume} onOpenOrder={onOpenOrder} onRefresh={onRefresh} onShop={onShop} onKey={onKey} />
           ))}
         </ul>
       )}
@@ -408,6 +448,8 @@ export function AgentTree({
   onSign,
   onSuspend,
   onResume,
+  onShop,
+  onKey,
   onOpenOrder,
   onRefresh,
 }: {
@@ -418,6 +460,8 @@ export function AgentTree({
   onSign: (id: string) => void;
   onSuspend?: (id: string) => void;
   onResume?: (id: string) => void;
+  onShop?: (id: string, job: string) => Promise<void>;
+  onKey?: (id: string) => void;
   onOpenOrder?: (orderId: string) => void;
   onRefresh?: () => void;
 }) {
@@ -425,7 +469,7 @@ export function AgentTree({
   return (
     <ul className="space-y-5">
       {roots.map((a) => (
-        <Node key={a.id} agent={a} agents={agents} now={now} onHelper={onHelper} onRevoke={onRevoke} onSign={onSign} onSuspend={onSuspend} onResume={onResume} onOpenOrder={onOpenOrder} onRefresh={onRefresh} />
+        <Node key={a.id} agent={a} agents={agents} now={now} onHelper={onHelper} onRevoke={onRevoke} onSign={onSign} onSuspend={onSuspend} onResume={onResume} onOpenOrder={onOpenOrder} onRefresh={onRefresh} onShop={onShop} onKey={onKey} />
       ))}
     </ul>
   );

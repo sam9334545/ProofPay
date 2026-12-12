@@ -16,6 +16,8 @@ function describe(role: Role, i: ActivityItem): { text: string; tone: string } {
       return e.payload.decision === "BLOCK"
         ? { text: "The Guardian blocked this purchase. No money moved.", tone: "bg-blocked" }
         : { text: "The Guardian approved this purchase.", tone: "bg-verified" };
+    case "AGENT_DECIDED":
+      return { text: `Your agent chose ${who} by itself${e.payload.reason ? `: "${String(e.payload.reason)}"` : ""}`, tone: "bg-authority" };
     case "ESCROW_FUNDED":
       return { text: mine(`You locked ${amt} in escrow for ${who}`, `${who} locked ${amt} in escrow for you`), tone: "bg-review" };
     case "VENDOR_ACCEPTED":

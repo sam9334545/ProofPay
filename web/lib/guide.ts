@@ -19,7 +19,24 @@ export type Scene = {
   stay?: boolean;
   /** The visitor can move on from this one by hand. */
   skippable?: "voice";
+  /** A pause: the visitor looks around by themselves and presses Continue when ready. Nothing is pointed at. */
+  explore?: boolean;
 };
+
+/** "Look around first" scenes. Nothing is dimmed or blocked; the Guardian waits in the corner. */
+export const exploreScene = (page: "landing" | "welcome" | "dashboard"): Scene => ({
+  id: `explore:${page}`,
+  targets: [],
+  text:
+    page === "landing"
+      ? "Take your time. Scroll through the page and look around. Press Continue when you are ready and I will show you where to go next."
+      : page === "welcome"
+        ? "This is the sign-in page. Have a look around first. Press Continue when you are ready."
+        : "This is your dashboard. Look around as much as you like. Press Continue when you are ready and I will walk you through it.",
+  mood: "wave",
+  stay: true,
+  explore: true,
+});
 
 export type Mode = "ask" | "on" | "off";
 
@@ -48,22 +65,34 @@ export function demoProgress(agents: Agent[], orders: Order[], services: Service
   return { agentA, helperB, cleanSvc, streamSvc, blockedOrder, legitOrder, done };
 }
 
-type Ui = { demoEnabled: boolean; demoOpen: boolean; signing: boolean; voiceDone: boolean };
+type Ui = { demoEnabled: boolean; demoOpen: boolean; signing: boolean; voiceDone: boolean; shopDone: boolean; explored: boolean };
 
 export function dashboardScene(p: ReturnType<typeof demoProgress>, ui: Ui, agents: Agent[], orders: Order[]): Scene {
   // Step 1 is talking to the app; the steps below are numbered after it.
-  const total = ui.demoEnabled ? 8 : 4;
-  const say = (n: number, targets: string[], text: string, mood: Mood = "point"): Scene => ({ id: `${n + 1}:${targets[0]}`, targets, text, mood, step: n + 1, total });
+  // With the demo there is one more step: watching the agent shop by itself comes right after the voice step.
+  const sh = ui.demoEnabled ? 1 : 0;
+  const total = ui.demoEnabled ? 9 : 4;
+  const say = (n: number, targets: string[], text: string, mood: Mood = "point"): Scene => ({ id: `${n + 1 + sh}:${targets[0]}`, targets, text, mood, step: n + 1 + sh, total });
+  const shopping = (): Scene => ({
+    id: "2:agent-job",
+    targets: ["agent-job", "agent-shop"],
+    text: "Now hand your agent a job. Type what you need and what to spend, add your file if it asks, then press Assign. It hires its own helpers and does the rest.",
+    mood: "cheer",
+    step: 2,
+    total,
+  });
   const voiceDone = ui.voiceDone || agents.some((a) => a.via === "voice" && a.capsule);
 
   if (ui.signing) {
-    const n = !voiceDone ? 0 : ui.demoEnabled && p.done[0] ? 2 : 1;
+    const n = !voiceDone ? -sh : ui.demoEnabled && p.done[0] ? 2 : 1;
     return say(n, ["sign-confirm"], "Check the limits, then sign here. Signing is free and moves no money.");
   }
 
+  if (!ui.explored) return exploreScene("dashboard");
+
   if (!voiceDone) {
     return {
-      ...say(0, ["voice-mic"], "Our highlight: just talk to me. Try it like this."),
+      ...say(-sh, ["voice-mic"], "Our highlight: just talk to me. Try it like this."),
       lines: [
         "Press the green mic and allow the microphone.",
         'Say: "I need data cleaning done, your budget is 5000."',
@@ -77,12 +106,14 @@ export function dashboardScene(p: ReturnType<typeof demoProgress>, ui: Ui, agent
 
   if (!ui.demoEnabled) {
     if (!agents.some((a) => a.capsule)) return say(1, ["new-agent"], "Start here: create an agent, give it a budget, then sign its limits.", "wave");
-    if (orders.length === 0) return say(2, ["tab-market"], "Now let your agent buy something. Open the marketplace.");
+    if (orders.length === 0) return shopping();
     if (!orders.some((o) => o.status === "RELEASED"))
       return say(3, ["order-release", "order-fund", "tab-orders"], "Follow your order here: lock the money, check the delivery, then release it.");
     return say(3, ["tab-activity"], "Done! Every check and payment is recorded here.", "cheer");
   }
 
+  const live = agents.some((a) => a.capsule && a.status === "active");
+  if (!ui.demoOpen && live && !ui.shopDone && orders.length === 0) return shopping();
   if (!ui.demoOpen) return { id: "open", targets: ["demo-toggle"], text: "Now the full journey. Open the guided demo and I'll take you through it, button by button.", mood: "wave" };
 
   const { done, agentA, helperB, legitOrder } = p;

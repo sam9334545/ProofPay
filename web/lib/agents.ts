@@ -127,7 +127,7 @@ export type Agent = {
   suspendedAt?: number;
   suspendedReason?: string;
   revokedAt?: number;
-  via: "voice" | "manual";
+  via: "voice" | "manual" | "delegated";
   createdAt: number;
   /** Interaction mode: autonomous executes within limits; ask_owner always requires explicit owner confirmation. */
   mode?: AgentMode;
@@ -141,6 +141,9 @@ export type Agent = {
   capsule?: StoredCapsule;
   /** Signed spending rules beyond category, budget and expiry. */
   policy?: Policy;
+  /** Hash of the key that lets an outside agent program act as this agent. The key itself is shown once and never stored. */
+  apiKeyHash?: string;
+  apiKeyAt?: number;
   /** Nonce handed out for the signature that is being collected right now. */
   pendingNonce?: string;
   /** Pending registration nonce/deadline handed out alongside capsule signing. */

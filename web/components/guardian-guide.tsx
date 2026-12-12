@@ -13,6 +13,10 @@ const line = { stroke: INK, strokeWidth: 4, strokeLinecap: "round", strokeLinejo
 const MODE = "pp_guide";
 const SEEN = "pp_guide_seen";
 const VOICE = "pp_guide_voice_done";
+const SHOP = "pp_guide_shop_done";
+const EXPLORED = "pp_guide_explored_";
+const TOLD = "pp_guide_told";
+const PAGES = ["landing", "welcome", "dashboard"] as const;
 const listeners = new Set<() => void>();
 const subscribe = (cb: () => void) => {
   listeners.add(cb);
@@ -32,8 +36,36 @@ const setMode = (mode: Mode) => {
   safely(() => {
     sessionStorage.setItem(MODE, mode);
     localStorage.setItem(SEEN, "1");
-    if (mode === "ask") sessionStorage.removeItem(VOICE);
+    if (mode === "ask") {
+      sessionStorage.removeItem(VOICE);
+      sessionStorage.removeItem(SHOP);
+      PAGES.forEach((p) => sessionStorage.removeItem(EXPLORED + p));
+      sessionStorage.removeItem(TOLD);
+    }
   }, undefined);
+  listeners.forEach((f) => f());
+};
+/** Whether the visitor has finished looking around a page by themselves (pressed Continue). */
+export function useExplored(page: (typeof PAGES)[number]) {
+  const done = useSyncExternalStore(
+    subscribe,
+    () => safely(() => !!sessionStorage.getItem(EXPLORED + page), false),
+    () => false
+  );
+  const finish = useCallback(() => {
+    safely(() => sessionStorage.setItem(EXPLORED + page, "1"), undefined);
+    listeners.forEach((f) => f());
+  }, [page]);
+  return [done, finish] as const;
+}
+/** Chapters the Guardian has already introduced, kept for the visit so coming back never replays the welcome. */
+const readTold = (): string[] => safely(() => JSON.parse(sessionStorage.getItem(TOLD) ?? "[]") as string[], []);
+const markTold = (chapter: string) => {
+  safely(() => sessionStorage.setItem(TOLD, JSON.stringify([...new Set([...readTold(), chapter])])), undefined);
+  listeners.forEach((f) => f());
+};
+export const finishShop = () => {
+  safely(() => sessionStorage.setItem(SHOP, "1"), undefined);
   listeners.forEach((f) => f());
 };
 const finishVoice = () => {
@@ -41,6 +73,12 @@ const finishVoice = () => {
   listeners.forEach((f) => f());
 };
 const useMode = () => useSyncExternalStore(subscribe, readMode, (): Mode => "off");
+export const useShopDone = () =>
+  useSyncExternalStore(
+    subscribe,
+    () => safely(() => !!sessionStorage.getItem(SHOP), false),
+    () => false
+  );
 export const useVoiceDone = () =>
   useSyncExternalStore(
     subscribe,
@@ -357,7 +395,7 @@ function Ask() {
  * The Guardian asks first, explains each step in the middle of the screen, then teleports to the button, lights
  * it up and points at it. It only points; the visitor does every click.
  */
-export function GuardianGuide({ scene }: { scene: Scene }) {
+export function GuardianGuide({ scene, onContinue }: { scene: Scene; onContinue?: () => void }) {
   const t = useT();
   const mode = useMode();
 
@@ -365,7 +403,7 @@ export function GuardianGuide({ scene }: { scene: Scene }) {
     return (
       <button
         type="button"
-        onClick={() => setMode("ask")}
+        onClick={() => setMode("on")}
         className="fixed bottom-4 left-4 z-[96] flex items-center gap-2 border-2 border-ink bg-paper-raised py-1 pr-3 pl-2 text-sm font-medium text-ink shadow-[4px_4px_0_0_var(--verified)]"
       >
         <Robot mood="wave" aim={null} className="h-10 w-8" />
@@ -374,20 +412,24 @@ export function GuardianGuide({ scene }: { scene: Scene }) {
     );
   }
 
-  return mode === "ask" ? <Ask /> : <Journey scene={scene} />;
+  return mode === "ask" ? <Ask /> : <Journey scene={scene} onContinue={onContinue} />;
 }
 
-function Journey({ scene }: { scene: Scene }) {
+function Journey({ scene, onContinue }: { scene: Scene; onContinue?: () => void }) {
   // One big introduction per step; the smaller moves inside a step jump straight to the button.
   const chapter = String(scene.step ?? "hello");
-  const [told, setTold] = useState<string | null>(null);
-  const done = useCallback(() => setTold(chapter), [chapter]);
+  const told = useSyncExternalStore(
+    subscribe,
+    () => readTold().includes(chapter),
+    () => false
+  );
+  const done = useCallback(() => markTold(chapter), [chapter]);
 
-  if (told !== chapter) return <Intro key={chapter} scene={scene} onDone={done} />;
-  return <Pointing scene={scene} />;
+  if (!told) return <Intro key={chapter} scene={scene} onDone={done} />;
+  return <Pointing scene={scene} onContinue={onContinue} />;
 }
 
-function Pointing({ scene }: { scene: Scene }) {
+function Pointing({ scene, onContinue }: { scene: Scene; onContinue?: () => void }) {
   const t = useT();
   const place = usePlace(scene.targets, scene.id, scene.lines ? 300 : BUBBLE.h, !!scene.stay);
   const [pressed, setPressed] = useState<string | null>(null);
@@ -448,6 +490,11 @@ function Pointing({ scene }: { scene: Scene }) {
           </div>
           <p className="mt-1.5 font-display text-lg leading-snug font-semibold text-ink">{t(scene.text)}</p>
           <Todo scene={scene} />
+          {scene.explore && onContinue && (
+            <button type="button" onClick={onContinue} className="mt-3 border-2 border-ink bg-verified px-4 py-2 text-sm font-semibold text-paper shadow-[2px_2px_0_0_var(--ink)]">
+              {t("Continue")} →
+            </button>
+          )}
           {scene.skippable === "voice" && (
             <button type="button" onClick={finishVoice} className="mt-3 border-2 border-ink bg-verified px-4 py-2 text-sm font-semibold text-paper">
               {t("Done, next step")} →

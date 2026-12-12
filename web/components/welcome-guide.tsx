@@ -1,14 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { GuardianGuide } from "@/components/guardian-guide";
-import type { Scene } from "@/lib/guide";
+import { GuardianGuide, useExplored } from "@/components/guardian-guide";
+import { exploreScene, type Scene } from "@/lib/guide";
 
 const SCENES: Record<string, Scene> = {
-  metamask: { id: "metamask", targets: ["metamask"], text: "Got a MetaMask account? Use this button.", mood: "wave" },
-  demo: { id: "demo", targets: ["demo-wallet"], text: "Judging us? Click this one instead. No wallet or setup needed.", mood: "point" },
+  demo: { id: "demo", targets: ["demo-wallet"], text: "Quickest way in: click this one. No wallet or setup needed.", mood: "wave" },
+  metamask: { id: "metamask", targets: ["metamask"], text: "Got a MetaMask account? You can use this button instead.", mood: "point" },
   owner: { id: "owner", targets: ["role-owner"], text: "To try the whole flow, choose Owner here.", mood: "point" },
-  details: { id: "details", targets: ["wizard-continue"], text: "Type any organisation and your name, then continue.", mood: "point" },
+  org: { id: "org", targets: ["wizard-org"], text: "First, type your organisation name here. Any name works.", mood: "point" },
+  name: { id: "name", targets: ["wizard-name"], text: "Now your name.", mood: "point" },
+  details: { id: "details", targets: ["wizard-continue"], text: "Good. Now press Continue.", mood: "point" },
   open: { id: "open", targets: ["wizard-open"], text: "You're in! Open your dashboard and I'll walk you through it.", mood: "cheer" },
   back: { id: "back", targets: ["go-dashboard"], text: "Welcome back! Go to your dashboard.", mood: "cheer" },
 };
@@ -16,14 +18,25 @@ const SCENES: Record<string, Scene> = {
 /** Reads which sign-in screen is showing from the page itself, so the wizard needs only data-guide marks. */
 export function WelcomeGuide() {
   const [screen, setScreen] = useState<string | null>(null);
-  const [askedMetaMask, setAskedMetaMask] = useState(false);
+  const [askedDemo, setAskedDemo] = useState(false);
+  const [explored, finishExplore] = useExplored("welcome");
 
   useEffect(() => {
     const has = (name: string) => !!document.querySelector(`[data-guide="${name}"]`);
+    // One field at a time. While the visitor is typing in a box the Guardian keeps quiet; it moves on once they leave it.
+    const details = (): string | null => {
+      const org = document.querySelector<HTMLInputElement>('[data-guide="wizard-org"]');
+      const nm = document.querySelector<HTMLInputElement>('[data-guide="wizard-name"]');
+      const typing = (el: HTMLInputElement | null) => !!el && el.value.trim() !== "" && document.activeElement === el;
+      if (typing(org) || typing(nm)) return null;
+      if (org && !org.value.trim()) return "org";
+      if (nm && !nm.value.trim()) return "name";
+      return "details";
+    };
     const look = () => {
       const owner = document.querySelector('[data-guide="role-owner"]')?.getAttribute("aria-checked");
       setScreen(
-        has("wizard-open") ? "open" : has("wizard-continue") ? "details" : has("go-dashboard") ? "back" : has("demo-wallet") ? (owner === "false" ? "owner" : "door") : null
+        has("wizard-open") ? "open" : has("wizard-continue") ? details() : has("go-dashboard") ? "back" : has("demo-wallet") ? (owner === "false" ? "owner" : "door") : null
       );
     };
     const first = window.setTimeout(look, 900); // after the entrance wipe
@@ -34,18 +47,20 @@ export function WelcomeGuide() {
     };
   }, []);
 
-  // First the MetaMask button, then the one a judge actually wants.
+  // First the demo wallet (the quick way in), then the MetaMask button for people who have one.
   useEffect(() => {
-    if (screen !== "door" || askedMetaMask) return;
-    // Count from when the hand is actually on the MetaMask button, not while the Guardian is still talking.
+    if (screen !== "door" || askedDemo || !explored) return;
+    // Count from when the hand is actually on the demo button, not while the Guardian is still talking.
     let shown = 0;
     const timer = window.setInterval(() => {
       if (!document.querySelector(".guide-ring")?.getClientRects().length) return;
-      if (++shown >= 12) setAskedMetaMask(true);
+      if (++shown >= 12) setAskedDemo(true);
     }, 250);
     return () => window.clearInterval(timer);
-  }, [screen, askedMetaMask]);
+  }, [screen, askedDemo, explored]);
 
   if (!screen) return null;
-  return <GuardianGuide scene={SCENES[screen === "door" ? (askedMetaMask ? "demo" : "metamask") : screen]} />;
+  // On the very first screen the visitor may want to look around before being pointed anywhere.
+  if (screen === "door" && !explored) return <GuardianGuide scene={exploreScene("welcome")} onContinue={finishExplore} />;
+  return <GuardianGuide scene={SCENES[screen === "door" ? (askedDemo ? "metamask" : "demo") : screen]} />;
 }

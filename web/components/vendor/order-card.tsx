@@ -6,6 +6,7 @@ import { AnchorButton } from "@/components/anchor-button";
 import { ShareReceipt } from "@/components/share-receipt";
 import { api, amountText, ago, STATUS_TONE, statutoryNote, vendorNext } from "@/lib/market-client";
 import { useT } from "@/lib/i18n";
+import { OrderInputFile } from "@/components/order-input-file";
 import { STATUS_LABEL, type EventRec, type Order } from "@/lib/market";
 
 const REASONS = ["Too busy right now", "I cannot do this job", "The price is too low", "The request is unclear"];
@@ -166,6 +167,8 @@ export function OrderCard({ order, now, open, onToggle, onChange }: { order: Ord
               {order.criteria.notes ? ` · note: ${order.criteria.notes}` : ""}
             </p>
           </section>
+
+          <OrderInputFile order={order} who="vendor" />
 
           <section className="border-2 border-ink p-3">
             <h3 className="font-mono text-[0.7rem] text-ink-soft uppercase">Why you can trust this buyer</h3>

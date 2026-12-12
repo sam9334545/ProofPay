@@ -59,6 +59,8 @@ export type AgentRunOptions = {
   goal?: string;
   maxPrice?: number;
   preferredCategory?: string;
+  /** Only consider this vendor's listings (the owner chose where the job goes). */
+  vendor?: string;
   autoFund?: boolean;
   negotiateFirst?: boolean;
   criteria?: Partial<Criteria>;
@@ -236,7 +238,7 @@ export async function executeAutonomousAgentRun(
     const left = remaining(mine, agent);
     const badges = vendorBadges(db);
     const rep = computeContextualReputation(db, ownerAddress);
-    const pool = db.services.filter((svc) => svc.active && svc.vendor !== ownerAddress);
+    const pool = db.services.filter((svc) => svc.active && svc.vendor !== ownerAddress && (!opts.vendor || svc.vendor === opts.vendor));
 
     let searchResults = searchServices(pool, badges, {
       q: goal,

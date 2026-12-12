@@ -29,7 +29,6 @@ type Pending = {
   ttlHours?: number;
   mode?: "autonomous" | "ask_owner";
   priority?: "speed" | "price" | "quality";
-  askedFollowup?: boolean;
 };
 type Proposal = { draft: Draft; name: string; parentName: string | null; priority?: "speed" | "price" | "quality" };
 type Line = { who: "you" | "guardian"; text: string };
@@ -184,16 +183,12 @@ export function VoiceAgent({
         ttlHours: it.ttlHours ?? before?.ttlHours,
         mode: it.mode ?? before?.mode,
         priority: it.priority ?? before?.priority,
-        askedFollowup: before?.askedFollowup,
       };
       pendingRef.current = merged;
 
       if (!merged.task) return await speak("What job should this agent do?");
       if (!merged.budget) return await speak("What budget should I give it?");
-      if (!merged.mode && !merged.askedFollowup) {
-        pendingRef.current = { ...merged, askedFollowup: true };
-        return await speak("Should this agent act autonomously within its signed limits, or ask you before every purchase? Also tell me if speed, price, or quality matters most.");
-      }
+      // No extra questions: the agent works on its own unless the owner said "ask me before every purchase".
 
       let parent: Agent | undefined;
       if (merged.kind === "helper") {
@@ -222,7 +217,7 @@ export function VoiceAgent({
       pendingRef.current = null;
       setProposal({ draft, name, parentName: parent?.name ?? null, priority: merged.priority });
       await speak(
-        `I can create ${name}${parent ? ` as a helper under ${parent.name}` : ""} for ${draft.task}, with ${money(draft.budget)} ${CURRENCY}, in ${draft.mode === "ask_owner" ? "ask-owner" : "autonomous"} mode, lasting ${ttlLabel(draft.ttlHours)}. Say yes to confirm, then sign with your wallet.`
+        `I can create ${name}${parent ? ` as a helper under ${parent.name}` : ""} for ${draft.task}, with ${money(draft.budget)} ${CURRENCY}, in ${draft.mode === "ask_owner" ? "ask-owner" : "autonomous"} mode${merged.priority ? `, ${merged.priority} first` : ""}, lasting ${ttlLabel(draft.ttlHours)}. Say yes to confirm, then sign with your wallet.`
       );
     } catch {
       await speak("Something went wrong. Please try again.");

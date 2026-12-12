@@ -4,6 +4,7 @@ import { ANCHOR_CHAIN_ID, type Anchor } from "@/lib/anchor";
 import { sendAnchor } from "@/lib/anchor-relay";
 import { capsuleHash, capsuleJson, defaultVerifyingContract, isLegacyCapsule, newNonce, plainSummary, recoverSigner, toViem, typedDataFor, typedDataWithHash, verifyCapsule, type StoredCapsule, type WireTypedData } from "@/lib/capsule";
 import { guardianKeyStatus, resolveContracts, signGuardianAttestation } from "@/lib/contract-relay";
+import type { Candidate, Decision } from "@/lib/agent-brain";
 import { decryptAgentKey, encryptAgentKey } from "@/lib/key-vault";
 import { decisionCodeOf, purchaseIntentTypedData, registerAgentTypedData } from "@/lib/intents";
 import { applyScopeDriftAdvisory, evaluateScopeDrift } from "@/lib/scope-drift-ai";
@@ -139,8 +140,9 @@ export function verifyAll(db: Db) {
 
 export const ownerAgents = (db: Db, owner: string): Agent[] => db.agents.filter((a) => a.owner === owner);
 const strip = (a: OwnedAgent): Agent => {
-  const { owner: _owner, ...rest } = a;
+  const { owner: _owner, apiKeyHash: _key, ...rest } = a;
   void _owner;
+  void _key;
   return rest;
 };
 
@@ -702,6 +704,47 @@ export function proposeOrder(db: Db, s: Session, input: { agentId?: string; serv
   return ok(newOrder(db, owner, agent, svc, Number(input.amount), task, parseCriteria(input.criteria), now));
 }
 
+/* ---- Agents that decide for themselves ---- */
+
+/** What an agent may choose from: listings in its own category that fit what it can still spend. */
+export function shopContext(db: Db, s: Session, agentId: string, now: number, job?: string): Res<{ agent: Agent; free: number; results: Candidate[] }> {
+  const all = ownerAgents(db, s.address);
+  const agent = all.find((a) => a.id === agentId);
+  if (!agent) return fail(404, "Pick one of your agents.");
+  if (!isLive(agent, now)) return fail(409, "This agent is stopped or has expired.");
+  if (!agent.capsule) return fail(409, "Sign this agent's limits first, then it can shop.");
+  const free = remaining(all, agent);
+  const pool = db.services.filter((x) => x.vendor !== s.address && x.active);
+  const results = searchServices(pool, vendorBadges(db), parseSearch({ q: job || agent.task, category: agent.category, max: free }));
+  return ok({ agent, free, results });
+}
+
+/** The agent's own decision, turned into a purchase proposal. The Guardian checks it exactly like any other. */
+export function placeAgentOrder(db: Db, s: Session, agentId: string, d: Pick<Decision, "serviceId" | "amount" | "task" | "reason"> & { source: string; via: "dashboard" | "api" }, now: number): Res<Order> {
+  const r = proposeOrder(db, s, { agentId, serviceId: d.serviceId, amount: d.amount, task: d.task }, now);
+  if (r.ok) event(db, r.data, "AGENT_DECIDED", "system", { agent: agentId, reason: cleanText(d.reason, 240), source: d.source, via: d.via }, now);
+  return r;
+}
+
+/** Makes (or replaces) the key an outside agent program uses to act as this agent. Shown once. */
+export function mintAgentKey(db: Db, s: Session, agentId: string, now: number): Res<{ key: string }> {
+  const agent = ownerAgents(db, s.address).find((a) => a.id === agentId);
+  if (!agent) return fail(404, "Pick one of your agents.");
+  if (!isLive(agent, now)) return fail(409, "This agent is stopped or has expired.");
+  const key = `pp_agent_${randomBytes(24).toString("base64url")}`;
+  agent.apiKeyHash = sha256(key);
+  agent.apiKeyAt = now;
+  return ok({ key });
+}
+
+/** Finds the live agent a key belongs to. Revoked, paused and expired agents lose access at once. */
+export function agentForKey(db: Db, key: string, now: number): OwnedAgent | null {
+  if (!key.startsWith("pp_agent_") || key.length > 120) return null;
+  const hash = sha256(key);
+  const a = db.agents.find((x) => x.apiKeyHash === hash);
+  return a && isLive(a, now) ? a : null;
+}
+
 const mine = (o: Order, s: Session) => (s.role === "owner" ? o.owner === s.address : o.vendor === s.address);
 
 function find(db: Db, s: Session, id: string): Order | null {
@@ -1191,6 +1234,73 @@ export async function submitSignature(
   delete agent.pendingNonce;
   delete agent.pendingReg;
   return ok(strip(agent));
+}
+
+/**
+ * Autonomous delegation: a signed parent agent hires a helper by itself.
+ * The owner signed the parent once, and registered the parent's agent wallet with a wallet signature.
+ * The helper's limits are signed by that parent wallet. They can only be smaller than the parent's:
+ * the same checks as a manual helper apply (budget left, same category, depth, expiry).
+ */
+export async function delegateHelper(
+  db: Db,
+  ownerAddress: string,
+  parentId: string,
+  draft: { task: string; budget: number; name?: string; ttlHours?: number; perTxCap?: number },
+  now: number
+): Promise<Res<Agent>> {
+  const parent = db.agents.find((a) => a.id === parentId && a.owner === ownerAddress);
+  if (!parent) return fail(404, "Agent not found.");
+  if (!parent.capsule || isLegacyCapsule(parent.capsule)) return fail(409, "The owner has not signed this agent's limits yet, so it cannot hire helpers.");
+  if (!parent.agentRegistration) return fail(409, "This agent's wallet was not registered by the owner, so it cannot sign for helpers.");
+  const keyEntry = db.agentKeys?.[parent.id];
+  if (!keyEntry) return fail(409, "This agent has no signing wallet.");
+  const parentWallet = ensureAgentWallet(db, parent);
+
+  const added = addAgent(
+    db,
+    ownerAddress,
+    {
+      name: draft.name,
+      task: draft.task,
+      category: parent.category,
+      budget: draft.budget,
+      parentId: parent.id,
+      ttlHours: draft.ttlHours ?? 24,
+      ...(draft.perTxCap !== undefined ? { policy: { perTxCap: draft.perTxCap } } : {}),
+    },
+    "delegated",
+    now
+  );
+  if (!added.ok) return added;
+  const helper = db.agents.find((a) => a.id === added.data.id)!;
+  const cfg = resolveContracts();
+  const vc = cfg.MissionRegistry ?? defaultVerifyingContract();
+  const helperWallet = ensureAgentWallet(db, helper);
+  const nonce = newNonce();
+  const fields = { ...capsuleFields(helper, ownerAddress), parentHash: parent.capsule.hash, agentWallet: helperWallet, version: "2" as const, verifyingContract: vc };
+  const signature = await privateKeyToAccount(decryptAgentKey(keyEntry)).signTypedData(toViem(typedDataFor(fields, nonce)) as Parameters<ReturnType<typeof privateKeyToAccount>["signTypedData"]>[0]);
+  const json = capsuleJson(fields, nonce);
+  const stored: StoredCapsule = {
+    json,
+    hash: capsuleHash(json),
+    signature,
+    signer: parentWallet.toLowerCase(),
+    nonce,
+    signedAt: now,
+    parentHash: parent.capsule.hash,
+    version: "2",
+    verifyingContract: vc,
+    agentWallet: helperWallet,
+    delegatedBy: parentWallet.toLowerCase(),
+  };
+  const check = await verifyCapsule(fields, stored, { parentWallet });
+  if (!check.ok) {
+    db.agents = db.agents.filter((a) => a.id !== helper.id);
+    return fail(500, check.reason ?? "Could not sign the helper's limits.");
+  }
+  helper.capsule = stored;
+  return ok(strip(helper));
 }
 
 async function verifyAndStoreRegistration(db: Db, agent: OwnedAgent, owner: string, ownerSig: string, now: number): Promise<Res<AgentRegistration>> {

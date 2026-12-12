@@ -1,5 +1,6 @@
 "use client";
 
+import { OrderInputFile } from "@/components/order-input-file";
 import { useState } from "react";
 import { AnchorButton } from "@/components/anchor-button";
 import { ShareReceipt } from "@/components/share-receipt";
@@ -168,6 +169,8 @@ function Card({ order, now, open, onToggle, onChange }: { order: Order; now: num
               )}
             </div>
           )}
+
+          <OrderInputFile order={order} who="owner" />
 
           {order.status === "SUBMITTED" && order.deliverable && (
             <section className="border-2 border-ink p-3">

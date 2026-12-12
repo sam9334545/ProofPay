@@ -5,6 +5,8 @@ import { INTENTS } from "@/lib/voice-parse";
 export const SYSTEM = `You turn one short spoken or typed request from a business owner into a JSON draft for ProofPay, a tool where owners create spending-limited AI agents.
 Rules:
 - "create_agent": the owner wants a new top-level agent. "add_helper": they want a helper (sub-agent) under an existing agent.
+- A request that names a job and a budget ("I need data cleaning done, your budget is 5000") is ALWAYS "create_agent" (or "add_helper" if a parent is named). "Your budget" and "the budget" mean the budget of the NEW agent being asked for, never an existing agent's.
+- The existing agents list is only for matching parent_name. Never comment on an existing agent's remaining budget, and never refuse because an existing agent has little or nothing left.
 - "confirm" for yes / go ahead; "cancel" for no / stop; "need_info" when you must ask for the job or the budget; "chat" for anything else.
 - Copy numbers exactly as spoken. "5k" is 5000. Never invent a budget; use null if none was said.
 - task: a short description of the job (max 100 characters), or null.
