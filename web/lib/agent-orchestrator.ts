@@ -3,7 +3,8 @@ import { runWithDbAndAnchor } from "@/lib/agent-runner-helpers";
 import { cleanText, CURRENCY, money, remaining, type Agent } from "@/lib/agents";
 import { MAX_INPUT_CHARS, type Order } from "@/lib/market";
 import { sha256 } from "@/lib/hashchain-sync";
-import { actOnOrder, cancelNegotiation, delegateHelper, ownerAgents, startNegotiation } from "@/lib/market-ops";
+import { actOnOrder, cancelNegotiation, delegateHelper, listable, ownerAgents, startNegotiation, vendorBadges } from "@/lib/market-ops";
+import { scoreParts } from "@/lib/negotiate";
 import { cleanCsv } from "@/lib/demo-market";
 
 /** Most helpers one agent hires for one job, and the share of its free budget it keeps back. */
@@ -30,8 +31,10 @@ export type PartResult = {
   mission?: Mission;
 };
 export type Mission = {
-  market: { sellers: number; withinBudget: number; tooExpensive: number; budget: number };
-  threads: { vendorName: string; ask: number; price?: number; state: string; chosen: boolean; reason: string; rounds: { from: "buyer" | "vendor"; price: number }[] }[];
+  market: { sellers: number; withinBudget: number; tooExpensive: number; budget: number; unverified?: number };
+  /** The sellers that just missed the shortlist, and their score. */
+  nextBest?: { vendorName: string; score: number }[];
+  threads: { score?: { price: number; speed: number; record: number }; hours?: number; rating?: number; jobs?: number; vendorName: string; ask: number; price?: number; state: string; chosen: boolean; reason: string; rounds: { from: "buyer" | "vendor"; price: number }[] }[];
   why?: string;
   checks: { label: string; ok: boolean }[];
   record: { type: string; actor: string; hash: string; prevHash: string }[];
@@ -121,11 +124,25 @@ async function bargain(owner: string, buyerId: string, task: string, budget: num
     if (!res.ok) return null;
     const n = res.data;
     const category = n.category;
-    const listed = db.services.filter((s) => s.active && s.category === category && s.vendor !== owner);
+    const all = db.services.filter((s) => s.active && s.category === category && s.vendor !== owner);
+    const listed = listable(db, all);
+    const badges = vendorBadges(db);
+    const parts = (s: (typeof listed)[number]) => scoreParts(s, badges.get(s.vendor), n.ceiling);
+    const picked = new Set(n.threads.map((t) => t.serviceId));
+    const nextBest = listed
+      .filter((s) => !picked.has(s.id) && (s.floorPrice ?? s.price) <= n.ceiling)
+      .map((s) => { const p = parts(s); return { vendorName: s.vendorName, score: Math.round(p.price + p.speed + p.record) }; })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3);
     const withinBudget = listed.filter((s) => (s.floorPrice ?? s.price) <= n.ceiling).length;
     const mission: Mission = {
-      market: { sellers: listed.length, withinBudget, tooExpensive: listed.length - withinBudget, budget: n.ceiling },
-      threads: n.threads.map((t) => ({ vendorName: t.vendorName, ask: t.ask, ...(t.price !== undefined ? { price: t.price } : {}), state: t.state, chosen: n.chosen?.serviceId === t.serviceId, reason: t.reason, rounds: t.rounds.map((r) => ({ from: r.from, price: r.price })) })),
+      market: { sellers: all.length, withinBudget, tooExpensive: listed.length - withinBudget, budget: n.ceiling, unverified: all.length - listed.length },
+      nextBest,
+      threads: n.threads.map((t) => {
+        const svc = listed.find((s) => s.id === t.serviceId);
+        const p = svc ? parts(svc) : undefined;
+        return { ...(p ? { score: { price: Math.round(p.price), speed: Math.round(p.speed), record: Math.round(p.record) } } : {}), ...(svc ? { hours: svc.turnaroundHours } : {}), ...(svc?.sample ? { rating: svc.sample.rating, jobs: svc.sample.jobs } : {}), vendorName: t.vendorName, ask: t.ask, ...(t.price !== undefined ? { price: t.price } : {}), state: t.state, chosen: n.chosen?.serviceId === t.serviceId, reason: t.reason, rounds: t.rounds.map((r) => ({ from: r.from, price: r.price })) };
+      }),
       why: n.why,
       checks: [],
       record: [],

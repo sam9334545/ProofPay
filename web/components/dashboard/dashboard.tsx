@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityFeed } from "@/components/activity-feed";
+import { Requests } from "@/components/dashboard/requests";
 import { BuyerHome } from "@/components/dashboard/buyer-home";
 import { HowItWorks } from "@/components/dashboard/how-it-works";
 import { AgentTree } from "@/components/dashboard/agent-tree";
@@ -72,6 +73,9 @@ export function Dashboard() {
   const [demoOpen, setDemoOpen] = useState(false);
   // Simple by default; everything technical opens from one button.
   const [tech, setTech] = useState(false);
+  const [simpleTab, setSimpleTab] = useState<"new" | "processing">("new");
+  // Counts finished requests, so "Processing" reloads and opens the newest one step by step.
+  const [asked, setAsked] = useState(0);
   const [contracts, setContracts] = useState<ContractInfo | null>(null);
   const statuses = useRef<Map<string, string> | null>(null);
   const [demoEnabled, setDemoEnabled] = useState<boolean | null>(null);
@@ -343,12 +347,27 @@ export function Dashboard() {
         <main className="mx-auto w-full max-w-5xl space-y-6 px-6 pb-20">
           <h1 className="font-display text-3xl font-semibold tracking-[-0.04em] text-ink">Namaste, {account.org}</h1>
           {toast && <p className="sr-only">{toast}</p>}
-          <BuyerHome address={address} onRefresh={() => void refresh()} />
-          {orders.length > 0 && (
-            <section aria-label="My orders" className="space-y-3">
-              <h2 className="font-display text-xl font-semibold text-ink">My orders</h2>
-              <OrdersPanel orders={orders.slice(0, 5)} now={now} openId={openOrder} onOpen={setOpenOrder} onChange={upsertOrder} />
-            </section>
+          <div role="tablist" aria-label="Your work" className="flex gap-2 border-b-2 border-ink pb-3">
+            {([["new", "New work"], ["processing", "Processing"]] as const).map(([id, name]) => (
+              <button key={id} type="button" role="tab" aria-selected={simpleTab === id} onClick={() => setSimpleTab(id)} className={`border-2 border-ink px-4 py-2 text-sm font-medium ${simpleTab === id ? "bg-ink text-paper" : "bg-paper-raised text-ink"}`}>
+                {name}
+              </button>
+            ))}
+          </div>
+          {/* Kept mounted so a half-typed request is not lost when looking at Processing. */}
+          <div hidden={simpleTab !== "new"}>
+            <BuyerHome address={address} onRefresh={() => void refresh()} onDone={() => { setAsked((v) => v + 1); setSimpleTab("processing"); }} />
+          </div>
+          {simpleTab === "processing" && (
+            <div className="space-y-6">
+              <Requests orders={orders} version={asked} />
+              {orders.length > 0 && (
+                <section aria-label="My orders" className="space-y-3">
+                  <h2 className="font-display text-xl font-semibold text-ink">My orders</h2>
+                  <OrdersPanel orders={orders.slice(0, 5)} now={now} openId={openOrder} onOpen={setOpenOrder} onChange={upsertOrder} />
+                </section>
+              )}
+            </div>
           )}
           <p className="text-xs text-ink-soft">Demo money only. Nothing real is paid.</p>
         </main>

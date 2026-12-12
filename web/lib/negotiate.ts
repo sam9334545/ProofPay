@@ -120,12 +120,19 @@ export function vendorCounter(i: number, R: number, ask: number, floor: number):
   return round2(Math.max(floor, ask - (ask - floor) * Math.pow(i / R, 1.5)));
 }
 
-/** A single score for ranking: cheaper, faster and more trusted is better. Weights add to 1. */
+/** The three parts of a seller's score, out of 50 (price), 20 (speed) and 30 (track record). */
+export function scoreParts(s: Service, badge: Badge | undefined, ceiling: number): { price: number; speed: number; record: number } {
+  const price = 1 - Math.min(1, floorOf(s) / Math.max(ceiling, 0.01));
+  const speed = 1 - Math.min(1, s.turnaroundHours / 168);
+  // Real paid jobs count first; a [DEMO] seller with none is ranked by its sample rating (3.0 to 5.0).
+  const record = badge?.paid ? Math.min(1, trustScore(badge) / 30) : s.sample ? Math.max(0, Math.min(1, (s.sample.rating - 3) / 2)) : badge ? Math.min(1, trustScore(badge) / 30) : 0;
+  return { price: 50 * price, speed: 20 * speed, record: 30 * record };
+}
+
+/** A single score for ranking: cheaper, faster and better regarded is better. 0 to 1. */
 export function utility(s: Service, badge: Badge | undefined, ceiling: number): number {
-  const priceScore = 1 - Math.min(1, floorOf(s) / Math.max(ceiling, 0.01));
-  const speedScore = 1 - Math.min(1, s.turnaroundHours / 168);
-  const trust = badge ? Math.min(1, trustScore(badge) / 30) : 0;
-  return 0.5 * priceScore + 0.2 * speedScore + 0.3 * trust;
+  const p = scoreParts(s, badge, ceiling);
+  return (p.price + p.speed + p.record) / 100;
 }
 
 const link = (prev: string, r: Omit<Round, "hash">) => sha256(canonical({ prev, ...r }));

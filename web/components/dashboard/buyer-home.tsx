@@ -1,15 +1,11 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { createPortal } from "react-dom";
-import { Mission, type MissionData, type MissionPart } from "@/components/dashboard/mission";
 import { SellerShop } from "@/components/marketplace/seller-shop";
 import type { Agent, Draft } from "@/lib/agents";
 import { approveAgent } from "@/lib/approve-agent";
 import { api } from "@/lib/market-client";
 import { guessCategory } from "@/lib/voice-parse";
-
-type Result = { parts: (MissionPart & { mission?: MissionData })[]; file?: { name: string }; budget: { kept: number } };
 
 const input = "min-w-0 flex-1 border-2 border-ink bg-paper px-3 py-2.5 text-base text-ink";
 const next = "border-2 border-ink bg-ink px-4 py-2.5 text-sm font-semibold text-paper disabled:opacity-40";
@@ -37,7 +33,7 @@ function Said({ children, onChange }: { children: React.ReactNode; onChange?: ()
  * Buying, as a short conversation: what, how much, a file, and whether to pay on its own or check first.
  * One question at a time, in plain words.
  */
-export function BuyerHome({ address, onRefresh }: { address: string; onRefresh: () => void }) {
+export function BuyerHome({ address, onRefresh, onDone }: { address: string; onRefresh: () => void; onDone: () => void }) {
   const [step, setStep] = useState(0);
   const [draftText, setDraftText] = useState("");
   const [what, setWhat] = useState("");
@@ -47,8 +43,6 @@ export function BuyerHome({ address, onRefresh }: { address: string; onRefresh: 
   const [seller, setSeller] = useState("");
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
-  const [res, setRes] = useState<Result | null>(null);
-  const [watching, setWatching] = useState(false);
 
   const say = (e: FormEvent) => {
     e.preventDefault();
@@ -80,31 +74,7 @@ export function BuyerHome({ address, onRefresh }: { address: string; onRefresh: 
 
   const back = (to: number) => {
     setStep(to);
-    setRes(null);
     setMsg("");
-  };
-
-  const go = async () => {
-    setMsg("");
-    setRes(null);
-    setBusy("Getting your agent ready…");
-    const draft: Draft = { task: what, category: guessCategory(what) ?? "DATA_PROCESSING", budget: Number(budget), parentId: null, ttlHours: 24, mode: "autonomous" };
-    const made = await api<Agent>("/api/market/agents", { body: { draft, via: "manual" } });
-    if (!made.ok) return (setBusy(""), setMsg(made.error));
-    const ok = await approveAgent(made.data, address);
-    if (!ok.ok) return (setBusy(""), setMsg(ok.error));
-    setBusy("Looking through sellers and bargaining…");
-    // Demo mode only: fills the market with [DEMO] sellers. Elsewhere it is refused and ignored.
-    await api("/api/market/demo/scenario", { body: { step: "market" } });
-    const r = await api<Result | { needsFile: true; ask: string }>(`/api/market/agents/${made.data.id}/job`, {
-      body: { job: what, single: true, review: review === true, ...(file ? { file } : { noFile: true }), ...(seller ? { vendor: seller } : {}) },
-    });
-    setBusy("");
-    onRefresh();
-    if (!r.ok) return setMsg(r.error);
-    if ("needsFile" in r.data) return setMsg("Please add your file first.");
-    setRes(r.data);
-    setWatching(r.data.parts.some((p) => p.mission?.threads.length));
   };
 
   const again = () => {
@@ -114,13 +84,30 @@ export function BuyerHome({ address, onRefresh }: { address: string; onRefresh: 
     setFile(null);
     setReview(null);
     setSeller("");
-    setRes(null);
     setMsg("");
   };
 
-  const part = res?.parts.find((p) => p.mission?.threads.length);
-  const first = res?.parts[0];
-  const tx = part?.mission?.txHash;
+  const go = async () => {
+    setMsg("");
+    setBusy("Getting your agent ready…");
+    const draft: Draft = { task: what, category: guessCategory(what) ?? "DATA_PROCESSING", budget: Number(budget), parentId: null, ttlHours: 24, mode: "autonomous" };
+    const made = await api<Agent>("/api/market/agents", { body: { draft, via: "manual" } });
+    if (!made.ok) return (setBusy(""), setMsg(made.error));
+    const ok = await approveAgent(made.data, address);
+    if (!ok.ok) return (setBusy(""), setMsg(ok.error));
+    setBusy("Looking through sellers and bargaining…");
+    // Demo mode only: fills the market with [DEMO] sellers. Elsewhere it is refused and ignored.
+    await api("/api/market/demo/scenario", { body: { step: "market" } });
+    const r = await api<{ parts: unknown[] } | { needsFile: true; ask: string }>(`/api/market/agents/${made.data.id}/job`, {
+      body: { job: what, single: true, review: review === true, ...(file ? { file } : { noFile: true }), ...(seller ? { vendor: seller } : {}) },
+    });
+    setBusy("");
+    onRefresh();
+    if (!r.ok) return setMsg(r.error);
+    if ("needsFile" in r.data) return setMsg("Please add your file first.");
+    again();
+    onDone();
+  };
 
   return (
     <div className="space-y-6">
@@ -155,7 +142,7 @@ export function BuyerHome({ address, onRefresh }: { address: string; onRefresh: 
             <button type="button" className={choice} onClick={() => { setReview(true); setStep(4); }}>👀 Show me first<span className="block text-xs font-normal opacity-80">I look at the work before money goes.</span></button>
           </div>
         )}
-        {step === 4 && !res && (
+        {step === 4 && (
           <div className="pt-1">
             <button type="button" disabled={!!busy} onClick={() => void go()} className="w-full border-2 border-ink bg-verified px-5 py-3.5 text-base font-semibold text-paper shadow-[2px_2px_0_0_var(--ink)] disabled:opacity-60">
               {busy || `Yes, start. Spend up to ₹${budget}`}
@@ -165,31 +152,10 @@ export function BuyerHome({ address, onRefresh }: { address: string; onRefresh: 
         )}
         {msg && <p role="alert" className="text-sm text-blocked">{msg}</p>}
 
-        {first && (
-          <div role="status" className="space-y-1 border-2 border-verified bg-[#e3f4ec] p-4 text-sm text-ink">
-            <p className="text-base font-semibold">
-              {first.released
-                ? `✓ Done. ${first.vendor} was paid ₹${first.price}.`
-                : first.delivered
-                  ? `📥 The work is here. Read it in My orders, then release ₹${first.price}.`
-                  : first.waitingForVendor
-                    ? `⏳ ${first.vendor} has your work. Your ₹${first.price} is held safely.`
-                    : first.detail || "Please check My orders below."}
-            </p>
-            {first.orderId && (
-              <p>🔒 Saved in a record nobody can quietly change. {tx ? <a className="underline" href={`https://sepolia.basescan.org/tx/${tx}`} target="_blank" rel="noreferrer">It is on the blockchain (test network).</a> : "Not written to the blockchain yet."}</p>
-            )}
-            <div className="flex gap-4 pt-1">
-              {part && <button type="button" onClick={() => setWatching(true)} className="underline">▶ See how it was done</button>}
-              <button type="button" onClick={again} className="underline">New work</button>
-            </div>
-          </div>
-        )}
       </section>
 
       <SellerShop onPick={setSeller} picked={seller} />
 
-      {watching && part?.mission && createPortal(<Mission part={{ ...part, mission: part.mission }} fileName={res?.file?.name} kept={res?.budget.kept ?? 0} onClose={() => setWatching(false)} />, document.body)}
     </div>
   );
 }

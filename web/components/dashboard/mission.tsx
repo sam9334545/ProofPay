@@ -4,8 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import { CURRENCY, money } from "@/lib/agents";
 
 export type MissionData = {
-  market: { sellers: number; withinBudget: number; tooExpensive: number; budget: number };
-  threads: { vendorName: string; ask: number; price?: number; state: string; chosen: boolean; reason: string; rounds: { from: "buyer" | "vendor"; price: number }[] }[];
+  market: { sellers: number; withinBudget: number; tooExpensive: number; budget: number; unverified?: number };
+  nextBest?: { vendorName: string; score: number }[];
+  threads: { score?: { price: number; speed: number; record: number }; hours?: number; rating?: number; jobs?: number; vendorName: string; ask: number; price?: number; state: string; chosen: boolean; reason: string; rounds: { from: "buyer" | "vendor"; price: number }[] }[];
   why?: string;
   checks: { label: string; ok: boolean }[];
   record: { type: string; actor: string; hash: string; prevHash: string }[];
