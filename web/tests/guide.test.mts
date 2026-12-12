@@ -54,12 +54,18 @@ test("points at the signing button while the signing window is open", () => {
 test("celebrates when the proof is anchored and shared", () => {
   const s = scene([a(signed), revoked], [blocked, legit({ status: "RELEASED", shareToken: "t", anchors: [{}] })]);
   assert.equal(s.mood, "cheer");
+  assert.equal(s.showcase, true);
+  assert.ok((s.lines?.length ?? 0) >= 2);
 });
 
 test("without demo mode it guides the three basic steps instead", () => {
-  assert.deepEqual(scene([], [], { demoEnabled: false }).targets, ["new-agent"]);
+  const s1 = scene([], [], { demoEnabled: false });
+  assert.deepEqual(s1.targets, ["new-agent"]);
+  assert.ok((s1.lines?.length ?? 0) >= 2, "non-demo step 1 gives clear instructions");
   assert.deepEqual(scene([a(signed)], [], { demoEnabled: false }).targets, ["agent-job", "agent-shop"]);
   assert.deepEqual(scene([a(signed)], [legit()], { demoEnabled: false }).targets, ["order-release", "order-fund", "tab-orders"]);
+  const doneNonDemo = scene([a(signed)], [legit({ status: "RELEASED" })], { demoEnabled: false });
+  assert.equal(doneNonDemo.showcase, true);
 });
 
 const view = { w: 1440, h: 900 };

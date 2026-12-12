@@ -415,7 +415,17 @@ function Ask() {
  * The Guardian asks first, explains each step in the middle of the screen, then teleports to the button, lights
  * it up and points at it. It only points; the visitor does every click.
  */
-export function GuardianGuide({ scene, onContinue, autoAsk = false }: { scene: Scene; onContinue?: () => void; autoAsk?: boolean }) {
+export function GuardianGuide({
+  scene,
+  onContinue,
+  onShowcase,
+  autoAsk = false,
+}: {
+  scene: Scene;
+  onContinue?: () => void;
+  onShowcase?: () => void;
+  autoAsk?: boolean;
+}) {
   const t = useT();
   const mode = useMode(autoAsk);
 
@@ -432,10 +442,10 @@ export function GuardianGuide({ scene, onContinue, autoAsk = false }: { scene: S
     );
   }
 
-  return mode === "ask" ? <Ask /> : <Journey scene={scene} onContinue={onContinue} />;
+  return mode === "ask" ? <Ask /> : <Journey scene={scene} onContinue={onContinue} onShowcase={onShowcase} />;
 }
 
-function Journey({ scene, onContinue }: { scene: Scene; onContinue?: () => void }) {
+function Journey({ scene, onContinue, onShowcase }: { scene: Scene; onContinue?: () => void; onShowcase?: () => void }) {
   // One big introduction per step; the smaller moves inside a step jump straight to the button.
   const chapter = String(scene.step ?? (scene.explore ? scene.id : "hello"));
   const told = useSyncExternalStore(
@@ -446,12 +456,12 @@ function Journey({ scene, onContinue }: { scene: Scene; onContinue?: () => void 
   const done = useCallback(() => markTold(chapter), [chapter]);
 
   if (!told && !scene.explore) return <Intro key={chapter} scene={scene} onDone={done} />;
-  return <Pointing scene={scene} onContinue={onContinue} />;
+  return <Pointing scene={scene} onContinue={onContinue} onShowcase={onShowcase} />;
 }
 
-function Pointing({ scene, onContinue }: { scene: Scene; onContinue?: () => void }) {
+function Pointing({ scene, onContinue, onShowcase }: { scene: Scene; onContinue?: () => void; onShowcase?: () => void }) {
   const t = useT();
-  const place = usePlace(scene.targets, scene.id, scene.lines ? 300 : BUBBLE.h, !!scene.stay);
+  const place = usePlace(scene.targets, scene.id, scene.lines || scene.showcase ? 330 : BUBBLE.h, !!scene.stay);
   const [pressed, setPressed] = useState<string | null>(null);
 
   // Once the button is pressed, get out of the way while the app works.
@@ -518,6 +528,11 @@ function Pointing({ scene, onContinue }: { scene: Scene; onContinue?: () => void
           {scene.skippable === "voice" && (
             <button type="button" onClick={finishVoice} className="mt-3 border-2 border-ink bg-verified px-4 py-2 text-sm font-semibold text-paper">
               {t("Done, next step")} →
+            </button>
+          )}
+          {scene.showcase && onShowcase && (
+            <button type="button" onClick={onShowcase} className="mt-3 border-2 border-ink bg-ink px-4 py-2 text-sm font-semibold text-paper hover:bg-authority">
+              {t("Open Feature Showcase")} →
             </button>
           )}
         </div>

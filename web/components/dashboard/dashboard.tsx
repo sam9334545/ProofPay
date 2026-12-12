@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityFeed } from "@/components/activity-feed";
 import { AgentTree } from "@/components/dashboard/agent-tree";
 import { DatasetsPanel } from "@/components/dashboard/datasets-panel";
+import { FeatureShowcase } from "@/components/dashboard/feature-showcase";
 import { GuidedDemo } from "@/components/dashboard/guided-demo";
 import { GuardianGuide, finishShop, useExplored, useShopDone, useVoiceDone } from "@/components/guardian-guide";
 import { dashboardScene, demoProgress } from "@/lib/guide";
@@ -68,6 +69,7 @@ export function Dashboard() {
   const [killModal, setKillModal] = useState(false);
   const [killReason, setKillReason] = useState("");
   const [demoOpen, setDemoOpen] = useState(false);
+  const [showcaseOpen, setShowcaseOpen] = useState(false);
   const [contracts, setContracts] = useState<ContractInfo | null>(null);
   const statuses = useRef<Map<string, string> | null>(null);
   const [demoEnabled, setDemoEnabled] = useState<boolean | null>(null);
@@ -342,6 +344,9 @@ export function Dashboard() {
               <p className="mt-2 inline-block border border-line-strong px-2 py-1 font-mono text-[0.68rem] text-ink-soft"><strong className="text-ink">SIMULATED:</strong> money and escrow are DemoINR, nothing real moves. <strong className="text-ink">REAL:</strong> wallet signatures, the Guardian rules, the hash-chained record and on-chain anchors.</p>
             </div>
             <div className="flex flex-wrap gap-2">
+              <button type="button" data-guide="feature-showcase" onClick={() => setShowcaseOpen((v) => !v)} className={`border-2 border-ink px-3.5 py-2.5 text-sm font-medium ${showcaseOpen ? "bg-verified text-paper" : "bg-paper-raised text-ink hover:bg-paper"}`}>
+                {showcaseOpen ? "Hide showcase" : "Feature showcase"}
+              </button>
               <button type="button" data-guide="demo-toggle" onClick={() => setDemoOpen((v) => !v)} className="border-2 border-ink bg-paper-raised px-3.5 py-2.5 text-sm font-medium text-ink hover:bg-paper">
                 {demoOpen ? "Hide 4-min demo" : "4-min guided demo"}
               </button>
@@ -365,6 +370,18 @@ export function Dashboard() {
               <strong>EMERGENCY KILL SWITCH ACTIVE:</strong> All active agents were revoked and new purchases are blocked.
               {killState.reason ? ` Reason: ${killState.reason}` : ""}
             </div>
+          )}
+
+          {showcaseOpen && (
+            <FeatureShowcase
+              onJump={(targetTab, targetView, note) => {
+                setTab(targetTab);
+                if (targetView) setView(targetView);
+                setShowcaseOpen(false);
+                if (note) setToast(note);
+              }}
+              onClose={() => setShowcaseOpen(false)}
+            />
           )}
 
           {demoOpen && (
@@ -534,7 +551,15 @@ export function Dashboard() {
         </section>
       </main>
       {demoEnabled !== null && now > 0 && (
-        <GuardianGuide scene={dashboardScene(demoProgress(agents, orders, services), { demoEnabled, demoOpen, signing: !!signing, voiceDone, shopDone, explored }, agents, orders)} onContinue={finishExplore} autoAsk />
+        <GuardianGuide
+          scene={dashboardScene(demoProgress(agents, orders, services), { demoEnabled, demoOpen, signing: !!signing, voiceDone, shopDone, explored }, agents, orders)}
+          onContinue={finishExplore}
+          onShowcase={() => {
+            setShowcaseOpen(true);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+          autoAsk
+        />
       )}
     </>
   );

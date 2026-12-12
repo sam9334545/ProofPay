@@ -21,6 +21,8 @@ export type Scene = {
   skippable?: "voice";
   /** A pause: the visitor looks around by themselves and presses Continue when ready. Nothing is pointed at. */
   explore?: boolean;
+  /** Offers a one-click jump into the interactive Feature Showcase across all tabs. */
+  showcase?: boolean;
 };
 
 /** "Look around first" scenes. Nothing is dimmed or blocked; the Guardian waits in the corner. */
@@ -72,11 +74,25 @@ export function dashboardScene(p: ReturnType<typeof demoProgress>, ui: Ui, agent
   // With the demo there is one more step: watching the agent shop by itself comes right after the voice step.
   const sh = ui.demoEnabled ? 1 : 0;
   const total = ui.demoEnabled ? 9 : 4;
-  const say = (n: number, targets: string[], text: string, mood: Mood = "point"): Scene => ({ id: `${n + 1 + sh}:${targets[0]}`, targets, text, mood, step: n + 1 + sh, total });
+  const say = (n: number, targets: string[], text: string, mood: Mood = "point", extra?: { lines?: string[]; showcase?: boolean }): Scene => ({
+    id: `${n + 1 + sh}:${targets[0]}`,
+    targets,
+    text,
+    mood,
+    step: n + 1 + sh,
+    total,
+    ...(extra?.lines ? { lines: extra.lines } : {}),
+    ...(extra?.showcase ? { showcase: true } : {}),
+  });
   const shopping = (): Scene => ({
     id: "2:agent-job",
     targets: ["agent-job", "agent-shop"],
-    text: "Now hand your agent a job. Type what you need and what to spend, add your file if it asks, then press Assign. It hires its own helpers and does the rest.",
+    text: "Now hand your agent a job. Type what you need and what to spend, attach any file/link/brief, then press Assign.",
+    lines: [
+      "Type a job + amount (e.g. 'clean my data for 1000 rupees').",
+      "Or click 'Run autonomously' / 'API / MCP' on the agent card.",
+      "The Guardian checks every purchase before escrow locks.",
+    ],
     mood: "cheer",
     step: 2,
     total,
@@ -105,11 +121,32 @@ export function dashboardScene(p: ReturnType<typeof demoProgress>, ui: Ui, agent
   }
 
   if (!ui.demoEnabled) {
-    if (!agents.some((a) => a.capsule)) return say(1, ["new-agent"], "Start here: create an agent, give it a budget, then sign its limits.", "wave");
+    if (!agents.some((a) => a.capsule)) {
+      return say(1, ["new-agent"], "Start here: create an agent, set its budget and limits, then sign with your wallet.", "wave", {
+        lines: [
+          "Click '+ New agent' (or talk to the Guardian mic on the left).",
+          "Pick category, DemoINR budget, per-tx cap, and owner-review rule.",
+          "Sign the EIP-712 Mission Capsule limits with your wallet (free).",
+        ],
+      });
+    }
     if (orders.length === 0) return shopping();
-    if (!orders.some((o) => o.status === "RELEASED"))
-      return say(3, ["order-release", "order-fund", "tab-orders"], "Follow your order here: lock the money, check the delivery, then release it.");
-    return say(3, ["tab-activity"], "Done! Every check and payment is recorded here.", "cheer");
+    if (!orders.some((o) => o.status === "RELEASED")) {
+      return say(3, ["order-release", "order-fund", "tab-orders"], "Follow your order here: lock escrow, message the seller, check delivery, and release.", "point", {
+        lines: [
+          "If PROPOSED, click 'Lock DemoINR and send' to fund escrow.",
+          "Use the private SHA-256 order thread to coordinate with the vendor.",
+          "Check deliverables on SUBMITTED, then Release or Open Dispute Court.",
+        ],
+      });
+    }
+    return say(3, ["tab-activity"], "Done! Inspect the Black Box record, GST invoice, and explore every module.", "cheer", {
+      lines: [
+        "Download GST invoices or create a zero-login Public Verify receipt link.",
+        "Explore Reputation, Datasets, Time Machine, Immune (SIM) & MCP keys.",
+      ],
+      showcase: true,
+    });
   }
 
   const live = agents.some((a) => a.capsule && a.status === "active");
@@ -127,7 +164,14 @@ export function dashboardScene(p: ReturnType<typeof demoProgress>, ui: Ui, agent
       ? say(2, ["demo-sign-b"], "Sign the helper's smaller budget too.")
       : say(2, ["demo-create-helper"], "Agent A can hand part of its budget to a helper. Create it.");
   }
-  if (!done[2]) return say(3, ["demo-block"], "Now try something bad: make the helper buy streaming. Watch what I do.");
+  if (!done[2]) {
+    return say(3, ["demo-block"], "Now try something bad: make the helper buy streaming. Watch what I do.", "point", {
+      lines: [
+        "Click 'Simulate bad purchase (StreamFlix)' — wrong category for this agent.",
+        "Open the BLOCKED order and click 'Verify real EVM revert' to see Solidity reject it too.",
+      ],
+    });
+  }
   if (!done[3]) return say(4, ["demo-revoke"], "Blocked! Streaming is not allowed for this agent. Now revoke the helper.", "stern");
   if (!done[4]) {
     return legitOrder
@@ -141,7 +185,13 @@ export function dashboardScene(p: ReturnType<typeof demoProgress>, ui: Ui, agent
   }
   if (!legitOrder?.shareToken) return say(7, ["demo-anchor"], "Last step: seal the record and make a public proof link.");
   return done[6]
-    ? say(7, ["demo-verify"], "That's the whole flow! Open the public proof page and check it yourself.", "cheer")
+    ? say(7, ["demo-verify"], "That's the whole flow! Open the public proof page or explore every module below.", "cheer", {
+        lines: [
+          "Open the zero-login verify link & test 'Try raising the budget x10'.",
+          "Try Map view, API/MCP keys, Negotiation Court, Datasets & Time Machine!",
+        ],
+        showcase: true,
+      })
     : say(7, ["demo-verify"], "Open the public proof page and check the record yourself.");
 }
 
