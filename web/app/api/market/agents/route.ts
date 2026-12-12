@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { normalizeCategory, type Draft } from "@/lib/agents";
+import { AgentKeySecretError } from "@/lib/key-vault";
 import { authed, bad, needAccount, readJson, reply, run } from "@/lib/market-api";
 import { addAgent, importAgents, listAgents, resetAgents, revokeAgent, suspendOrResumeAgent } from "@/lib/market-ops";
 
@@ -27,12 +28,19 @@ export async function POST(req: NextRequest) {
     ...(d.mode === "ask_owner" || d.mode === "autonomous" ? { mode: d.mode } : {}),
   };
   const via = body?.via === "voice" ? "voice" : "manual";
-  const out = await run(true, (db, now) => {
-    const acc = needAccount(db, s);
-    if (acc instanceof NextResponse) return acc;
-    return addAgent(db, s.address, draft, via, now);
-  });
-  return out instanceof NextResponse ? out : reply(out);
+  try {
+    const out = await run(true, (db, now) => {
+      const acc = needAccount(db, s);
+      if (acc instanceof NextResponse) return acc;
+      return addAgent(db, s.address, draft, via, now);
+    });
+    return out instanceof NextResponse ? out : reply(out);
+  } catch (err) {
+    if (err instanceof AgentKeySecretError) {
+      return bad("Server configuration error: AGENT_KEY_SECRET is missing or too short on this deployment.", 503);
+    }
+    throw err;
+  }
 }
 
 export async function PATCH(req: NextRequest) {
