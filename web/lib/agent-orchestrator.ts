@@ -71,8 +71,30 @@ export function shareOut(budget: number, count: number, reserve = 0): number {
   return Math.floor((budget * (1 - reserve)) / count);
 }
 
-/** A sample delivery for the labelled [DEMO] vendors only: it is clearly synthetic. */
+/** A sample delivery for labelled [DEMO] vendors only (real uploaded CSV is deduplicated; non-data jobs get concise DEMO text). */
 const DEMO_DELIVERY = { name: "demo_result.csv", text: "id,name,email\n1,Sample User 1,user1@example.com\n2,Sample User 2,user2@example.com\n" };
+
+function buildDemoDeliverable(o: Order): { name: string; text: string } {
+  if (o.category === "DATA_PROCESSING") {
+    const raw = o.input?.text?.trim();
+    if (raw && raw.includes("\n")) {
+      const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const seen = new Set<string>();
+      const cleaned = lines.filter((line, idx) => idx === 0 || (!seen.has(line.toLowerCase()) && !!seen.add(line.toLowerCase())));
+      if (cleaned.length >= 2) {
+        const base = (o.input?.name || "dataset.csv").replace(/[^\w.-]/g, "_");
+        return { name: `cleaned_${base}`, text: `${cleaned.join("\n")}\n` };
+      }
+    }
+    return DEMO_DELIVERY;
+  }
+  const refLine = o.input?.links?.length ? `Reference links reviewed: ${o.input.links.join(", ")}\n` : "";
+  const briefLine = o.input?.brief ? `Brief applied: ${o.input.brief}\n` : "";
+  return {
+    name: `${o.category.toLowerCase()}_demo_delivery.txt`,
+    text: `[DEMO DELIVERABLE · ${o.vendorName}]\nTask: ${o.task}\n${briefLine}${refLine}Status: Completed synthetic demo output for verification.\n`,
+  };
+}
 
 async function demoDeliver(owner: string, orderId: string): Promise<boolean> {
   if (process.env.DEMO_MODE !== "1") return false;
@@ -88,7 +110,7 @@ async function demoDeliver(owner: string, orderId: string): Promise<boolean> {
       const a = actOnOrder(db, vendor, o.id, "accept", {}, now);
       if (!a.ok) return false;
     }
-    return actOnOrder(db, vendor, o.id, "submit", DEMO_DELIVERY, now + 1).ok;
+    return actOnOrder(db, vendor, o.id, "submit", buildDemoDeliverable(o), now + 1).ok;
   });
 }
 

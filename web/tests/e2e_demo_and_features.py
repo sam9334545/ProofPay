@@ -18,7 +18,10 @@ s, d = own.req("POST", "/api/market/demo/scenario", {
     "cleanSignature": e2e_lib._node("message", CLEANCO_KEY, "ProofPay DEMO vendor setup"),
     "streamSignature": e2e_lib._node("message", STREAMFLIX_KEY, "ProofPay DEMO vendor setup"),
 })
-ok(s == 200 and d["agentA"]["name"] == "Agent A (Acme)" and d["cleanService"]["demo"] is True, "demo setup created Agent A + [DEMO] vendors")
+ok(s == 200 and d["agentA"]["name"] == "Agent A (Acme)" and d["cleanService"]["demo"] is True and d.get("extraServicesCount") == 4, "demo setup created Agent A + [DEMO] vendors + 4 extra multi-category DEMO listings")
+s_sv, d_sv = own.req("GET", "/api/market/services")
+ok(s_sv == 200 and any("[DEMO] BytePolish" in sv.get("vendorName", "") for sv in d_sv["services"]), "competing [DEMO] BytePolish Labs listing available for discovery")
+ok(len(own.req("GET", "/api/market/orders")[1]["orders"]) == 0, "demo setup creates zero fake orders or fake history")
 A = d["agentA"]["id"]
 CLEAN_SV = d["cleanService"]["id"]
 STREAM_SV = d["streamService"]["id"]
