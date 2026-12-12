@@ -60,10 +60,13 @@ export function splitJob(job: string): string[] {
   return unique.length ? unique.slice(0, MAX_HELPERS) : [cleanText(job, 120)];
 }
 
-/** Each helper gets an equal share of what the parent still has free, after a small reserve. Never more than that. */
-export function shareOut(free: number, count: number): number {
-  if (count < 1 || free <= 0) return 0;
-  return Math.floor((free * (1 - RESERVE)) / count);
+/**
+ * Each helper gets an equal share of the job's budget. When the owner named an amount, all of it goes to the job
+ * (the rest of the agent's money stays untouched anyway). When no amount was named the agent keeps a tenth back.
+ */
+export function shareOut(budget: number, count: number, reserve = 0): number {
+  if (count < 1 || budget <= 0) return 0;
+  return Math.floor((budget * (1 - reserve)) / count);
 }
 
 /** A sample delivery for the labelled [DEMO] vendors only: it is clearly synthetic. */
@@ -170,7 +173,7 @@ export async function executeWholeJob(agentId: string, owner: string, jobText: s
   // With a stated amount the agent always hires: each helper gets only what its part needs, and the rest stays safe.
   const canHire = (tasks.length > 1 || stated.amount !== null) && !!agent.capsule && agent.status === "active";
   const parts: PartResult[] = [];
-  const share = canHire ? shareOut(jobBudget, tasks.length) : 0;
+  const share = canHire ? shareOut(jobBudget, tasks.length, stated.amount === null ? RESERVE : 0) : 0;
   const why = (n: number) =>
     n > 1
       ? `This part is separate work, so it got its own helper with only ${money(share)} ${CURRENCY}. If this helper goes wrong, the loss is capped there.`

@@ -29,7 +29,8 @@ test("the job text gives the amount to spend and the separate parts", () => {
   assert.deepEqual(splitJob("clean the customer data and remove duplicates, then check the emails"), ["clean the customer data", "remove duplicates", "check the emails"]);
   assert.equal(splitJob("clean data").length, 1);
   assert.ok(splitJob("a b c d e f; g h i j; k l m n; o p q r").length <= 3, "never more than three helpers");
-  assert.equal(shareOut(1000, 2), 450, "a tenth is kept back, the rest is shared equally");
+  assert.equal(shareOut(1000, 2), 500, "a named amount is shared equally in full");
+  assert.equal(shareOut(1000, 2, 0.1), 450, "with no amount named a tenth is kept back");
   assert.equal(shareOut(0, 2), 0);
 });
 

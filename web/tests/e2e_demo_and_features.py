@@ -146,7 +146,7 @@ ok(s == 404, "naming a vendor that does not exist is refused, not guessed")
 s, d = own.req("POST", f"/api/market/agents/{JOB_AGENT}/job", {"job": JOB, "file": FILE, "vendor": "Vendor X"})
 ok(s == 200 and d["delegated"] is True and len(d["parts"]) == 1, "the agent hired a helper by itself for the job")
 part = d["parts"][0]
-ok(part["helper"]["budget"] == 900 and d["budget"]["kept"] == 4100 and d["budget"]["jobBudget"] == 1000, "it gave the helper 900 of the 1000 and kept 4100 untouched")
+ok(part["helper"]["budget"] == 1000 and d["budget"]["kept"] == 4000 and d["budget"]["jobBudget"] == 1000, "it gave the helper the 1000 named for the job and kept 4000 untouched")
 ok(bool(part.get("why")) and part["outcome"] == "FUNDED_ON_CHAIN_READY" and part["vendor"] == "Vendor X", "it sent the job to the vendor we named and funded the escrow")
 ok(part["waitingForVendor"] is True and part["delivered"] is False, "a real vendor is never faked: the agent waits for their delivery")
 JOB_ORDER = part["orderId"]
@@ -166,7 +166,7 @@ s, d2 = own.req("GET", "/api/market/agents")
 helpers = [a for a in d2["agents"] if a.get("parentId") == JOB_AGENT]
 ok(len(helpers) == 1 and helpers[0]["capsule"]["delegatedBy"], "the helper shows in the agent tree with a delegated, parent-signed capsule")
 s, d3 = own.req("POST", f"/api/market/agents/{JOB_AGENT}/job", {"job": "clean data for 99999 rupees and check emails", "noFile": True})
-ok(s == 200 and d3["budget"]["jobBudget"] <= 4100, "an amount bigger than the agent has is capped to what it has free")
+ok(s == 200 and d3["budget"]["jobBudget"] <= 4000, "an amount bigger than the agent has is capped to what it has free")
 
 # Same, aimed at the demo listing: the demo vendor receives the file, delivers, the checks pass and the agent pays by itself.
 s, d = own.req("POST", "/api/market/agents", {"draft": {"task": "Quick CSV tidy-up", "category": "DATA_PROCESSING", "budget": 3000, "parentId": None, "ttlHours": 24}, "via": "manual"})

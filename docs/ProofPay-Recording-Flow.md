@@ -35,7 +35,7 @@ This follows the **Guardian guide** (the robot helper inside the app), in the sa
 - **The agent asks for your file.** Click **Upload a file** and pick a small CSV or TXT (up to 100 KB). Or click "Continue without a file".
 - **Send to vendor (optional):** type your friend's vendor name, so the job always goes to that vendor. Leave it empty to let the agent choose.
 - **Click:** **Assign to Agent**. It shows "Assigned. The agent is working on it", then a short log: got the job, attached the file, chose a vendor, money locked in escrow, waiting for the vendor.
-- **Click** "How it was done: money and helpers" to show the budget split: the agent used 1000 of its 5000, gave a helper 900, and kept 4000 safe.
+- **Click** "How it was done: money and helpers" to show the budget split: the agent used 1000 of its 5000, gave a helper the full 1000 you named, and kept the rest of its budget safe.
 - **Say:** "I only said what I need and how much to spend. The agent hired a helper by itself, gave it a small budget, picked the vendor and locked the money. The rest of my budget is untouched."
 - **Why use it:** the owner does not manage helpers or search vendors. If a helper goes wrong, it can only lose its small share, never the whole budget.
 
