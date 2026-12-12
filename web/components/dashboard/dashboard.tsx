@@ -337,8 +337,8 @@ export function Dashboard() {
         </div>
       )}
 
-      <main className="mx-auto grid w-full max-w-[1640px] gap-8 px-6 pb-20 sm:px-10 lg:grid-cols-[minmax(0,430px)_minmax(0,1fr)]">
-        <div data-lenis-prevent className="lg:sticky lg:top-4 lg:self-start lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-2 lg:pb-2">
+      <main className="mx-auto flex w-full max-w-[1640px] flex-col gap-8 px-6 pb-20 sm:px-10">
+        <div className="pr-1">
           <VoiceAgent agents={agents} onCreate={create} />
         </div>
 
