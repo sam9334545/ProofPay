@@ -61,7 +61,7 @@ export function LiveBargain({ neg, live, onDone, side = "buyer" }: { neg: Negoti
         )}
       </div>
       <p className="mt-0.5 text-xs text-ink-soft">
-        {side === "seller" ? "Your agent bargains by your rules and the AI's judgment, half each. It never goes below your lowest price." : "Three sellers were picked by a top-3 heap: price, speed and track record, with one place kept for a real seller. Sellers never see your budget."}
+        {side === "seller" ? "Your agent bargains by your rules and the AI's judgment, half each. It never goes below your lowest price." : "Three sellers were picked by a top-3 heap: price, speed and track record. Sellers never see your budget."}
       </p>
 
       <ol className={`mt-3 grid gap-3 ${neg.threads.length > 1 ? "lg:grid-cols-3" : "max-w-xl"}`} aria-live="polite">
@@ -73,7 +73,6 @@ export function LiveBargain({ neg, live, onDone, side = "buyer" }: { neg: Negoti
             <li key={t.serviceId} className={`flex flex-col border-2 bg-paper p-2.5 ${won ? "border-verified shadow-[4px_4px_0_0_var(--verified)]" : "border-ink"}`}>
               <p className="text-sm font-semibold text-ink">
                 {side === "seller" ? "Buyer's agent" : shop(t.vendorName)}
-                {side === "buyer" && t.live && <span className="ml-1.5 border border-verified px-1 text-[0.6rem] text-verified uppercase">Real seller</span>}
               </p>
               <p className="text-[0.7rem] text-ink-soft">Asking ₹{money(t.ask)}</p>
               {t.pitch && <p className="mt-1.5 border-l-2 border-verified pl-2 text-[0.72rem] text-ink">{side === "seller" ? "Your agent" : "Seller's agent"}: {t.pitch}{t.judged && <span className="mt-0.5 block text-[0.62rem] text-ink-soft">Decided half by the seller&apos;s rules, half by AI</span>}</p>}

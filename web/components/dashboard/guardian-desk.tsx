@@ -254,7 +254,7 @@ export function GuardianDesk({ procure }: { procure: ReturnType<typeof useProcur
             {shop(chosen.vendorName)}: {want.quantity} laptops for ₹{money(chosen.price ?? chosen.ask)}
           </p>
           <p className="mt-1 text-sm text-ink">
-            You save ₹{money(Math.max(0, chosen.ask - (chosen.price ?? chosen.ask)))} against the asking price. Your money is only held until the laptops arrive. Demo money only.
+            You save ₹{money(Math.max(0, chosen.ask - (chosen.price ?? chosen.ask)))} against the asking price. Your money is only held until the laptops arrive.
           </p>
           {mode === "auto" && phase === "planned" && !error && <p className="mt-2 text-sm font-semibold text-ink">Autonomous mode: placing this order in a few seconds. Press Cancel above to stop it.</p>}
           <button type="button" data-guide="place-order" disabled={phase === "placing"} onClick={() => void procure.place()} className="breathe mt-3 w-full border-2 border-ink bg-ink px-4 py-3 text-base font-semibold text-paper disabled:opacity-60">

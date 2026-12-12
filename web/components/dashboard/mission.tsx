@@ -252,7 +252,7 @@ export function Mission({ part, fileName, kept, onClose }: { part: MissionPart &
               <span className="font-mono text-ink">{v}</span>
             </p>
           ))}
-          <p className="mt-2 text-[0.7rem] text-ink-soft">A replay of what your agent just did. Test money; [DEMO] sellers are not real businesses.</p>
+          <p className="mt-2 text-[0.7rem] text-ink-soft">A replay of what your agent just did.</p>
         </aside>
       </div>
     </div>

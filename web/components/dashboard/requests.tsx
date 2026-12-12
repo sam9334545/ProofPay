@@ -94,7 +94,7 @@ function Request({ record, order, fresh }: { record: JobRecord; order?: Order; f
                   {m.threads.map((t) => (
                     <li key={t.vendorName} className="border border-line-strong bg-paper p-2">
                       <p className="text-xs font-semibold text-ink">{shop(t.vendorName)}</p>
-                      <p className="mb-1 text-[0.7rem]">{t.rating ? `★ ${t.rating} (sample) · ` : ""}₹{money(t.ask)} · {t.hours}h</p>
+                      <p className="mb-1 text-[0.7rem]">{t.rating ? `★ ${t.rating} · ` : ""}₹{money(t.ask)} · {t.hours}h</p>
                       {t.score && (
                         <>
                           <Bar label="Price" got={t.score.price} max={50} />

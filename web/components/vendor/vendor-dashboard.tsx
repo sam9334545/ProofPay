@@ -144,7 +144,6 @@ export function VendorDashboard() {
           <span className="border border-verified px-2.5 py-1 text-verified">{t("VENDOR")}</span>
           <LangToggle />
           <RoleSwitch role="vendor" />
-          <span className="border border-line px-2.5 py-1">{t("TESTNET · DemoINR has no value")}</span>
           <span className="border border-line px-2.5 py-1 text-ink">{short(address)}</span>
           <ProfileMenu role="vendor" />
         </div>

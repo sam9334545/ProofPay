@@ -395,7 +395,7 @@ export function WelcomeWizard() {
               {role === "vendor" ? "Tell us about your business" : "Tell us who you are"}
             </h1>
             <p className="mt-3 font-mono text-[0.72rem] text-ink-soft">
-              Wallet {short(address)} {demo ? "· SIMULATED demo wallet" : "connected"}
+              Wallet {short(address)} {demo ? "· demo wallet" : "connected"}
             </p>
 
             <label className="mt-6 block text-sm font-medium text-ink">
@@ -476,7 +476,7 @@ export function WelcomeWizard() {
                 <dt className="text-ink-soft">Wallet</dt>
                 <dd className="font-mono text-ink">
                   {short(address)}
-                  {demo && <span className="ml-2 text-ink-soft">SIMULATED</span>}
+                  
                 </dd>
               </div>
               {gst.trim() && (

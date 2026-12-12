@@ -100,7 +100,7 @@ const HI: Record<string, string> = {
   "Back": "वापस",
   "What is good": "क्या अच्छा है",
   "An agent can never spend past the limits you signed. Fixed rules decide, not the AI.": "एजेंट आपकी साइन की हुई सीमा से ज़्यादा कभी खर्च नहीं कर सकता। फ़ैसला तय नियम करते हैं, AI नहीं।",
-  "Money stays locked in simulated escrow until you check the work and release it.": "जब तक आप काम जाँचकर जारी न करें, पैसे नकली (simulated) एस्क्रो में बंद रहते हैं।",
+  "Money stays locked in escrow until you check the work and release it.": "जब तक आप काम जाँचकर जारी न करें, पैसे नकली (simulated) एस्क्रो में बंद रहते हैं।",
   "Every step goes into a tamper-evident record that anyone can verify.": "हर कदम ऐसे रिकॉर्ड में जाता है जिसमें छेड़छाड़ पकड़ी जाती है और कोई भी जाँच सकता है।",
   "You can just talk to it, use it in Hindi, and get GST invoices.": "आप इससे बात कर सकते हैं, हिंदी में चला सकते हैं और GST इनवॉइस पा सकते हैं।",
   "Show me around": "मुझे घुमाओ",

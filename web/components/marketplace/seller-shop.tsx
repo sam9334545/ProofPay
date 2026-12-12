@@ -79,7 +79,7 @@ export function SellerShop({ onPick, picked }: { onPick?: (vendorName: string) =
               </div>
               <p className="mt-2 text-sm text-ink">{s.title.replace(" [DEMO]", "")}</p>
               <p className="mt-1 text-xs text-ink-soft">
-                {s.sample ? `★ ${s.sample.rating.toFixed(1)} · ${s.sample.jobs} jobs (sample)` : badge.paid ? `${badge.paid} paid jobs` : "New seller"} · in {s.turnaroundHours} hours
+                {s.sample ? `★ ${s.sample.rating.toFixed(1)} · ${s.sample.jobs} jobs` : badge.paid ? `${badge.paid} paid jobs` : "New seller"} · in {s.turnaroundHours} hours
               </p>
               <div className="mt-3 flex items-center justify-between gap-2">
                 <p className="text-lg font-semibold text-ink">₹{money(s.price)}{s.negotiable && <span className="ml-1 text-[0.65rem] font-normal text-verified">bargains</span>}</p>

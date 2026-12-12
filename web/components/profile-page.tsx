@@ -125,7 +125,6 @@ export function ProfilePage() {
           ← Back to {role === "vendor" ? "vendor desk" : "dashboard"}
         </Link>
         <div className="flex items-center gap-3">
-          <span className="border border-line px-2.5 py-1 font-mono text-[0.7rem] text-ink-soft">TESTNET · DemoINR has no value</span>
           <ProfileMenu role={role} />
         </div>
       </header>

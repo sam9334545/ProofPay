@@ -20,6 +20,7 @@ import { SignCapsule } from "@/components/dashboard/sign-capsule";
 import { Marketplace } from "@/components/dashboard/marketplace";
 import { LineageMap } from "@/components/dashboard/lineage-map";
 import { ChainProof } from "@/components/dashboard/chain-proof";
+import { Highlights } from "@/components/dashboard/highlights";
 import { OrderNotice } from "@/components/order-notice";
 import { OrdersPanel } from "@/components/dashboard/orders-panel";
 import { SpendReview } from "@/components/dashboard/spend-review";
@@ -268,7 +269,7 @@ export function Dashboard() {
     { id: "reputation", label: "Reputation", n: 0 },
     { id: "activity", label: "Activity", n: 0 },
     { id: "timemachine", label: "Time Machine", n: 0 },
-    { id: "immune", label: "Immune (SIM)", n: 0 },
+    { id: "immune", label: "Immune", n: 0 },
     { id: "datasets", label: "Datasets", n: 0 },
     { id: "proof", label: "Proof record", n: 0 },
     { id: "how", label: "How it works", n: 0 },
@@ -376,6 +377,8 @@ export function Dashboard() {
           <GuardianDesk procure={procure} />
         </div>
 
+        {tab === "agents" && procure.phase === "idle" && <Highlights agents={agents} orders={orders} onKill={() => setKillModal(true)} onTab={setTab} />}
+
         {tab === "agents" && (
           <button type="button" aria-expanded={details} onClick={() => setDetails((v) => !v)} className="self-center border-2 border-line-strong bg-paper-raised px-4 py-2 text-sm font-medium text-ink hover:border-ink">
             {details ? "Hide details ▴" : "Show my agents and totals ▾"}
@@ -387,7 +390,6 @@ export function Dashboard() {
             <div>
               <h1 className="font-display text-3xl leading-tight font-semibold tracking-[-0.04em] text-ink">{account.org}</h1>
               <p className="mt-1 text-sm text-ink-soft">Create agents, give each a budget, and let them buy from vendors. You approve every payment.</p>
-              <p className="mt-2 inline-block border border-line-strong px-2 py-1 font-mono text-[0.68rem] text-ink-soft"><strong className="text-ink">SIMULATED:</strong> money and escrow are DemoINR, nothing real moves. <strong className="text-ink">REAL:</strong> wallet signatures, the Guardian rules, the hash-chained record and on-chain anchors.</p>
             </div>
             <div className="flex flex-wrap gap-2">
               <button type="button" data-guide="demo-toggle" onClick={() => setDemoOpen((v) => !v)} className="border-2 border-ink bg-paper-raised px-3.5 py-2.5 text-sm font-medium text-ink hover:bg-paper">
@@ -547,7 +549,7 @@ export function Dashboard() {
               )}
               {agents.length > 0 && (
                 <p className="text-xs text-ink-soft">
-                  Agents and orders are saved on the server for this demo. DemoINR has no value. Signatures are real; writing a record to the public test chain is optional.{" "}
+                  Demo project: sellers, ratings and money shown here are for demonstration.{" "}
                   <button type="button" onClick={() => void reset()} className="underline">Reset my agents</button>
                 </p>
               )}
