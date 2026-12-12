@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { withAgentKey } from "@/lib/agent-api";
+import { withAgentKey } from "@/lib/agent-key-api";
 import { remaining } from "@/lib/agents";
 import { categoryLabel } from "@/lib/agents";
 

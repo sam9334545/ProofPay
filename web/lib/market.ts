@@ -41,6 +41,8 @@ export type Service = {
   negotiable?: boolean;
   turnaroundHours: number;
   active: boolean;
+  /** True when this service is backed by an automated seller agent (via /api/agent/seller/*). */
+  agentBacked?: boolean;
   /** Seeded demo vendors answer on their own so an owner can test alone. */
   demo?: boolean;
   createdAt: number;

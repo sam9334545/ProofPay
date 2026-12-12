@@ -15,6 +15,7 @@ function Form({ initial, defaultCategory, onSaved, onClose }: { initial?: Servic
   const [category, setCategory] = useState<Category>(initial?.category ?? defaultCategory);
   const [price, setPrice] = useState(initial ? String(initial.price) : "");
   const [turnaroundHours, setTurnaround] = useState(initial?.turnaroundHours ?? 24);
+  const [agentBacked, setAgentBacked] = useState(initial?.agentBacked === true);
   const [floor, setFloor] = useState(initial?.floorPrice !== undefined ? String(initial.floorPrice) : "");
   const [auto, setAuto] = useState(initial?.autoNegotiate !== false);
   const [questions, setQuestions] = useState((initial?.questions ?? []).join("\n"));
@@ -38,7 +39,7 @@ function Form({ initial, defaultCategory, onSaved, onClose }: { initial?: Servic
     e.preventDefault();
     setBusy(true);
     setError("");
-    const r = await api<Service>("/api/market/services", { body: { id: initial?.id, title, description, category, price: Number(price), turnaroundHours, active: initial?.active ?? true, floorPrice: floor === "" ? null : Number(floor), autoNegotiate: auto, questions: questions.split("\n").map((q) => q.trim()).filter(Boolean).slice(0, 2) } });
+    const r = await api<Service>("/api/market/services", { body: { id: initial?.id, title, description, category, price: Number(price), turnaroundHours, active: initial?.active ?? true, agentBacked, floorPrice: floor === "" ? null : Number(floor), autoNegotiate: auto, questions: questions.split("\n").map((q) => q.trim()).filter(Boolean).slice(0, 2) } });
     setBusy(false);
     if (r.ok) {
       onSaved(r.data);
@@ -98,6 +99,10 @@ function Form({ initial, defaultCategory, onSaved, onClose }: { initial?: Servic
             ))}
           </select>
         </label>
+        <label className="flex items-start gap-2 text-sm text-ink sm:col-span-3">
+          <input type="checkbox" checked={agentBacked} onChange={(e) => setAgentBacked(e.target.checked)} className="mt-1" />
+          <span>Mark this listing as <strong>Agent-backed</strong> (fulfilled via external seller agent API <code className="font-mono text-xs">/api/agent/seller/*</code>).</span>
+        </label>
       </div>
       {market && (
         <div className="mt-3 border-2 border-dashed border-line-strong p-3 text-sm" aria-live="polite">
@@ -138,6 +143,35 @@ function Form({ initial, defaultCategory, onSaved, onClose }: { initial?: Servic
 
 export function ServicesPanel({ services, defaultCategory, onSaved, startOpen }: { services: Service[]; defaultCategory: Category; onSaved: (s: Service) => void; startOpen?: boolean }) {
   const [editing, setEditing] = useState<Service | "new" | null>(startOpen ? "new" : null);
+  const [tokOpen, setTokOpen] = useState(false);
+  const [tokMeta, setTokMeta] = useState<{ active: boolean; prefix?: string } | null>(null);
+  const [mintedTok, setMintedTok] = useState("");
+  const [tokBusy, setTokBusy] = useState(false);
+
+  useEffect(() => {
+    if (!tokOpen) return;
+    void api<{ active: boolean; prefix?: string }>("/api/market/vendor/token").then((r) => r.ok && setTokMeta(r.data));
+  }, [tokOpen]);
+
+  const mintSellerTok = async () => {
+    setTokBusy(true);
+    const r = await api<{ token: string; prefix: string }>("/api/market/vendor/token", { body: { label: "seller-agent" } });
+    setTokBusy(false);
+    if (r.ok) {
+      setMintedTok(r.data.token);
+      setTokMeta({ active: true, prefix: r.data.prefix });
+    }
+  };
+
+  const revokeSellerTok = async () => {
+    setTokBusy(true);
+    const r = await api("/api/market/vendor/token", { method: "DELETE" });
+    setTokBusy(false);
+    if (r.ok) {
+      setMintedTok("");
+      setTokMeta({ active: false });
+    }
+  };
 
   const toggle = async (s: Service) => {
     const r = await api<Service>("/api/market/services", { body: { ...s, active: !s.active } });
@@ -148,10 +182,40 @@ export function ServicesPanel({ services, defaultCategory, onSaved, startOpen }:
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="max-w-xl text-sm text-ink-soft">Owners see your open services in the marketplace and can send you requests. Pause a service any time.</p>
-        <button type="button" onClick={() => setEditing("new")} className="border-2 border-ink bg-ink px-4 py-2.5 text-sm font-medium text-paper hover:bg-authority">
-          + Add service
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setTokOpen((v) => !v)} className="border-2 border-ink bg-paper-raised px-3.5 py-2.5 text-sm font-medium text-ink hover:bg-paper">
+            {tokOpen ? "Hide Seller Agent API" : "Seller Agent API"}
+          </button>
+          <button type="button" onClick={() => setEditing("new")} className="border-2 border-ink bg-ink px-4 py-2.5 text-sm font-medium text-paper hover:bg-authority">
+            + Add service
+          </button>
+        </div>
       </div>
+
+      {tokOpen && (
+        <div className="sketch-card sketch-card-sm bg-paper-raised p-4 text-xs space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-mono uppercase text-ink">External Seller Agent API Key (<code className="lowercase">pp_vnd_…</code>)</span>
+            <span className="font-mono text-ink-soft">{tokMeta?.active ? `Active (${tokMeta.prefix}…)` : "No active key"}</span>
+          </div>
+          <p className="text-ink-soft">Lets an automated seller bot accept and deliver orders via <code className="font-mono">/api/agent/seller/orders</code> or <code className="font-mono">ProofPayAgentClient</code>.</p>
+          {mintedTok && (
+            <p className="border border-verified bg-[#e3f4ec] p-2 font-mono break-all text-ink">
+              Copy now (shown once): <strong>{mintedTok}</strong>
+            </p>
+          )}
+          <div className="flex gap-2">
+            <button type="button" disabled={tokBusy} onClick={() => void mintSellerTok()} className="border-2 border-ink bg-ink px-3 py-1.5 font-medium text-paper disabled:opacity-50">
+              {tokMeta?.active ? "Rotate seller key" : "Mint seller key"}
+            </button>
+            {tokMeta?.active && (
+              <button type="button" disabled={tokBusy} onClick={() => void revokeSellerTok()} className="border-2 border-blocked px-3 py-1.5 font-medium text-blocked disabled:opacity-50">
+                Revoke
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {editing && <Form key={editing === "new" ? "new" : editing.id} initial={editing === "new" ? undefined : editing} defaultCategory={defaultCategory} onSaved={onSaved} onClose={() => setEditing(null)} />}
 
@@ -165,7 +229,10 @@ export function ServicesPanel({ services, defaultCategory, onSaved, startOpen }:
             <li key={s.id} className={`sketch-card sketch-card-sm bg-paper-raised p-4 sm:p-5 ${s.active ? "" : "opacity-60"}`}>
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <p className="font-display text-lg font-semibold text-ink">{s.title}</p>
+                  <p className="font-display text-lg font-semibold text-ink">
+                    {s.title}
+                    {s.agentBacked && <span className="ml-2 border border-ink bg-[#e3f4ec] px-1.5 py-0.5 font-mono text-[0.65rem] uppercase">AGENT-BACKED</span>}
+                  </p>
                   {s.description && <p className="mt-1 text-sm text-ink-soft">{s.description}</p>}
                   <p className="mt-2 font-mono text-[0.72rem] text-ink-soft">
                     {categoryLabel(s.category)} · from {amountText(s.price)} · {s.turnaroundHours}h delivery · {s.active ? "Open" : "Paused"}

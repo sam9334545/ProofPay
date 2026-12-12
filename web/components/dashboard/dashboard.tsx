@@ -474,6 +474,8 @@ export function Dashboard() {
                   onShop={shop}
                   onKey={(id) => void mintKey(id)}
                   onSign={(id) => setSigning(agents.find((a) => a.id === id) ?? null)}
+                  onOpenOrder={(id) => { setOpenOrder(id); setTab("orders"); }}
+                  onRefresh={() => void refresh()}
                 />
               )}
               {shopped && <AgentDecision result={shopped} onClose={() => setShopped(null)} onOrders={() => setTab("orders")} />}

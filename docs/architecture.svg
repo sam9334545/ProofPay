@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 560" width="1120" height="560" role="img" aria-label="ProofPay Architecture Diagram">
+  <rect width="1120" height="560" fill="#f7f6f2"/>
+  <g stroke="#e4e2da" stroke-width="1">
+    <path d="M0 80H1120M0 160H1120M0 240H1120M0 320H1120M0 400H1120M0 480H1120"/>
+    <path d="M160 0V560M320 0V560M480 0V560M640 0V560M800 0V560M960 0V560"/>
+  </g>
+
+  <text x="40" y="44" font-family="ui-sans-serif, system-ui, sans-serif" font-size="22" font-weight="700" fill="#111318">ProofPay Architecture — Cryptographically Constrained Autonomous Agent Payments</text>
+  <text x="40" y="68" font-family="ui-monospace, monospace" font-size="12" fill="#565d69">Users sign EIP-712 spending caps · Agents discover, verify &amp; buy via UI, SDK, or MCP · Smart contracts &amp; Guardian enforce limits</text>
+
+  <!-- Column 1: Actors & External Agents -->
+  <rect x="40" y="100" width="230" height="170" fill="#ffffff" stroke="#111318" stroke-width="2.5"/>
+  <rect x="40" y="100" width="230" height="30" fill="#111318"/>
+  <text x="54" y="120" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#ffffff">1. USERS &amp; WALLETS</text>
+  <text x="54" y="152" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600" fill="#111318">Owner &amp; Vendor UI</text>
+  <text x="54" y="172" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#565d69">• /dashboard, /vendor, /verify</text>
+  <text x="54" y="192" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#565d69">• MetaMask (EIP-191 / EIP-712)</text>
+  <text x="54" y="212" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#565d69">• Browser Demo Wallet (SIMULATED)</text>
+  <text x="54" y="232" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#565d69">• Voice Guardian (Gnani / OpenAI)</text>
+
+  <rect x="40" y="305" width="230" height="190" fill="#e3f4ec" stroke="#111318" stroke-width="2.5"/>
+  <rect x="40" y="305" width="230" height="30" fill="#0fa968"/>
+  <text x="54" y="325" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#ffffff">2. AUTONOMOUS AGENTS</text>
+  <text x="54" y="357" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600" fill="#111318">External &amp; In-App Loops</text>
+  <text x="54" y="378" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#111318">• TypeScript/ESM SDK</text>
+  <text x="54" y="398" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#111318">• Stdio MCP Server (8 tools)</text>
+  <text x="54" y="418" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#111318">• Bearer Buyer Keys (pp_agt_…)</text>
+  <text x="54" y="438" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#111318">• Bearer Seller Keys (pp_vnd_…)</text>
+  <text x="54" y="465" font-family="ui-monospace, monospace" font-size="11" fill="#0d6e44">Auto: Discover→Verify→Fund</text>
+
+  <!-- Column 2: Next.js Policy & Escrow Core -->
+  <rect x="330" y="100" width="430" height="255" fill="#ffffff" stroke="#111318" stroke-width="2.5"/>
+  <rect x="330" y="100" width="430" height="30" fill="#111318"/>
+  <text x="346" y="120" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#ffffff">3. NEXT.JS 16 POLICY, ESCROW &amp; API ENGINE (/api/*)</text>
+
+  <rect x="348" y="146" width="188" height="90" fill="#f7f6f2" stroke="#111318" stroke-width="1.5"/>
+  <text x="358" y="166" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700" fill="#111318">Deterministic Guardian</text>
+  <text x="358" y="184" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" fill="#565d69">Budget, per-tx cap, allowlist,</text>
+  <text x="358" y="200" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" fill="#565d69">depth-3 helpers, kill switch</text>
+  <text x="358" y="220" font-family="ui-monospace, monospace" font-size="10" fill="#0fa968">+ Escalate-only AI drift</text>
+
+  <rect x="554" y="146" width="188" height="90" fill="#f7f6f2" stroke="#111318" stroke-width="1.5"/>
+  <text x="564" y="166" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700" fill="#111318">Escrow &amp; Settlement</text>
+  <text x="564" y="184" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" fill="#565d69">Reverse-auction bargaining,</text>
+  <text x="564" y="200" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" fill="#565d69">Dispute Court splits, MSMED</text>
+  <text x="564" y="220" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" fill="#565d69">Payment Promise &amp; GST PDF</text>
+
+  <rect x="348" y="250" width="394" height="88" fill="#f7f6f2" stroke="#111318" stroke-width="1.5"/>
+  <text x="358" y="270" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700" fill="#111318">Agent Identity &amp; Key Custody</text>
+  <text x="358" y="288" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" fill="#565d69">• Agent signing keys encrypted at rest with AES-256-GCM (AGENT_KEY_SECRET)</text>
+  <text x="358" y="305" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" fill="#565d69">• Dedicated GUARDIAN_PRIVATE_KEY signs PurchaseIntent attestations</text>
+  <text x="358" y="322" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" fill="#565d69">• Audience-locked JWT auth + W3C VC 2.0 (did:pkh) credential export</text>
+
+  <!-- Persistence box -->
+  <rect x="330" y="385" width="430" height="110" fill="#ffffff" stroke="#111318" stroke-width="2.5"/>
+  <rect x="330" y="385" width="430" height="28" fill="#565d69"/>
+  <text x="346" y="404" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#ffffff">4. POSTGRESQL (NEON) / PGLITE + AUDIT TRAIL</text>
+  <text x="348" y="434" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#111318">• SHA-256 hash-chained order events (tamper detection on /verify/[token])</text>
+  <text x="348" y="454" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#111318">• Single-use login nonces, persistent rate limits, SHA-256 agent API keys</text>
+  <text x="348" y="474" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#565d69">• 3-stage non-blocking on-chain anchor job queue</text>
+
+  <!-- Column 3: Base Sepolia Contracts -->
+  <rect x="820" y="100" width="260" height="395" fill="#ffffff" stroke="#111318" stroke-width="2.5"/>
+  <rect x="820" y="100" width="260" height="30" fill="#111318"/>
+  <text x="836" y="120" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#ffffff">5. BASE SEPOLIA (CHAIN 84532)</text>
+
+  <text x="836" y="155" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#0fa968">MissionRegistry.sol</text>
+  <text x="836" y="172" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" fill="#565d69">EIP-712 v2 limits, depth-3 helpers,</text>
+  <text x="836" y="187" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" fill="#565d69">pause/resume, emergency kill switch</text>
+
+  <text x="836" y="218" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#0fa968">ProofPayEscrow.sol</text>
+  <text x="836" y="235" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" fill="#565d69">Intent + Guardian checks, escrow lock,</text>
+  <text x="836" y="250" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" fill="#565d69">custom reverts, Dispute Court splits</text>
+
+  <text x="836" y="281" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#0fa968">AgentRegistry.sol</text>
+  <text x="836" y="298" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" fill="#565d69">Dual-signed owner + agent wallets</text>
+
+  <text x="836" y="329" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#0fa968">AnchorLog.sol</text>
+  <text x="836" y="346" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" fill="#565d69">Append-only 72-byte order proofs</text>
+
+  <text x="836" y="377" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#0fa968">ReputationRegistry.sol</text>
+  <text x="836" y="394" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" fill="#565d69">Category-scoped settlement stats</text>
+
+  <text x="836" y="425" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#565d69">DemoUSD.sol (6 dec)</text>
+  <text x="836" y="442" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11" fill="#565d69">Testnet ERC-20 token (0 real value)</text>
+
+  <text x="836" y="476" font-family="ui-monospace, monospace" font-size="10" fill="#111318">Verified on sepolia.basescan.org</text>
+
+  <!-- Arrows -->
+  <g stroke="#111318" stroke-width="2.2" fill="none">
+    <path d="M270 185H324"/>
+    <path d="M270 400H324"/>
+    <path d="M545 355V380"/>
+    <path d="M760 220H814"/>
+    <path d="M760 440H814"/>
+  </g>
+  <g fill="#111318">
+    <polygon points="330,185 320,180 320,190"/>
+    <polygon points="330,400 320,395 320,405"/>
+    <polygon points="545,385 540,375 550,375"/>
+    <polygon points="820,220 810,215 810,225"/>
+    <polygon points="820,440 810,435 810,445"/>
+  </g>
+</svg>

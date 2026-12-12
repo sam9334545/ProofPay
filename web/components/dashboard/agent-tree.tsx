@@ -13,6 +13,24 @@ import {
   type Agent,
 } from "@/lib/agents";
 import { isLegacyCapsule, capsuleToW3CVC } from "@/lib/capsule";
+import { api } from "@/lib/market-client";
+
+type AgentRunStepView = {
+  step: string;
+  status: "ok" | "warn" | "blocked" | "skipped";
+  detail: string;
+};
+
+type AgentRunView = {
+  agentId: string;
+  goal: string;
+  decisionSource: "openai" | "heuristic";
+  decisionReason: string;
+  outcome: string;
+  order?: { id: string; status: string };
+  rejectedCandidates?: { serviceId: string; title: string; reason: string }[];
+  steps: AgentRunStepView[];
+};
 
 function downloadVc(agent: Agent) {
   if (!agent.capsule) return;
@@ -56,6 +74,8 @@ function Node({
   onResume,
   onShop,
   onKey,
+  onOpenOrder,
+  onRefresh,
 }: {
   agent: Agent;
   agents: Agent[];
@@ -67,10 +87,67 @@ function Node({
   onResume?: (id: string) => void;
   onShop?: (id: string, job: string) => Promise<void>;
   onKey?: (id: string) => void;
+  onOpenOrder?: (orderId: string) => void;
+  onRefresh?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [job, setJob] = useState("");
   const [sure, setSure] = useState(false);
+  const [panel, setPanel] = useState<"none" | "run" | "api">("none");
+  const [goal, setGoal] = useState(agent.task);
+  const [runBusy, setRunBusy] = useState(false);
+  const [runErr, setRunErr] = useState("");
+  const [runResult, setRunResult] = useState<AgentRunView | null>(null);
+  const [tokMeta, setTokMeta] = useState<{ active: boolean; prefix?: string } | null>(null);
+  const [mintedKey, setMintedKey] = useState("");
+  const [tokBusy, setTokBusy] = useState(false);
+  const [copiedKey, setCopiedKey] = useState(false);
+
+  const togglePanel = async (next: "run" | "api") => {
+    const target = panel === next ? "none" : next;
+    setPanel(target);
+    if (target === "api" && tokMeta === null) {
+      const r = await api<{ active: boolean; prefix?: string }>(`/api/market/agents/${agent.id}/token`);
+      if (r.ok) setTokMeta(r.data);
+    }
+  };
+
+  const runAutonomous = async (goalOverride?: string) => {
+    setRunBusy(true);
+    setRunErr("");
+    const activeGoal = (goalOverride ?? goal).trim() || agent.task;
+    if (goalOverride) setGoal(activeGoal);
+    const r = await api<AgentRunView>(`/api/market/agents/${agent.id}/run`, {
+      body: { goal: activeGoal, autoFund: true, negotiateFirst: true },
+    });
+    setRunBusy(false);
+    if (r.ok) {
+      setRunResult(r.data);
+      onRefresh?.();
+    } else {
+      setRunErr(r.error);
+    }
+  };
+
+  const mintKey = async () => {
+    setTokBusy(true);
+    const r = await api<{ token: string; prefix: string }>(`/api/market/agents/${agent.id}/token`, { body: { label: agent.name } });
+    setTokBusy(false);
+    if (r.ok) {
+      setMintedKey(r.data.token);
+      setTokMeta({ active: true, prefix: r.data.prefix });
+    }
+  };
+
+  const revokeKey = async () => {
+    setTokBusy(true);
+    const r = await api(`/api/market/agents/${agent.id}/token`, { method: "DELETE" });
+    setTokBusy(false);
+    if (r.ok) {
+      setMintedKey("");
+      setTokMeta({ active: false });
+    }
+  };
   const live = agent.status === "active" && !isExpired(agent, now);
   const paused = agent.status === "suspended" && !isExpired(agent, now);
   const given = allocated(agents, agent.id);
@@ -134,6 +211,24 @@ function Node({
           </span>
           {(live || paused) && (
             <div className="ml-auto flex flex-wrap gap-2">
+              {live && agent.capsule && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void togglePanel("run")}
+                    className={`border-2 border-ink px-3 py-1.5 text-xs font-medium ${panel === "run" ? "bg-ink text-paper" : "bg-[#e3f4ec] text-ink hover:brightness-95"}`}
+                  >
+                    Run autonomously
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void togglePanel("api")}
+                    className={`border border-line-strong px-2.5 py-1.5 font-mono text-[0.68rem] ${panel === "api" ? "border-ink bg-ink text-paper" : "bg-paper text-ink-soft hover:border-ink hover:text-ink"}`}
+                  >
+                    API / MCP
+                  </button>
+                </>
+              )}
               {agent.capsule && (
                 <button
                   type="button"
@@ -230,12 +325,109 @@ function Node({
             </div>
           )}
         </div>
+
+        {panel === "run" && live && agent.capsule && (
+          <div className="mt-4 space-y-3 border-t-2 border-ink pt-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono uppercase text-ink">Autonomous Agent Loop</span>
+              <span className="font-mono text-[0.65rem] text-ink-soft">Discover → Verify Trust → Negotiate → Guardian → Fund</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="text"
+                value={goal}
+                onChange={(e) => setGoal(e.target.value)}
+                placeholder="Describe what this agent should buy"
+                className="min-w-[200px] flex-1 border-2 border-ink bg-paper px-2.5 py-1.5 text-xs text-ink"
+              />
+              <button
+                type="button"
+                disabled={runBusy}
+                onClick={() => void runAutonomous()}
+                className="border-2 border-ink bg-verified px-3 py-1.5 font-medium text-paper hover:brightness-95 disabled:opacity-50"
+              >
+                {runBusy ? "Running…" : "Execute loop"}
+              </button>
+              <button
+                type="button"
+                disabled={runBusy}
+                onClick={() => void runAutonomous("Buy 4K streaming entertainment bundle")}
+                className="border border-line-strong px-2.5 py-1.5 font-mono text-[0.65rem] text-ink-soft hover:border-blocked hover:text-blocked disabled:opacity-50"
+                title="Simulate prompt injection / out-of-policy request to prove Guardian blocks it"
+              >
+                Test blocked prompt
+              </button>
+            </div>
+            {runErr && <p role="alert" className="text-blocked">{runErr}</p>}
+            {runResult && (
+              <div className="space-y-2 border border-line bg-paper p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className={`font-mono font-semibold uppercase ${runResult.outcome === "FUNDED_ON_CHAIN_READY" ? "text-verified" : runResult.outcome === "BLOCKED_BY_GUARDIAN" ? "text-blocked" : "text-review"}`}>
+                    {runResult.outcome} ({runResult.decisionSource})
+                  </span>
+                  {runResult.order && onOpenOrder && (
+                    <button type="button" onClick={() => onOpenOrder(runResult.order!.id)} className="font-medium text-ink underline">
+                      Open order ({runResult.order.status}) →
+                    </button>
+                  )}
+                </div>
+                <p className="text-ink">{runResult.decisionReason}</p>
+                <ol className="space-y-1 font-mono text-[0.68rem]">
+                  {runResult.steps.map((st, idx) => (
+                    <li key={`${st.step}-${idx}`} className={st.status === "blocked" ? "text-blocked" : st.status === "warn" ? "text-review" : "text-ink-soft"}>
+                      <strong className="text-ink">[{st.step}]</strong> {st.detail}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+          </div>
+        )}
+
+        {panel === "api" && live && agent.capsule && (
+          <div className="mt-4 space-y-2 border-t-2 border-ink pt-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono uppercase text-ink">External SDK & MCP Access (<code className="lowercase">pp_agt_…</code>)</span>
+              <span className="font-mono text-ink-soft">{tokMeta?.active ? `Active (${tokMeta.prefix}…)` : "No key yet"}</span>
+            </div>
+            {mintedKey && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border border-verified bg-[#e3f4ec] p-2 font-mono text-ink">
+                <span className="break-all">Key (shown once): <strong>{mintedKey}</strong></span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(mintedKey);
+                    setCopiedKey(true);
+                    setTimeout(() => setCopiedKey(false), 1500);
+                  }}
+                  className="underline"
+                >
+                  {copiedKey ? "Copied" : "Copy"}
+                </button>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <button type="button" disabled={tokBusy} onClick={() => void mintKey()} className="border-2 border-ink bg-ink px-3 py-1 font-medium text-paper disabled:opacity-50">
+                {tokMeta?.active ? "Rotate API key" : "Mint API key"}
+              </button>
+              {tokMeta?.active && (
+                <button type="button" disabled={tokBusy} onClick={() => void revokeKey()} className="border-2 border-blocked px-3 py-1 font-medium text-blocked disabled:opacity-50">
+                  Revoke key
+                </button>
+              )}
+            </div>
+            <pre className="overflow-x-auto border border-line bg-paper p-2 font-mono text-[0.65rem] text-ink-soft">
+{`// SDK: new ProofPayAgentClient({ baseUrl: location.origin, apiKey: "${mintedKey || "pp_agt_..."}" })
+// MCP: PROOFPAY_URL=\${origin} PROOFPAY_AGENT_KEY="${mintedKey || "pp_agt_..."}" node sdk/proofpay-mcp-server.mjs`}
+            </pre>
+          </div>
+        )}
       </div>
 
       {kids.length > 0 && (
         <ul className="mt-4 ml-5 space-y-4 border-l-[3px] border-ink pl-5 sm:ml-7 sm:pl-6">
           {kids.map((k) => (
-            <Node key={k.id} agent={k} agents={agents} now={now} onHelper={onHelper} onRevoke={onRevoke} onSign={onSign} onSuspend={onSuspend} onResume={onResume} onShop={onShop} onKey={onKey} />
+            <Node key={k.id} agent={k} agents={agents} now={now} onHelper={onHelper} onRevoke={onRevoke} onSign={onSign} onSuspend={onSuspend} onResume={onResume} onOpenOrder={onOpenOrder} onRefresh={onRefresh} onShop={onShop} onKey={onKey} />
           ))}
         </ul>
       )}
@@ -253,6 +445,8 @@ export function AgentTree({
   onResume,
   onShop,
   onKey,
+  onOpenOrder,
+  onRefresh,
 }: {
   agents: Agent[];
   now: number;
@@ -263,12 +457,14 @@ export function AgentTree({
   onResume?: (id: string) => void;
   onShop?: (id: string, job: string) => Promise<void>;
   onKey?: (id: string) => void;
+  onOpenOrder?: (orderId: string) => void;
+  onRefresh?: () => void;
 }) {
   const roots = agents.filter((a) => !a.parentId);
   return (
     <ul className="space-y-5">
       {roots.map((a) => (
-        <Node key={a.id} agent={a} agents={agents} now={now} onHelper={onHelper} onRevoke={onRevoke} onSign={onSign} onSuspend={onSuspend} onResume={onResume} onShop={onShop} onKey={onKey} />
+        <Node key={a.id} agent={a} agents={agents} now={now} onHelper={onHelper} onRevoke={onRevoke} onSign={onSign} onSuspend={onSuspend} onResume={onResume} onOpenOrder={onOpenOrder} onRefresh={onRefresh} onShop={onShop} onKey={onKey} />
       ))}
     </ul>
   );

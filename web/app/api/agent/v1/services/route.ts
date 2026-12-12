@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { withAgentKey } from "@/lib/agent-api";
+import { withAgentKey } from "@/lib/agent-key-api";
 import { parseSearch, publicService, vendorBadges } from "@/lib/market-ops";
 import { remaining } from "@/lib/agents";
 import { searchServices } from "@/lib/search";

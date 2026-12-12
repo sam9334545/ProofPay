@@ -76,6 +76,27 @@ export type KillSwitchState = {
   usedTxs?: string[];
 };
 
+export type StoredAgentToken = {
+  agentId: string;
+  owner: string;
+  prefix: string;
+  tokenHash: string;
+  label?: string;
+  createdAt: number;
+  lastUsedAt?: number;
+  revokedAt?: number;
+};
+
+export type StoredVendorToken = {
+  vendor: string;
+  prefix: string;
+  tokenHash: string;
+  label?: string;
+  createdAt: number;
+  lastUsedAt?: number;
+  revokedAt?: number;
+};
+
 export type Db = {
   version: 1;
   accounts: Account[];
@@ -89,6 +110,10 @@ export type Db = {
   negotiations: Negotiation[];
   /** Server-only AES-256-GCM encrypted agent wallet private keys (keyed by agentId). Never serialized to clients. */
   agentKeys?: Record<string, StoredAgentKeyEntry>;
+  /** Server-only SHA-256 hashed scoped API keys for autonomous buyer agents (keyed by agentId). Never serialized to clients. */
+  agentTokens?: Record<string, StoredAgentToken>;
+  /** Server-only SHA-256 hashed scoped API keys for seller/vendor agents (keyed by vendor address). Never serialized to clients. */
+  vendorTokens?: Record<string, StoredVendorToken>;
   /** Owner-level emergency kill switch state (keyed by owner address). */
   killSwitch?: Record<string, KillSwitchState>;
   /** Explicit owner-authorized dataset sharing permissions and revocations. */
@@ -108,6 +133,8 @@ const empty = (): Db => ({
   signals: [],
   negotiations: [],
   agentKeys: {},
+  agentTokens: {},
+  vendorTokens: {},
   killSwitch: {},
   datasets: [],
   anchorJobs: [],
@@ -210,7 +237,7 @@ async function readAll(tx: Tx): Promise<{ db: Db; snap: Snap; ledger: string; me
     (db[t.name] as unknown[]) = list;
     snap.set(t.name, new Map(rows.map((r) => [String(r.k), ser(Number(r.ord), r.data)])));
   }
-  const { rows } = await tx.query("SELECT key, value FROM pp_meta WHERE key IN ('ledger', 'agent_keys', 'kill_switch')");
+  const { rows } = await tx.query("SELECT key, value FROM pp_meta WHERE key IN ('ledger', 'agent_keys', 'kill_switch', 'agent_tokens', 'vendor_tokens')");
   const byKey = new Map(rows.map((r) => [String(r.key), r.value]));
   const l = byKey.get("ledger") as LedgerHead | null | undefined;
   db.ledger = l && typeof l.seq === "number" && typeof l.hash === "string" ? l : null;
@@ -218,7 +245,11 @@ async function readAll(tx: Tx): Promise<{ db: Db; snap: Snap; ledger: string; me
   db.agentKeys = ak && typeof ak === "object" ? (ak as Record<string, StoredAgentKeyEntry>) : {};
   const ks = byKey.get("kill_switch");
   db.killSwitch = ks && typeof ks === "object" ? (ks as Record<string, KillSwitchState>) : {};
-  return { db, snap, ledger: JSON.stringify(db.ledger), metaExtras: JSON.stringify({ ak: db.agentKeys, ks: db.killSwitch }) };
+  const at = byKey.get("agent_tokens");
+  db.agentTokens = at && typeof at === "object" ? (at as Record<string, StoredAgentToken>) : {};
+  const vt = byKey.get("vendor_tokens");
+  db.vendorTokens = vt && typeof vt === "object" ? (vt as Record<string, StoredVendorToken>) : {};
+  return { db, snap, ledger: JSON.stringify(db.ledger), metaExtras: JSON.stringify({ ak: db.agentKeys, ks: db.killSwitch, at: db.agentTokens, vt: db.vendorTokens }) };
 }
 
 /** Writes only what changed. Returns the new snapshot. */
@@ -258,10 +289,12 @@ async function writeChanges(
     migratePlaintextAgentKeys(db.agentKeys);
     assertNoPlaintextAgentKeys(db.agentKeys);
   }
-  const metaExtras = JSON.stringify({ ak: db.agentKeys ?? {}, ks: db.killSwitch ?? {} });
+  const metaExtras = JSON.stringify({ ak: db.agentKeys ?? {}, ks: db.killSwitch ?? {}, at: db.agentTokens ?? {}, vt: db.vendorTokens ?? {} });
   if (metaExtras !== prevExtras) {
     await tx.query("INSERT INTO pp_meta (key, value) VALUES ('agent_keys', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify(db.agentKeys ?? {})]);
     await tx.query("INSERT INTO pp_meta (key, value) VALUES ('kill_switch', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify(db.killSwitch ?? {})]);
+    await tx.query("INSERT INTO pp_meta (key, value) VALUES ('agent_tokens', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify(db.agentTokens ?? {})]);
+    await tx.query("INSERT INTO pp_meta (key, value) VALUES ('vendor_tokens', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify(db.vendorTokens ?? {})]);
   }
   return { snap: next, ledger, metaExtras };
 }

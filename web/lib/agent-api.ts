@@ -1,20 +1,46 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { extractBearerToken, verifyAgentBearer, verifyVendorBearer } from "@/lib/agent-auth";
 import type { Session } from "@/lib/auth";
-import type { Db, OwnedAgent } from "@/lib/market-store";
-import { allow } from "@/lib/rate-limit";
-import { agentForKey } from "@/lib/market-ops";
-import { run } from "@/lib/market-api";
-import { sha256 } from "@/lib/hashchain-sync";
+import { withDb } from "@/lib/market-store";
+import { allowDb } from "@/lib/rate-limit";
 
-/** Routes for outside agent programs. The bearer key identifies one agent; it can never act as the owner. */
-export async function withAgentKey<T>(req: NextRequest, write: boolean, fn: (db: Db, now: number, agent: OwnedAgent, as: Session) => T | Promise<T>): Promise<T | NextResponse> {
-  const key = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
-  if (!key) return NextResponse.json({ error: "Send your agent key as: Authorization: Bearer pp_agent_..." }, { status: 401 });
-  if (!allow(`agentkey:${sha256(key).slice(0, 16)}`, 60, 60_000)) return NextResponse.json({ error: "Too many requests. Slow down for a moment." }, { status: 429 });
-  const out = await run(write, async (db, now) => {
-    const agent = agentForKey(db, key, now);
-    if (!agent) return null;
-    return fn(db, now, agent, { address: agent.owner, role: "owner" });
+export type AgentAuthContext = { owner: string; agentId: string; session: Session };
+export type VendorAgentAuthContext = { vendor: string; session: Session };
+
+/** Authenticates an external buyer agent via `Authorization: Bearer pp_agt_...`. */
+export async function agentAuthed(req: NextRequest): Promise<AgentAuthContext | NextResponse> {
+  const token = extractBearerToken(req);
+  if (!token) {
+    return NextResponse.json({ error: "Missing Authorization: Bearer <agent_api_key> header." }, { status: 401 });
+  }
+  const auth = await withDb((db, touch) => {
+    const res = verifyAgentBearer(db, token, Date.now());
+    if (res.ok) touch();
+    return res;
   });
-  return out === null ? NextResponse.json({ error: "That agent key is not valid, or the agent has been stopped." }, { status: 401 }) : (out as T);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+
+  if (!(await allowDb(`agent_api:${auth.agentId}`, 180, 60_000))) {
+    return NextResponse.json({ error: "Agent API rate limit exceeded. Slow down." }, { status: 429 });
+  }
+  return { owner: auth.owner, agentId: auth.agentId, session: auth.session };
+}
+
+/** Authenticates an external seller/vendor agent via `Authorization: Bearer pp_vnd_...`. */
+export async function vendorAgentAuthed(req: NextRequest): Promise<VendorAgentAuthContext | NextResponse> {
+  const token = extractBearerToken(req);
+  if (!token) {
+    return NextResponse.json({ error: "Missing Authorization: Bearer <vendor_agent_api_key> header." }, { status: 401 });
+  }
+  const auth = await withDb((db, touch) => {
+    const res = verifyVendorBearer(db, token, Date.now());
+    if (res.ok) touch();
+    return res;
+  });
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+
+  if (!(await allowDb(`vendor_api:${auth.vendor}`, 180, 60_000))) {
+    return NextResponse.json({ error: "Seller agent API rate limit exceeded. Slow down." }, { status: 429 });
+  }
+  return { vendor: auth.vendor, session: auth.session };
 }
