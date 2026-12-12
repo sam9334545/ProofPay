@@ -29,6 +29,8 @@ export type JobView = {
   summary: string;
   needsOwner: boolean;
   file?: { name: string; size: number };
+  links?: string[];
+  brief?: string;
   budget: { agentBudget: number; free: number; jobBudget: number; perHelper: number; kept: number };
 };
 
@@ -45,6 +47,8 @@ const OUTCOME: Record<string, string> = {
 function logLines(res: JobView): { text: string; tone: "ok" | "wait" | "bad" }[] {
   const out: { text: string; tone: "ok" | "wait" | "bad" }[] = [{ text: `Got the job: ${res.job}`, tone: "ok" }];
   if (res.file) out.push({ text: `Attached your file ${res.file.name}`, tone: "ok" });
+  if (res.links?.length) out.push({ text: `Attached ${res.links.length} reference link(s)`, tone: "ok" });
+  if (res.brief) out.push({ text: "Attached your brief / notes", tone: "ok" });
   for (const p of res.parts) {
     if (p.outcome === "NOT_HIRED" || p.outcome === "NO_MATCH" || p.outcome === "PRECHECK_FAILED") {
       out.push({ text: p.detail || OUTCOME[p.outcome] || "Could not start", tone: "bad" });
@@ -71,8 +75,11 @@ export function AgentJob({ agentId, agentName, budgetLeft, onDone }: { agentId: 
   const [err, setErr] = useState("");
   const [res, setRes] = useState<JobView | null>(null);
   const [file, setFile] = useState<{ name: string; text: string } | null>(null);
+  const [linksText, setLinksText] = useState("");
+  const [brief, setBrief] = useState("");
   const [vendor, setVendor] = useState("");
   const [ask, setAsk] = useState("");
+  const [needs, setNeeds] = useState<("file" | "link" | "brief")[]>([]);
   const [noFile, setNoFile] = useState(false);
   const [watching, setWatching] = useState(false);
 
@@ -93,12 +100,24 @@ export function AgentJob({ agentId, agentName, budgetLeft, onDone }: { agentId: 
     setAsk("");
     // Demo mode only: fills the marketplace with 100 labelled [DEMO] sellers. Elsewhere it is refused and ignored.
     await api("/api/market/demo/scenario", { body: { step: "market" } });
-    const r = await api<JobView | { needsFile: true; ask: string }>(`/api/market/agents/${agentId}/job`, {
-      body: { job, ...(file ? { file } : {}), ...(vendor.trim() ? { vendor: vendor.trim() } : {}), ...(noFile ? { noFile: true } : {}) },
+    setNeeds([]);
+    const links = linksText.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+    const r = await api<JobView | { needsFile?: boolean; needsInput: true; needs?: ("file" | "link" | "brief")[]; ask: string }>(`/api/market/agents/${agentId}/job`, {
+      body: {
+        job,
+        ...(file ? { file } : {}),
+        ...(links.length ? { links } : {}),
+        ...(brief.trim() ? { brief: brief.trim() } : {}),
+        ...(vendor.trim() ? { vendor: vendor.trim() } : {}),
+        ...(noFile ? { noFile: true, noInput: true } : {}),
+      },
     });
     setBusy(false);
     if (!r.ok) return setErr(r.error);
-    if ("needsFile" in r.data) return setAsk(r.data.ask);
+    if ("ask" in r.data) {
+      setNeeds(r.data.needs ?? ["file"]);
+      return setAsk(r.data.ask);
+    }
     setRes(r.data);
     setWatching(r.data.parts.some((p) => p.mission?.threads.length));
     onDone?.();
@@ -131,7 +150,7 @@ export function AgentJob({ agentId, agentName, budgetLeft, onDone }: { agentId: 
         </button>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-        <label data-guide="agent-file" className={`cursor-pointer border-2 px-2.5 py-1.5 font-medium ${ask ? "border-review bg-review/10 text-ink" : "border-ink bg-paper text-ink"} hover:bg-ink hover:text-paper`}>
+        <label data-guide="agent-file" className={`cursor-pointer border-2 px-2.5 py-1.5 font-medium ${ask && needs.includes("file") ? "border-review bg-review/10 text-ink" : "border-ink bg-paper text-ink"} hover:bg-ink hover:text-paper`}>
           {file ? `File: ${file.name} (${Math.ceil(file.text.length / 1000)} KB)` : "Upload a file (optional, up to 100 KB)"}
           <input type="file" accept=".csv,.txt,.json,.md,text/*" className="sr-only" onChange={(e) => void pick(e.target.files?.[0])} />
         </label>
@@ -145,11 +164,28 @@ export function AgentJob({ agentId, agentName, budgetLeft, onDone }: { agentId: 
           className="min-w-0 flex-1 border border-line-strong bg-paper px-2 py-1.5 text-xs text-ink"
         />
       </div>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        <input
+          value={linksText}
+          onChange={(e) => setLinksText(e.target.value)}
+          aria-label="Reference links (optional)"
+          placeholder="Reference link URL(s) (optional: Drive, YouTube, Figma)"
+          className={`min-w-0 border px-2 py-1.5 text-xs text-ink ${ask && needs.includes("link") ? "border-2 border-review bg-review/10" : "border-line-strong bg-paper"}`}
+        />
+        <input
+          value={brief}
+          onChange={(e) => setBrief(e.target.value)}
+          maxLength={2000}
+          aria-label="Short brief (optional)"
+          placeholder="Short brief / goals / tone (optional)"
+          className={`min-w-0 border px-2 py-1.5 text-xs text-ink ${ask && needs.includes("brief") ? "border-2 border-review bg-review/10" : "border-line-strong bg-paper"}`}
+        />
+      </div>
       {ask && (
         <div role="status" className="mt-2 border-2 border-review bg-paper p-2.5 text-sm text-ink">
           <p>{ask}</p>
-          <button type="button" onClick={() => { setNoFile(true); setAsk(""); }} className="mt-1 text-xs text-ink-soft underline">
-            Continue without a file
+          <button type="button" onClick={() => { setNoFile(true); setAsk(""); setNeeds([]); }} className="mt-1 text-xs text-ink-soft underline">
+            Continue without extra inputs
           </button>
         </div>
       )}

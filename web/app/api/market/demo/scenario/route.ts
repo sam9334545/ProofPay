@@ -17,6 +17,81 @@ const STREAMFLIX_ADDR = "0x90f79bf6eb2c4f870365e785982e1f101e93b906" as Address;
 const DEMO_SETUP_MSG = "ProofPay DEMO vendor setup";
 const isDemoEnabled = () => process.env.DEMO_MODE === "1";
 
+const EXTRA_DEMO_CATALOG = [
+  {
+    address: "0x15d34aaf54267db7d7c367839aaf71a00a2c6a65" as Address,
+    org: "[DEMO] BytePolish Labs",
+    contact: "Demo Vendor 3",
+    category: "DATA_PROCESSING" as const,
+    title: "Automated Schema & CSV Deduplication [DEMO]",
+    description: "DEMO service: competing automated data-cleaning, schema normalization and JSON/CSV deduplication.",
+    price: 950,
+    floorPrice: 750,
+    turnaroundHours: 6,
+    agentBacked: true,
+  },
+  {
+    address: "0x23618e81e3f5cdf7f54c3d65f7bc0abf5b2e0aa8" as Address,
+    org: "[DEMO] Apex Analytics Cloud",
+    contact: "Demo Vendor 7",
+    category: "DATA_PROCESSING" as const,
+    title: "Enterprise Data Warehouse & CSV Cleanup [DEMO]",
+    description: "DEMO service: high-cost enterprise cleanup used to showcase autonomous rejection when price exceeds per-tx cap.",
+    price: 3500,
+    floorPrice: 3200,
+    turnaroundHours: 2,
+    agentBacked: true,
+  },
+  {
+    address: "0xa0ee7a142d267c1f36714e4a8f75612f20a79720" as Address,
+    org: "[DEMO] VaultData Enterprise",
+    contact: "Demo Vendor 8",
+    category: "DATA_PROCESSING" as const,
+    title: "Automated Bulk CSV Hygiene (Negotiable) [DEMO]",
+    description: "DEMO service: lists at 1650 DemoINR with a 1100 hidden floor so agents can negotiate down under a 1200-1500 cap.",
+    price: 1650,
+    floorPrice: 1100,
+    turnaroundHours: 4,
+    agentBacked: true,
+  },
+  {
+    address: "0x9965507d1a55bcc2695c58ba16fb37d819b0a4dc" as Address,
+    org: "[DEMO] InkFlow Writers",
+    contact: "Demo Vendor 4",
+    category: "LANGUAGE" as const,
+    title: "Executive Summary & Product Brief [DEMO]",
+    description: "DEMO service: write concise summaries, articles, launch copy, Hindi translations and executive briefs.",
+    price: 450,
+    floorPrice: 350,
+    turnaroundHours: 12,
+    agentBacked: true,
+  },
+  {
+    address: "0x976ea74026e726554db657fa54763abd0c3a0aa9" as Address,
+    org: "[DEMO] SignalScope Research",
+    contact: "Demo Vendor 5",
+    category: "RESEARCH" as const,
+    title: "Competitor & Pricing Research Report [DEMO]",
+    description: "DEMO service: competitor benchmarks, pricing analysis and structured market research reports.",
+    price: 600,
+    floorPrice: 480,
+    turnaroundHours: 24,
+    agentBacked: true,
+  },
+  {
+    address: "0x14dc79964da2c08b23698b3d3cc7ca32193d9955" as Address,
+    org: "[DEMO] FrameCraft Studio",
+    contact: "Demo Vendor 6",
+    category: "DESIGN" as const,
+    title: "Video Editing, Reels & UI Design [DEMO]",
+    description: "DEMO service: short-form video edit, YouTube reel cuts, Figma UI review, thumbnail and logo design.",
+    price: 700,
+    floorPrice: 550,
+    turnaroundHours: 24,
+    agentBacked: false,
+  },
+] as const;
+
 export async function GET(req: NextRequest) {
   const s = await authed(req, "owner");
   if (s instanceof NextResponse) return s;
@@ -69,7 +144,8 @@ export async function POST(req: NextRequest) {
       }
       const cleanAcct = db.accounts.find((a) => a.address === CLEANCO_ADDR && a.role === "vendor")!;
       cleanAcct.demo = true;
-      let cleanSvc = db.services.find((x) => x.vendor === CLEANCO_ADDR && x.demo);
+      let cleanSvc = db.services.find((x) => x.vendor === CLEANCO_ADDR && x.demo && x.title.startsWith("Q3 Customer Dataset Cleaning"));
+      if (cleanSvc && !cleanSvc.active) cleanSvc.active = true;
       if (!cleanSvc) {
         const sv = saveService(
           db,
@@ -114,7 +190,8 @@ export async function POST(req: NextRequest) {
       }
       const streamAcct = db.accounts.find((a) => a.address === STREAMFLIX_ADDR && a.role === "vendor")!;
       streamAcct.demo = true;
-      let streamSvc = db.services.find((x) => x.vendor === STREAMFLIX_ADDR && x.demo);
+      let streamSvc = db.services.find((x) => x.vendor === STREAMFLIX_ADDR && x.demo && x.title.startsWith("4K Streaming Team Bundle"));
+      if (streamSvc && !streamSvc.active) streamSvc.active = true;
       if (!streamSvc) {
         const sv = saveService(
           db,
@@ -132,6 +209,40 @@ export async function POST(req: NextRequest) {
           sv.data.demo = true;
           streamSvc = sv.data;
         }
+      }
+
+      // Seed competing & multi-category [DEMO] marketplace listings (zero fake orders/history) for solo multi-agent demos.
+      let extraServicesCount = 0;
+      for (const spec of EXTRA_DEMO_CATALOG) {
+        if (!db.accounts.find((a) => a.address === spec.address && a.role === "vendor")) {
+          createAccount(db, { address: spec.address, role: "vendor" }, { org: spec.org, contact: spec.contact, category: spec.category }, now);
+        }
+        const acct = db.accounts.find((a) => a.address === spec.address && a.role === "vendor")!;
+        acct.demo = true;
+        let svc = db.services.find((x) => x.vendor === spec.address && x.demo && x.title === spec.title);
+        if (svc && !svc.active) svc.active = true;
+        if (!svc) {
+          const sv = saveService(
+            db,
+            acct,
+            {
+              title: spec.title,
+              description: spec.description,
+              category: spec.category,
+              price: spec.price,
+              floorPrice: spec.floorPrice,
+              autoNegotiate: true,
+              agentBacked: spec.agentBacked,
+              turnaroundHours: spec.turnaroundHours,
+            },
+            now
+          );
+          if (sv.ok) {
+            sv.data.demo = true;
+            svc = sv.data;
+          }
+        }
+        if (svc) extraServicesCount++;
       }
 
       // Create Agent A ($5,000 DemoUSD) if not already present in this demo run.
@@ -161,6 +272,7 @@ export async function POST(req: NextRequest) {
         agentA,
         cleanService: cleanSvc,
         streamService: streamSvc,
+        extraServicesCount,
       };
     });
     if (out instanceof NextResponse) return out;

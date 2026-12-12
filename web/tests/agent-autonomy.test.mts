@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Agent } from "../lib/agents.ts";
 import { decideByRules } from "../lib/agent-brain.ts";
 import type { Service } from "../lib/market.ts";
 import type { Db } from "../lib/market-store.ts";

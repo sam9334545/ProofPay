@@ -18,12 +18,18 @@ s, d = own.req("POST", "/api/market/demo/scenario", {
     "cleanSignature": e2e_lib._node("message", CLEANCO_KEY, "ProofPay DEMO vendor setup"),
     "streamSignature": e2e_lib._node("message", STREAMFLIX_KEY, "ProofPay DEMO vendor setup"),
 })
-ok(s == 200 and d["agentA"]["name"] == "Agent A (Acme)" and d["cleanService"]["demo"] is True, "demo setup created Agent A + [DEMO] vendors")
+ok(s == 200 and d["agentA"]["name"] == "Agent A (Acme)" and d["cleanService"]["demo"] is True and d.get("extraServicesCount") == 6, "demo setup created Agent A + [DEMO] vendors + 6 extra multi-category DEMO listings")
+s_sv, d_sv = own.req("GET", "/api/market/services")
+ok(s_sv == 200 and any("[DEMO] BytePolish" in sv.get("vendorName", "") for sv in d_sv["services"]), "competing [DEMO] BytePolish Labs listing available for discovery")
+ok(any("[DEMO] Apex Analytics" in sv.get("vendorName", "") for sv in d_sv["services"]) and any("[DEMO] VaultData" in sv.get("vendorName", "") for sv in d_sv["services"]), "over-cap and negotiable [DEMO] vendors available")
+ok(len(own.req("GET", "/api/market/orders")[1]["orders"]) == 0, "demo setup creates zero fake orders or fake history")
 A = d["agentA"]["id"]
 CLEAN_SV = d["cleanService"]["id"]
 STREAM_SV = d["streamService"]["id"]
 
 ok(own.sign(A) == 200, "owner manually signs Agent A (v2 + AgentRegistry)")
+s_dry, d_dry = own.req("POST", f"/api/market/agents/{A}/run", {"goal": "enterprise CSV data cleanup", "dryRun": True})
+ok(s_dry == 200 and any("Enterprise Data Warehouse" in r.get("title", "") and "cap" in r.get("reason", "").lower() for r in d_dry.get("rejectedCandidates", [])), "autonomous dryRun visibly rejects over-cap [DEMO] Apex Analytics Cloud")
 
 s, d = own.req("POST", "/api/market/demo/scenario", {"step": "create_helper", "parentId": A})
 ok(s == 200 and d["helperB"]["budget"] == 1500, "Helper B created with 1500 budget")
@@ -159,6 +165,11 @@ stranger2 = C()
 ok(stranger2.login("vendor")[0] == 200, "an unrelated vendor logs in")
 s, so = stranger2.req("GET", "/api/market/orders")
 ok(all(o["id"] != JOB_ORDER for o in so.get("orders", [])) and "al@example.com" not in json.dumps(so), "an unrelated vendor cannot see the order or the file")
+ok(own.req("POST", f"/api/market/orders/{JOB_ORDER}", {"action": "message", "text": "Please deduplicate by email."})[0] == 200, "owner sends private order message")
+ok(ven.req("POST", f"/api/market/orders/{JOB_ORDER}", {"action": "message", "text": "On it, keeping newest rows."})[0] == 200, "vendor replies on order thread")
+ok(stranger2.req("POST", f"/api/market/orders/{JOB_ORDER}", {"action": "message", "text": "intruder"})[0] in (403, 404), "stranger blocked from order chat")
+s_vid, d_vid = own.req("POST", f"/api/market/agents/{JOB_AGENT}/job", {"job": "edit my video for 500 rupees"})
+ok(s_vid == 200 and d_vid.get("needsFile") is False and "link" in (d_vid.get("needs") or []), "non-file video job asks for link instead of file")
 ok(ven.req("POST", f"/api/market/orders/{JOB_ORDER}", {"action": "accept"})[0] == 200, "the vendor accepts")
 s, dv = ven.req("POST", f"/api/market/orders/{JOB_ORDER}", {"action": "submit", "name": "cleaned.csv", "text": "id,name,email\n1,Al,al@example.com\n2,Bo,bo@example.com\n"})
 ok(s == 200 and dv["status"] == "SUBMITTED", "the vendor uploads the cleaned file")

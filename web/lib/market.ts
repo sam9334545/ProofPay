@@ -70,8 +70,17 @@ export type Verdict = {
 
 export type Criteria = { format: "any" | "csv" | "json" | "txt"; minChars: number; notes: string };
 
-/** A file the owner (through the agent) hands to the vendor with an order. Text only, so the vendor can read and download it safely. */
-export type OrderInput = { name: string; size: number; sha256: string; text: string; attachedAt: number };
+/** Inputs the owner (through the agent) hands to the vendor with an order: text file, links, and/or brief. */
+export type OrderInput = {
+  name?: string;
+  size?: number;
+  sha256?: string;
+  text?: string;
+  links?: string[];
+  brief?: string;
+  attachedAt: number;
+};
+export type OrderMessage = { id: string; sender: "owner" | "vendor"; text: string; at: number };
 export const MAX_INPUT_CHARS = 100_000;
 
 export type Deliverable = {
@@ -214,8 +223,10 @@ export type Order = {
   negotiation?: { id: string; floor: number };
   dispute?: DisputeRecord;
   reason?: string;
-  /** The buyer's file for the vendor, if the job needed one. */
+  /** The buyer's file, links, and/or brief for the vendor. */
   input?: OrderInput;
+  /** Per-order thread between owner and vendor (contents private to participants; hashes logged in Black Box). */
+  messages?: OrderMessage[];
   deliverable?: Deliverable;
   demo?: boolean;
 };

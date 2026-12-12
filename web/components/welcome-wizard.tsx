@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { CATEGORIES, type Category } from "@/lib/agents";
+import { promptGuideAfterLogin } from "@/components/guardian-guide";
 import { demoAccount, loginAccount, setLoginKey, findMetaMask, switchToBaseSepolia } from "@/lib/wallet-client";
 
 type Step = 0 | 1 | 2;
@@ -123,7 +124,10 @@ export function WelcomeWizard() {
   const afterSignIn = async (walletAddr: string) => {
     setAddress(walletAddr);
     const r = await fetch("/api/market/account").then((x) => x.json()).catch(() => null);
-    if (r?.account) return router.push(home);
+    if (r?.account) {
+      promptGuideAfterLogin();
+      return router.push(home);
+    }
     if (mode === "login") {
       setMode("signup");
       setNotice(`We could not find a ${role} account for this wallet, so let's create one.`);
@@ -491,7 +495,7 @@ export function WelcomeWizard() {
                 ? "Next you list what you sell and answer requests from agents. No funds move at any step."
                 : "Next you create agents and set what each one may spend. No funds move at any step."}
             </p>
-            <Link href={home} data-guide="wizard-open" className={`${primary} mt-7 block text-center`}>
+            <Link href={home} data-guide="wizard-open" onClick={() => promptGuideAfterLogin()} className={`${primary} mt-7 block text-center`}>
               {role === "vendor" ? t("Open your vendor dashboard") : t("Open your dashboard")}
             </Link>
             <Link href="/" className="mt-4 block text-center text-sm text-ink-soft underline">

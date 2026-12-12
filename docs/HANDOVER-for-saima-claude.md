@@ -49,28 +49,16 @@ It writes to whatever `DATABASE_URL` points at. To seed the live database, ask S
 **A real seller** (to show both sides): open the site in a second browser window, "Get started" → choose seller → Sign up → "Verify your business" → add a service and set "My selling agent". The full script with sample values is in `docs/RECORDING-SCRIPT.md`.
 
 ## 3. Put it on the live site
-The live site updates from `main`. `main` got new commits on 12 December that `dev` does not have, so merging has conflicts.
+The live site updates from `main`. The clashes between `main` and `dev` are already fixed on `dev` (the newest `main` of 12 December is merged in, keeping both sides' features).
 
-```bash
-git switch dev
-git fetch origin
-git merge origin/main
-```
-When this file was written, these files conflicted:
-- `web/app/api/market/agents/[id]/job/route.ts`
-- `web/components/dashboard/agent-job.tsx`
-- `web/components/dashboard/dashboard.tsx`
-- `web/components/welcome-wizard.tsx`
-- `web/lib/agent-orchestrator.ts`
-- `web/lib/guide.ts`
-
-Keep **both** sides' features: do not just take one side of a whole file. Both branches changed the Guardian guide, the dashboard and the sample sellers. Also check `web/app/api/market/demo/scenario/route.ts`, which merges by itself but adds sample sellers from `main`.
-
-After resolving:
+1. Run the checks:
 ```bash
 cd web && npx tsc --noEmit && npm run lint && npm test && npm run build
 ```
-Click through once: log in, order 100 laptops, open Processing, Orders and Proof, and try the tools on the home page. Then commit the merge, run `git push origin dev:refs/heads/dev`, and open a pull request from `dev` into `main`. Merge it only when Saima says yes.
+2. Click through once: log in, order 100 laptops, open Processing, Orders and Proof, try the tools on the home page, and give an agent a job with a file.
+3. Open a pull request from `dev` into `main`. Merge it only when Saima says yes.
+
+If GitHub says it cannot merge automatically, `main` has moved again: run `git fetch origin && git merge origin/main`, keep both sides, rerun the checks and push `dev`.
 
 ### Settings on Vercel (Project → Settings → Environment Variables)
 Saima or the project owner enters the values. Do not put them in the code.

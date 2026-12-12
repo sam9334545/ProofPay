@@ -11,6 +11,7 @@ import { BuyerHome } from "@/components/dashboard/buyer-home";
 import { HowItWorks } from "@/components/dashboard/how-it-works";
 import { AgentTree } from "@/components/dashboard/agent-tree";
 import { DatasetsPanel } from "@/components/dashboard/datasets-panel";
+import { FeatureShowcase } from "@/components/dashboard/feature-showcase";
 import { GuidedDemo } from "@/components/dashboard/guided-demo";
 import { GuardianGuide, finishShop, useExplored, useShopDone, useVoiceDone } from "@/components/guardian-guide";
 import { dashboardScene, demoProgress, exploreScene, journeyScene } from "@/lib/guide";
@@ -87,6 +88,7 @@ export function Dashboard() {
   const [ordersLoaded, setOrdersLoaded] = useState(false);
   // The home tab shows only the Guardian; totals, agents and activity open on request.
   const [details, setDetails] = useState(false);
+  const [showcaseOpen, setShowcaseOpen] = useState(false);
   const [contracts, setContracts] = useState<ContractInfo | null>(null);
   const statuses = useRef<Map<string, string> | null>(null);
   const [demoEnabled, setDemoEnabled] = useState<boolean | null>(null);
@@ -400,6 +402,9 @@ export function Dashboard() {
               <p className="mt-1 text-sm text-ink-soft">Create agents, give each a budget, and let them buy from vendors. You approve every payment.</p>
             </div>
             <div className="flex flex-wrap gap-2">
+              <button type="button" data-guide="feature-showcase" onClick={() => setShowcaseOpen((v) => !v)} className={`border-2 border-ink px-3.5 py-2.5 text-sm font-medium ${showcaseOpen ? "bg-verified text-paper" : "bg-paper-raised text-ink hover:bg-paper"}`}>
+                {showcaseOpen ? "Hide showcase" : "Feature showcase"}
+              </button>
               <button type="button" data-guide="demo-toggle" onClick={() => setDemoOpen((v) => !v)} className="border-2 border-ink bg-paper-raised px-3.5 py-2.5 text-sm font-medium text-ink hover:bg-paper">
                 {demoOpen ? "Hide 4-min demo" : "4-min guided demo"}
               </button>
@@ -423,6 +428,18 @@ export function Dashboard() {
               <strong>EMERGENCY KILL SWITCH ACTIVE:</strong> All active agents were revoked and new purchases are blocked.
               {killState.reason ? ` Reason: ${killState.reason}` : ""}
             </div>
+          )}
+
+          {showcaseOpen && (
+            <FeatureShowcase
+              onJump={(targetTab, targetView, note) => {
+                setTab(targetTab);
+                if (targetView) setView(targetView);
+                setShowcaseOpen(false);
+                if (note) setToast(note);
+              }}
+              onClose={() => setShowcaseOpen(false)}
+            />
           )}
 
           {demoOpen && (
@@ -606,6 +623,11 @@ export function Dashboard() {
                 : journeyScene({ phase: procure.phase, talked: procure.talked, auto: procure.mode === "auto", tab, orders: orders.length, seenProof, done: finale === "done" })
           }
           onContinue={explored && !demoOpen ? () => setFinale("open") : finishExplore}
+          onShowcase={() => {
+            setShowcaseOpen(true);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+          autoAsk
         />
       )}
     </>

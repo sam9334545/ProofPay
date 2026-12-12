@@ -32,6 +32,8 @@ function describe(role: Role, i: ActivityItem): { text: string; tone: string } {
       return { text: mine(`${who} submitted court counter-evidence`, "You submitted court counter-evidence"), tone: "bg-authority" };
     case "DISPUTE_SETTLED":
       return { text: `Negotiation Court settled (${String(e.payload.vendorPayout ?? 0)} / ${String(e.payload.ownerRefund ?? 0)} refund).`, tone: "bg-verified" };
+    case "MESSAGE_SENT":
+      return { text: mine(e.actor === "owner" ? "You sent a message on the order" : `${who} sent a message on the order`, e.actor === "vendor" ? "You sent a message on the order" : `${who} sent a message on the order`), tone: "bg-authority" };
     case "PAYMENT_RELEASED":
       return { text: mine(`You paid ${amt} to ${who}`, `${who} paid you ${amt}`), tone: "bg-verified" };
     case "EXPIRED_REFUNDED":

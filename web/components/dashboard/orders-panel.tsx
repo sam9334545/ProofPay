@@ -2,6 +2,7 @@
 
 import { SavedBargain } from "@/components/dashboard/live-bargain";
 import { OrderInputFile } from "@/components/order-input-file";
+import { OrderThread } from "@/components/order-thread";
 import { useState } from "react";
 import { AnchorButton } from "@/components/anchor-button";
 import { ShareReceipt } from "@/components/share-receipt";
@@ -341,6 +342,7 @@ function Card({ order, now, open, onToggle, onChange }: { order: Order; now: num
               {error}
             </p>
           )}
+          <OrderThread order={order} who="owner" now={now} onSent={onChange} />
           <Log id={order.id} now={now} />
           {order.anchorStatus && (
             <div className="flex flex-wrap items-center justify-between gap-2 border border-line bg-paper px-3 py-2 font-mono text-[0.7rem] text-ink-soft">
