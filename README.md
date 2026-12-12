@@ -19,7 +19,7 @@ ProofPay lets users define exact spending boundaries for AI agents (budget, per-
 > [!NOTE]
 > **Real vs. Simulated Boundaries:**
 > - **Real:** EIP-191 wallet sign-in, EIP-712 v2 signed spending limits, deterministic Guardian rule enforcement, depth-3 attenuated helper delegation, deployed Base Sepolia Solidity contracts & on-chain custom reverts, AES-256-GCM agent key encryption, autonomous discovery/negotiation/escrow-locking loops, SHA-256 hash-chained receipts (`/verify/[token]`), Neon PostgreSQL storage, and live OpenAI/Gnani calls when configured.
-> - **Simulated:** Token balances and escrow payouts use simulated **`DemoINR`** (backed by the 6-decimal **`DemoUSD`** testnet ERC-20 token, zero monetary value). Digital Immune System (`SIMULATED · ADVISORY ONLY`), Time Machine historical replay, offline GSTIN check-digit invoices, and `[DEMO]` CleanCo sample CSV deliveries are simulated evaluation features. *(Some screenshots below capture the earlier `DemoUSD` UI label prior to the `DemoINR` / Hindi / GST update.)*
+> - **Simulated:** Token balances and escrow payouts use simulated **`DemoINR`** (backed by the 6-decimal **`DemoUSD`** testnet ERC-20 token, zero monetary value). Digital Immune System (`SIMULATED · ADVISORY ONLY`), Time Machine historical replay, offline GSTIN check-digit invoices, and `[DEMO]` CleanCo sample CSV deliveries are simulated evaluation features.
 
 ![ProofPay System Architecture](docs/architecture.svg)
 
