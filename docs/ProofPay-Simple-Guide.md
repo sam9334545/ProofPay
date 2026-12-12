@@ -27,7 +27,7 @@ The features are not separate. They are **one purchase, told in 8 steps**. Alway
 |---|---|---|
 | **1. Log in** | Prove who you are. No password. | Wallet login, Demo wallet (one click), English / हिन्दी switch |
 | **2. Set limits** | You sign the rules once: budget, per-purchase cap, category, vendors, expiry. The agent can never change them. | Signed spending limits, Helper agents (a helper gets equal or tighter limits), Guardian guide (the tour for new visitors) |
-| **3. Give the job** | Tell the agent what you need. It picks a vendor that fits and shows why. | **Let it shop** (type the job, see the evidence table), Voice assistant (English and Hindi), API / SDK / MCP for outside agents, Run autonomously |
+| **3. Give the job** | Tell the agent what you need. It picks a vendor that fits and shows why. | **Hands-off job** (type the job and the spend, upload your file, press Assign; the agent hires its own helpers and sends the file to the vendor), Let it shop (evidence table), Voice assistant (English and Hindi), API / SDK / MCP for outside agents, Run autonomously |
 | **4. Guard** | Every purchase is checked against your limits. A bad one is blocked, with a reason in plain words. | **Guardian** (rule engine), smart-contract check ("Verify real EVM revert") |
 | **5. Hold** | Money waits in escrow. The vendor is not paid yet. | Escrow, Negotiation (price talk) |
 | **6. Deliver** | The vendor delivers. The delivery is checked. | Delivery checks, Disputes, Negotiation Court (split payment) |
@@ -58,7 +58,7 @@ The features are not separate. They are **one purchase, told in 8 steps**. Alway
 | 1 | Landing page | "AI agents can now spend money. That is risky. ProofPay makes it safe." | 15 s |
 | 2 | Click **Get started** and log in with the demo wallet | "No password. A wallet is your identity." | 15 s |
 | 3 | Create an agent, **sign the limits** | "I set the limits once. The agent cannot change them." | 30 s |
-| 4 | Type a job in **Let it shop**, run it, show the **evidence table** | "I say what I need. The agent compares vendors and picks a fitting one. Not random." | 40 s |
+| 4 | In **Hands-off**, type "clean my customer data for 1000 rupees", upload a small file, press **Assign**, open the small log and then "How it was done" | "I only say what I need and what to spend. The agent hires a helper, gives it a small budget, picks the vendor and sends my file. The rest of my money stays safe." | 50 s |
 | 5 | Try a **bad purchase**, show the **Guardian block** and its reason | "This is outside my limits. Blocked, with a reason. The smart contract rejects it too." | 30 s |
 | 6 | Open the **escrow order**, show the delivery and checks | "The money is held. The vendor delivers. We check the delivery." | 30 s |
 | 7 | **Approve and release**, show the GST invoice | "I approve. The vendor is paid. The invoice is ready." | 20 s |

@@ -30,11 +30,23 @@ This follows the **Guardian guide** (the robot helper inside the app), in the sa
 - **Say to the camera:** "I can just talk to it, in English or Hindi."
 - **Why use it:** no forms. Fastest way to create an agent with a budget. Good for people who prefer speaking.
 
-### Step 2 of 9. Watch the agent shop by itself ("Let it shop")
-- **Click:** **Let it shop**. Type the job (for example "clean my customer data"), run it.
-- **Show:** the **evidence table**: which vendors it compared (price, time, match) and why it chose one.
-- **Say:** "The agent picks a fitting vendor from the marketplace and shows why. It is not random."
-- **Why use it:** the owner does not have to search. The reasons are visible, so the choice can be trusted and checked.
+### Step 2 of 9. Hand the agent a whole job (hands-off)
+- **Click:** in the agent card, the **Hands-off** box. Type the job and the spend, for example: `clean my customer data for 1000 rupees`.
+- **The agent asks for your file.** Click **Upload a file** and pick a small CSV or TXT (up to 100 KB). Or click "Continue without a file".
+- **Send to vendor (optional):** type your friend's vendor name, so the job always goes to that vendor. Leave it empty to let the agent choose.
+- **Click:** **Assign to Agent**. It shows "Assigned. The agent is working on it", then a short log: got the job, attached the file, chose a vendor, money locked in escrow, waiting for the vendor.
+- **Click** "How it was done: money and helpers" to show the budget split: the agent used 1000 of its 5000, gave a helper 900, and kept 4000 safe.
+- **Say:** "I only said what I need and how much to spend. The agent hired a helper by itself, gave it a small budget, picked the vendor and locked the money. The rest of my budget is untouched."
+- **Why use it:** the owner does not manage helpers or search vendors. If a helper goes wrong, it can only lose its small share, never the whole budget.
+
+#### Live vendor moment (your friend)
+1. Your friend logs in as a **Vendor** and lists a data-cleaning service.
+2. You assign the job with their vendor name in "Send to vendor".
+3. In their vendor dashboard they open the new order: **The buyer's file for you**. They click **Download the file**, accept the order, and use **Deliver your work** to upload the cleaned file.
+4. Back on your screen, open **Orders**: **The file your agent sent** and **What was delivered**. Read the result, check the automatic checks, then **Release** the payment (or reject it).
+- **Say:** "The vendor received my file, did the work, and sent it back. I decide whether to pay."
+
+> Demo vendors ([DEMO] CleanCo) deliver by themselves so the flow can be shown without a second person. A real vendor is never faked: the agent waits for their delivery.
 
 ### Step 3 of 9. Open the guided demo
 - **Click:** the **guided demo** toggle (the Guardian: "Open the guided demo and I'll take you through it").
@@ -98,7 +110,7 @@ Show each for two seconds with one line:
 1. Landing: **Get started**
 2. **Log in** (demo wallet, Owner)
 3. **Voice**: talk to the app
-4. **Let it shop**: agent decides, evidence table
+4. **Hands-off job**: type the job and spend, upload the file, Assign, open the small log
 5. **Open guided demo**
 6. **Sign** Agent A's limits
 7. **Helper** with smaller limits

@@ -56,7 +56,14 @@ export function dashboardScene(p: ReturnType<typeof demoProgress>, ui: Ui, agent
   const sh = ui.demoEnabled ? 1 : 0;
   const total = ui.demoEnabled ? 9 : 4;
   const say = (n: number, targets: string[], text: string, mood: Mood = "point"): Scene => ({ id: `${n + 1 + sh}:${targets[0]}`, targets, text, mood, step: n + 1 + sh, total });
-  const shopping = (): Scene => ({ id: "2:agent-shop", targets: ["agent-shop"], text: "Now watch your agent decide by itself. It looks at the marketplace and picks what to buy.", mood: "cheer", step: 2, total });
+  const shopping = (): Scene => ({
+    id: "2:agent-job",
+    targets: ["agent-job", "agent-shop"],
+    text: "Now hand your agent a job. Type what you need and what to spend, add your file if it asks, then press Assign. It hires its own helpers and does the rest.",
+    mood: "cheer",
+    step: 2,
+    total,
+  });
   const voiceDone = ui.voiceDone || agents.some((a) => a.via === "voice" && a.capsule);
 
   if (ui.signing) {

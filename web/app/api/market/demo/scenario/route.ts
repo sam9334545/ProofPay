@@ -84,6 +84,23 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      // A small listing too, so a small job ("data cleaning for 1000 rupees") has something that fits.
+      if (!db.services.find((x) => x.vendor === CLEANCO_ADDR && x.demo && x.title.startsWith("Quick CSV Tidy-up"))) {
+        const quick = saveService(
+          db,
+          cleanAcct,
+          {
+            title: "Quick CSV Tidy-up [DEMO]",
+            description: "DEMO service: fast clean-up of one small synthetic sample CSV file.",
+            category: "DATA_PROCESSING",
+            price: 800,
+            turnaroundHours: 12,
+          },
+          now
+        );
+        if (quick.ok) quick.data.demo = true;
+      }
+
       const streamSess = { address: STREAMFLIX_ADDR, role: "vendor" as const };
       if (!db.accounts.find((a) => a.address === STREAMFLIX_ADDR && a.role === "vendor")) {
         createAccount(db, streamSess, { org: "[DEMO] StreamFlix Entertainment", contact: "Demo Vendor 2", category: "ENTERTAINMENT" }, now);

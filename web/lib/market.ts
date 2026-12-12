@@ -62,6 +62,10 @@ export type Verdict = {
 
 export type Criteria = { format: "any" | "csv" | "json" | "txt"; minChars: number; notes: string };
 
+/** A file the owner (through the agent) hands to the vendor with an order. Text only, so the vendor can read and download it safely. */
+export type OrderInput = { name: string; size: number; sha256: string; text: string; attachedAt: number };
+export const MAX_INPUT_CHARS = 100_000;
+
 export type Deliverable = {
   name: string;
   size: number;
@@ -202,6 +206,8 @@ export type Order = {
   negotiation?: { id: string; floor: number };
   dispute?: DisputeRecord;
   reason?: string;
+  /** The buyer's file for the vendor, if the job needed one. */
+  input?: OrderInput;
   deliverable?: Deliverable;
   demo?: boolean;
 };

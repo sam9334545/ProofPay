@@ -127,7 +127,7 @@ export type Agent = {
   suspendedAt?: number;
   suspendedReason?: string;
   revokedAt?: number;
-  via: "voice" | "manual";
+  via: "voice" | "manual" | "delegated";
   createdAt: number;
   /** Interaction mode: autonomous executes within limits; ask_owner always requires explicit owner confirmation. */
   mode?: AgentMode;

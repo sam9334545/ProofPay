@@ -128,4 +128,52 @@ ok(other_owner.req("POST", "/api/market/demo/scenario", {"step": "vendor_deliver
 retry_codes = [own.req("POST", f"/api/market/anchors/retry?orderId={O2}", {})[0] for _ in range(11)]
 ok(429 in retry_codes, "anchor retry enforces 10/hr wallet rate limit (returns 429 on excess)")
 
+# Hands-off mode: one job sentence with an amount. The agent asks for the file, hires a helper itself, shares the money,
+# sends the file to the vendor we named, and waits for their delivery. The owner then reviews and pays.
+s, d = own.req("POST", "/api/market/agents", {"draft": {"task": "Data work", "category": "DATA_PROCESSING", "budget": 5000, "parentId": None, "ttlHours": 24}, "via": "manual"})
+JOB_AGENT = d["id"]
+ok(own.sign(JOB_AGENT) == 200, "hands-off agent is signed by the owner")
+JOB = "clean my customer data for 1000 rupees"
+s, d = own.req("POST", f"/api/market/agents/{JOB_AGENT}/job", {"job": JOB})
+ok(s == 200 and d.get("needsFile") is True and "file" in d["ask"].lower(), "the agent asks for the file before it goes anywhere")
+FILE = {"name": "customers.csv", "text": "id,name,email\n1,Al,al@example.com\n1,Al,al@example.com\n2,Bo,bo@example.com\n"}
+s, d = own.req("POST", f"/api/market/agents/{JOB_AGENT}/job", {"job": JOB, "file": {"name": "bad.bin", "text": "a\u0000b"}})
+ok(s == 400, "a binary file is refused")
+s, d = own.req("POST", f"/api/market/agents/{JOB_AGENT}/job", {"job": JOB, "file": {"name": "big.csv", "text": "x" * 100_001}})
+ok(s == 400, "a file over 100 KB is refused")
+s, d = own.req("POST", f"/api/market/agents/{JOB_AGENT}/job", {"job": JOB, "file": FILE, "vendor": "no such vendor"})
+ok(s == 404, "naming a vendor that does not exist is refused, not guessed")
+s, d = own.req("POST", f"/api/market/agents/{JOB_AGENT}/job", {"job": JOB, "file": FILE, "vendor": "Vendor X"})
+ok(s == 200 and d["delegated"] is True and len(d["parts"]) == 1, "the agent hired a helper by itself for the job")
+part = d["parts"][0]
+ok(part["helper"]["budget"] == 900 and d["budget"]["kept"] == 4100 and d["budget"]["jobBudget"] == 1000, "it gave the helper 900 of the 1000 and kept 4100 untouched")
+ok(bool(part.get("why")) and part["outcome"] == "FUNDED_ON_CHAIN_READY" and part["vendor"] == "Vendor X", "it sent the job to the vendor we named and funded the escrow")
+ok(part["waitingForVendor"] is True and part["delivered"] is False, "a real vendor is never faked: the agent waits for their delivery")
+JOB_ORDER = part["orderId"]
+s, vo = ven.req("GET", "/api/market/orders")
+vorder = next((o for o in vo["orders"] if o["id"] == JOB_ORDER), None)
+ok(vorder is not None and vorder["input"]["name"] == "customers.csv" and "al@example.com" in vorder["input"]["text"], "the vendor receives the buyer's file")
+s, oo = own.req("GET", "/api/market/orders")
+ok(any(o["id"] == JOB_ORDER and o.get("input") for o in oo["orders"]), "the owner sees the file they sent")
+stranger2 = C()
+ok(stranger2.login("vendor")[0] == 200, "an unrelated vendor logs in")
+s, so = stranger2.req("GET", "/api/market/orders")
+ok(all(o["id"] != JOB_ORDER for o in so.get("orders", [])) and "al@example.com" not in json.dumps(so), "an unrelated vendor cannot see the order or the file")
+ok(ven.req("POST", f"/api/market/orders/{JOB_ORDER}", {"action": "accept"})[0] == 200, "the vendor accepts")
+s, dv = ven.req("POST", f"/api/market/orders/{JOB_ORDER}", {"action": "submit", "name": "cleaned.csv", "text": "id,name,email\n1,Al,al@example.com\n2,Bo,bo@example.com\n"})
+ok(s == 200 and dv["status"] == "SUBMITTED", "the vendor uploads the cleaned file")
+s, d2 = own.req("GET", "/api/market/agents")
+helpers = [a for a in d2["agents"] if a.get("parentId") == JOB_AGENT]
+ok(len(helpers) == 1 and helpers[0]["capsule"]["delegatedBy"], "the helper shows in the agent tree with a delegated, parent-signed capsule")
+s, d3 = own.req("POST", f"/api/market/agents/{JOB_AGENT}/job", {"job": "clean data for 99999 rupees and check emails", "noFile": True})
+ok(s == 200 and d3["budget"]["jobBudget"] <= 4100, "an amount bigger than the agent has is capped to what it has free")
+
+# Same, aimed at the demo listing: the demo vendor receives the file, delivers, the checks pass and the agent pays by itself.
+s, d = own.req("POST", "/api/market/agents", {"draft": {"task": "Quick CSV tidy-up", "category": "DATA_PROCESSING", "budget": 3000, "parentId": None, "ttlHours": 24}, "via": "manual"})
+DEMO_JOB_AGENT = d["id"]
+ok(own.sign(DEMO_JOB_AGENT) == 200, "second hands-off agent signed")
+s, d = own.req("POST", f"/api/market/agents/{DEMO_JOB_AGENT}/job", {"job": "fast clean-up of one small synthetic sample file for 1000 rupees", "file": FILE, "vendor": "CleanCo"})
+p2 = d["parts"][0] if s == 200 else {}
+ok(s == 200 and "[DEMO]" in (p2.get("vendor") or "") and p2.get("delivered") and p2.get("released"), "hands-off job with the demo vendor: hired, funded, delivered, checked and paid, with no human clicks (%s)" % p2.get("vendor"))
+
 print("ALL DEMO AND NEW FEATURE E2E CHECKS PASSED")

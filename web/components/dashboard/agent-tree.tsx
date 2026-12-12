@@ -14,6 +14,8 @@ import {
 } from "@/lib/agents";
 import { isLegacyCapsule, capsuleToW3CVC } from "@/lib/capsule";
 import { api } from "@/lib/market-client";
+import { AgentJob } from "@/components/dashboard/agent-job";
+import { finishShop } from "@/components/guardian-guide";
 
 type AgentRunStepView = {
   step: string;
@@ -326,6 +328,9 @@ function Node({
           )}
         </div>
 
+        {live && agent.capsule && !agent.parentId && agent.mode !== "ask_owner" && (
+          <AgentJob agentId={agent.id} agentName={agent.name} budgetLeft={remaining(agents, agent)} onDone={() => { finishShop(); onRefresh?.(); }} />
+        )}
         {panel === "run" && live && agent.capsule && (
           <div className="mt-4 space-y-3 border-t-2 border-ink pt-3 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">

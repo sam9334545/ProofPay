@@ -58,7 +58,7 @@ test("celebrates when the proof is anchored and shared", () => {
 
 test("without demo mode it guides the three basic steps instead", () => {
   assert.deepEqual(scene([], [], { demoEnabled: false }).targets, ["new-agent"]);
-  assert.deepEqual(scene([a(signed)], [], { demoEnabled: false }).targets, ["agent-shop"]);
+  assert.deepEqual(scene([a(signed)], [], { demoEnabled: false }).targets, ["agent-job", "agent-shop"]);
   assert.deepEqual(scene([a(signed)], [legit()], { demoEnabled: false }).targets, ["order-release", "order-fund", "tab-orders"]);
 });
 
@@ -109,8 +109,8 @@ test("the guide asks only on a first visit", () => {
 test("after the voice step the agent shops by itself, then the demo is offered", () => {
   const signed = { id: "A", name: "Cleaner", status: "active", via: "voice", capsule: { hash: "0x1" } };
   const s = scene([signed], [], { demoOpen: false, shopDone: false });
-  assert.deepEqual(s.targets, ["agent-shop"]);
+  assert.deepEqual(s.targets, ["agent-job", "agent-shop"]);
   assert.equal(s.step, 2);
   assert.deepEqual(scene([signed], [], { demoOpen: false }).targets, ["demo-toggle"]);
-  assert.deepEqual(scene([signed], [], { demoEnabled: false, shopDone: false }).targets, ["agent-shop"]);
+  assert.deepEqual(scene([signed], [], { demoEnabled: false, shopDone: false }).targets, ["agent-job", "agent-shop"]);
 });

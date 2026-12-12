@@ -104,6 +104,11 @@ export type StoredCapsule = {
   version?: "1" | "2";
   verifyingContract?: string;
   agentWallet?: string;
+  /**
+   * Set only on a helper's capsule that its parent agent signed by itself (autonomous delegation).
+   * It is the parent's agent wallet, which the owner registered with a wallet signature.
+   */
+  delegatedBy?: string;
 };
 
 export const centsOf = (n: number | undefined): bigint => (n !== undefined && Number.isFinite(n) && n > 0 ? BigInt(Math.round(n * 100)) : BigInt(0));
@@ -311,13 +316,18 @@ function fieldsForStored(f: CapsuleFields, c: StoredCapsule): CapsuleFields {
  * Full check: the stored document still hashes to what was signed, still matches the agent's current limits,
  * and the signature recovers to the owner. Handles both v2 and legacy v1 capsules cleanly.
  */
-export async function verifyCapsule(f: CapsuleFields, c: StoredCapsule): Promise<CapsuleCheck> {
+export async function verifyCapsule(f: CapsuleFields, c: StoredCapsule, opts?: { parentWallet?: string }): Promise<CapsuleCheck> {
   const intact = capsuleIntact(f, c);
   if (!intact.ok) return intact;
   const eff = fieldsForStored(f, c);
   const signer = await recoverSigner(typedDataFor(eff, c.nonce), c.signature);
   if (!signer) return { ok: false, reason: "The signature is malformed." };
-  if (signer !== f.owner.toLowerCase()) return { ok: false, reason: "The signature was not made by the owner's wallet." };
+  if (c.delegatedBy) {
+    // A helper signed by its parent agent: valid only if that is exactly the parent's registered agent wallet.
+    if (!opts?.parentWallet || c.delegatedBy.toLowerCase() !== opts.parentWallet.toLowerCase() || signer !== c.delegatedBy.toLowerCase()) {
+      return { ok: false, reason: "This helper was not signed by its parent agent's wallet." };
+    }
+  } else if (signer !== f.owner.toLowerCase()) return { ok: false, reason: "The signature was not made by the owner's wallet." };
   if (c.signer.toLowerCase() !== signer) return { ok: false, reason: "The recorded signer does not match the signature." };
   return { ok: true, reason: null };
 }
@@ -329,7 +339,8 @@ export function capsuleIntact(f: CapsuleFields, c: StoredCapsule | undefined | n
   const json = capsuleJson(eff, c.nonce);
   if (json !== c.json) return { ok: false, reason: "The agent's limits no longer match what the owner signed." };
   if (capsuleHash(json) !== c.hash) return { ok: false, reason: "The signed document was changed." };
-  if (c.signer.toLowerCase() !== f.owner.toLowerCase()) return { ok: false, reason: "The signer is not the owner." };
+  const byParent = !!c.delegatedBy && c.signer.toLowerCase() === c.delegatedBy.toLowerCase();
+  if (!byParent && c.signer.toLowerCase() !== f.owner.toLowerCase()) return { ok: false, reason: "The signer is not the owner." };
   return { ok: true, reason: null };
 }
 
