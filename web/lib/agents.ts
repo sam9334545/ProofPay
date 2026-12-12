@@ -10,7 +10,8 @@
  */
 export const CURRENCY = "DemoINR";
 export const MAX_BUDGET = 50_000_000;
-export const MAX_AGENTS = 12;
+/** Each new purchase uses its own agent, so this leaves room for many demo runs. */
+export const MAX_AGENTS = 60;
 
 export const CATEGORIES = [
   { id: "DATA_PROCESSING", label: "Data processing" },

@@ -1626,8 +1626,9 @@ export function marketInsights(db: Db, s: Session, categoryParam: string | undef
 
 /* ----------------------------------------------------------- negotiation */
 
-const MAX_NEGOTIATIONS_PER_DAY = 20;
-const MAX_OPEN_NEGOTIATIONS = 5;
+// Demo mode allows many rehearsals in one day.
+const MAX_NEGOTIATIONS_PER_DAY = process.env.DEMO_MODE === "1" ? 500 : 20;
+const MAX_OPEN_NEGOTIATIONS = process.env.DEMO_MODE === "1" ? 100 : 5;
 const DAY = 24 * HOUR;
 const median = (xs: number[]) => {
   const a = [...xs].sort((x, y) => x - y);

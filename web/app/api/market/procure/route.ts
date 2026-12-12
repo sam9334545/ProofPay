@@ -16,7 +16,7 @@ import { RAM_CHOICES } from "@/lib/procure";
 export async function POST(req: NextRequest) {
   const s = await authed(req, "owner");
   if (s instanceof NextResponse) return s;
-  if (!(await allowDb(`procure:${s.address}`, 30, 60 * 60_000))) return bad("Too many requests. Wait a moment.", 429);
+  if (!(await allowDb(`procure:${s.address}`, 200, 60 * 60_000))) return bad("Too many requests. Wait a moment.", 429);
   const body = await readJson(req, 4000);
   if (!body) return bad("Say what you want to buy.");
   const agentId = String(body.agentId ?? "").slice(0, 40);
