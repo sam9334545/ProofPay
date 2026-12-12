@@ -54,47 +54,66 @@ ProofPay lets users define exact spending boundaries for AI agents (budget, per-
 
 ---
 
-### 5. Control Plane, Trust Badges, Lineage Graph & Reputation
+### 5. Control Plane, Trust Badges, Pause/Resume & Lineage Graph
 ![Owner Dashboard Agents & Trust Badges](docs/screenshots/06-dashboard-agents.png)
-*Agent cards surface live cryptographic badges (`SIGNED V2 ✓`, `WALLET ID ✓`, `ON-CHAIN ✓`), **Run autonomously** trace execution, **API / MCP** key minting (`pp_agt_...`), **W3C VC 2.0 (`did:pkh`)** export, temporary **Pause / Resume**, and cascading **Revoke**.*
+*Agent cards surface live cryptographic badges (`SIGNED V2 ✓`, `WALLET ID ✓`, `AUTONOMOUS`), **Run autonomously** trace execution, **API / MCP** key minting (`pp_agt_...`), **W3C VC 2.0 (`did:pkh`)** export, temporary **Pause / Resume**, and cascading **Revoke**.*
+
+![Temporary Agent Suspend and Resume](docs/screenshots/20-suspend-pause.png)
+*Temporary **Pause / Resume** freezes child spend immediately (`SUSPENDED`) without permanently destroying budget allocations or lineage.*
 
 ![Delegation Lineage Graph](docs/screenshots/07-lineage-graph.png)
 *Visual delegation tree (`MAX_DEPTH = 3`) enforcing monotonic limit attenuation—sub-agents can never widen parent caps, categories, or vendor allowlists.*
 
+---
+
+### 6. Contextual Reputation & Negotiation Court
 ![Contextual Agent and Vendor Reputation Tab](docs/screenshots/18-reputation.png)
 *Category-scoped reputation computed strictly from verified order events and recorded without duplicates on `ReputationRegistry.sol`—no fake star ratings.*
 
+![Negotiation Court Split Settlement Panel](docs/screenshots/19-negotiation-court.png)
+*When work is disputed, **Negotiation Court** enforces counterparty response windows, pairs automated deliverable checks with evidence, and settles deterministic 0%–100% splits atomically in `ProofPayEscrow.sol`.*
+
 ---
 
-### 6. Zero-Login Public Proof Verifier & Tamper Detection (`/verify/[token]`)
+### 7. Zero-Login Public Proof Verifier & Tamper Detection (`/verify/[token]`)
 ![Public Proof Verification Page](docs/screenshots/08-verify-public.png)
-*Share links allow anyone to verify an order without logging in: personal PII is scrubbed, EIP-712 owner signatures are recovered in the browser, and 72-byte on-chain commitments are checked against Base Sepolia.*
+*Share links allow anyone to verify an order without logging in: personal PII is scrubbed, EIP-712 owner signatures are recovered in the browser, and Base Sepolia contract bindings (`0xd4b08c...72ee6f`) are exposed openly.*
 
 ![Client-Side Tampering Detection](docs/screenshots/09-verify-tamper.png)
-*Interactive audit controls let reviewers perturb a local amount (`+1 DemoINR`) or delete an event to see immediate SHA-256 hash-chain failure (`✗ Tampering detected`).*
+*Interactive audit controls let reviewers raise a local budget (`×10`) or perturb history to see immediate signature / SHA-256 verification failure (`✗ This signature does not match these limits`).*
 
 ---
 
-### 7. Voice Guardian, Marketplace, Negotiation Court & Safety Controls
+### 8. Voice Guardian, Marketplace & Spend Review
 ![Voice Guardian Assistant & Vendor Marketplace](docs/screenshots/10-marketplace-voice.png)
-*The **Talk to your Guardian** assistant (Gnani STT/TTS + OpenAI streaming + deterministic offline fallback) turns natural-language requests into policy-compliant agents alongside a filterable vendor marketplace (`Agent-backed` listings supported).*
+*The **Talk to your Guardian** assistant (Gnani STT/TTS + OpenAI streaming + deterministic offline fallback) turns natural-language requests into policy-compliant agents alongside a filterable `DemoINR` vendor marketplace.*
 
-![Negotiation Court Split Settlement Panel](docs/screenshots/19-negotiation-court.png)
-*When work is disputed, **Negotiation Court** pairs automated deliverable checks with counterparty evidence and deterministic 0%–100% split rules enforced atomically in `ProofPayEscrow.sol`.*
+![Spend Review Dashboard](docs/screenshots/11-spend-review.png)
+*Consolidated paid spend in `DemoINR`, negotiation savings metrics, per-order rationale, and audit-ready CSV/JSON exports.*
 
-<details>
-<summary><strong>More screenshots: Spend Review, Time Machine, Digital Immune System, Dataset Sharing, Kill Switch &amp; Vendor Desk</strong></summary>
+---
 
-- **Spend Review (`docs/screenshots/11-spend-review.png`):** Consolidated paid spend, negotiation savings, and CSV/JSON audit exports.
-- **Time Machine (`docs/screenshots/12-time-machine.png`):** Replays historical agent limits and balances at a past timestamp (`SIMULATED HISTORICAL REPLAY`).
-- **Digital Immune System (`docs/screenshots/13-immune-system.png`):** Rule-based behavioral anomaly scoring and blast radius (`SIMULATED · ADVISORY ONLY`).
-- **Dataset Sharing (`docs/screenshots/14-datasets.png`):** Explicit per-vendor field-scoped access permissions with SHA-256 fingerprints and instant revocation.
-- **Emergency Kill Switch (`docs/screenshots/15-kill-switch-modal.png`):** Account-wide emergency pause permanently revoking all active agents and cancelling open negotiations.
-- **Vendor Desk (`docs/screenshots/16-vendor-dashboard.png`):** Service management, private walk-away negotiation floors, pricing insights, and external Seller Agent API keys (`pp_vnd_...`).
-- **Mobile Responsive Layout (`docs/screenshots/17-mobile-dashboard.png`):** Clean multi-device support across desktop, tablet, and `390×844` mobile viewports.
-- **Temporary Agent Suspend/Resume (`docs/screenshots/20-suspend-pause.png`):** Freeze helper spend temporarily without losing parent budget allocations.
+### 9. Data Governance, Simulation Tools & Emergency Kill Switch
+![Dataset Sharing Permissions](docs/screenshots/14-datasets.png)
+*Explicit per-vendor **field-minimized** dataset sharing (`fieldsAllowed` strips disallowed PII columns like `ssn` automatically), SHA-256 content fingerprinting, and instant revocation.*
 
-</details>
+![Transaction Time Machine Simulation](docs/screenshots/12-time-machine.png)
+*Historical policy replay (`SIMULATED HISTORICAL REPLAY`) evaluating how past capsule limits, revocations, and escrow balances would adjudicate a purchase at any timestamp.*
+
+![Digital Immune System Alerts](docs/screenshots/13-immune-system.png)
+*Rule-based behavioral anomaly scoring (`SIMULATED · ADVISORY ONLY`) surfaced from real blocked attempts with blast-radius summaries—never altering deterministic Guardian rules.*
+
+![Emergency Kill Switch Confirmation Modal](docs/screenshots/15-kill-switch-modal.png)
+*Account-wide emergency kill switch permanently revoking all active agents, halting waiting negotiations, and recording the audit reason.*
+
+---
+
+### 10. Vendor Seller Desk & Mobile Responsive Layout
+![Vendor Seller Dashboard & Service Listing](docs/screenshots/16-vendor-dashboard.png)
+*Full seller workspace on `/vendor` with live `DemoINR` escrow stats, **Seller Agent API** key management (`pp_vnd_...`), private walk-away negotiation floors, pricing insights, and instant owner/vendor role switching.*
+
+![Mobile Responsive Layout](docs/screenshots/17-mobile-dashboard.png)
+*Clean responsive layout across desktop, tablet, and `390×844` mobile viewports.*
 
 ---
 
@@ -183,7 +202,7 @@ cd ../web && npm install && npm run dev
 - **Fair Dispute Settlement & Non-Blocking Anchoring:** Disputes require counterparty response or deadline expiry (`mutual` / `rule` split payouts); blockchain anchor jobs use a 3-stage claim/send/commit queue with no DB advisory locks held during RPC calls.
 - **Persistent Security Controls:** Single-use login nonces (`pp_used_nonces`), DB-backed rate limits (`pp_rate_limits`), CSP headers (`media-src 'self' blob:`), and hashed `pp_agt_`/`pp_vnd_` API tokens.
 
-| Suite | Command | Result (`saima-update`) |
+| Suite | Command | Result (`main`) |
 | :--- | :--- | :--- |
 | **Solidity Contracts** | `cd contracts && npm test` | **15 / 15 passed** |
 | **Local EVM JSON-RPC E2E** | `node --import ../web/tests/register.mjs contracts/scripts/verify-local-e2e.mjs` | **PASSED** |
