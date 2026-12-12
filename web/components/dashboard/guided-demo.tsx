@@ -51,15 +51,36 @@ export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgen
 
   const { agentA, helperB, cleanSvc, streamSvc, blockedOrder, legitOrder, done } = demoProgress(agents, orders, services);
 
+  const signSetup = async () => {
+    const cleanSignature = await privateKeyToAccount(DEMO_CLEANCO_KEY).signMessage({ message: DEMO_SETUP_MSG });
+    const streamSignature = await privateKeyToAccount(DEMO_STREAMFLIX_KEY).signMessage({ message: DEMO_SETUP_MSG });
+    return { cleanSignature, streamSignature };
+  };
+
   const call = async <T,>(step: string, body: Record<string, unknown> = {}) => {
     setBusy(true);
     setError("");
     setNote("");
     let payload: Record<string, unknown> = { step, ...body };
     if (step === "setup") {
-      const cleanSignature = await privateKeyToAccount(DEMO_CLEANCO_KEY).signMessage({ message: DEMO_SETUP_MSG });
-      const streamSignature = await privateKeyToAccount(DEMO_STREAMFLIX_KEY).signMessage({ message: DEMO_SETUP_MSG });
-      payload = { ...payload, cleanSignature, streamSignature };
+      payload = { ...payload, ...(await signSetup()) };
+    } else if ((step === "attempt_blocked" || step === "propose_legit") && !body.serviceId) {
+      // Self-heal if [DEMO] vendor listings were cleared or deactivated mid-walkthrough.
+      const setupRes = await api<{ cleanService?: { id: string }; streamService?: { id: string } }>("/api/market/demo/scenario", {
+        body: { step: "setup", ...(await signSetup()) },
+      });
+      if (!setupRes.ok) {
+        setBusy(false);
+        setError(setupRes.error);
+        return null;
+      }
+      const restoredId = step === "propose_legit" ? setupRes.data.cleanService?.id : setupRes.data.streamService?.id;
+      if (!restoredId) {
+        setBusy(false);
+        setError("Could not restore the [DEMO] listing. Try Reset demo.");
+        return null;
+      }
+      payload = { ...payload, serviceId: restoredId };
     } else if (step === "vendor_deliver" && typeof body.orderId === "string" && legitOrder) {
       const vendorSignature = await privateKeyToAccount(DEMO_CLEANCO_KEY).signMessage({
         message: `ProofPay DEMO vendor_deliver:${body.orderId}:${legitOrder.vendor}`,
@@ -173,11 +194,11 @@ export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgen
               </div>
             )}
 
-            {st.n === 3 && step2Done && !step3Done && streamSvc && (
+            {st.n === 3 && step2Done && !step3Done && helperB && (
               <button
                 type="button"
                 disabled={busy}
-                data-guide="demo-block" onClick={() => void call("attempt_blocked", { agentId: helperB!.id, serviceId: streamSvc.id })}
+                data-guide="demo-block" onClick={() => void call("attempt_blocked", { agentId: helperB.id, serviceId: streamSvc?.id })}
                 className="border-2 border-blocked bg-blocked px-3 py-1.5 text-xs font-medium text-paper disabled:opacity-50"
               >
                 Simulate bad purchase (StreamFlix)
@@ -196,13 +217,13 @@ export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgen
               </button>
             )}
 
-            {st.n === 5 && step4Done && !step5Done && cleanSvc && agentA && (
+            {st.n === 5 && step4Done && !step5Done && agentA && (
               !legitOrder ? (
                 <button
                   type="button"
                   disabled={busy}
-                  data-guide="demo-propose" onClick={() => void call("propose_legit", { agentId: agentA.id, serviceId: cleanSvc.id })}
-                  className="border-2 border-ink bg-ink px-3 py-1.5 text-xs font-medium text-paper"
+                  data-guide="demo-propose" onClick={() => void call("propose_legit", { agentId: agentA.id, serviceId: cleanSvc?.id })}
+                  className="border-2 border-ink bg-ink px-3 py-1.5 text-xs font-medium text-paper disabled:opacity-50"
                 >
                   Agent A proposes CleanCo (₹1,400)
                 </button>

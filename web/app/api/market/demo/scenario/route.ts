@@ -62,7 +62,8 @@ export async function POST(req: NextRequest) {
       }
       const cleanAcct = db.accounts.find((a) => a.address === CLEANCO_ADDR && a.role === "vendor")!;
       cleanAcct.demo = true;
-      let cleanSvc = db.services.find((x) => x.vendor === CLEANCO_ADDR && x.demo);
+      let cleanSvc = db.services.find((x) => x.vendor === CLEANCO_ADDR && x.demo && x.title.startsWith("Q3 Customer Dataset Cleaning"));
+      if (cleanSvc && !cleanSvc.active) cleanSvc.active = true;
       if (!cleanSvc) {
         const sv = saveService(
           db,
@@ -107,7 +108,8 @@ export async function POST(req: NextRequest) {
       }
       const streamAcct = db.accounts.find((a) => a.address === STREAMFLIX_ADDR && a.role === "vendor")!;
       streamAcct.demo = true;
-      let streamSvc = db.services.find((x) => x.vendor === STREAMFLIX_ADDR && x.demo);
+      let streamSvc = db.services.find((x) => x.vendor === STREAMFLIX_ADDR && x.demo && x.title.startsWith("4K Streaming Team Bundle"));
+      if (streamSvc && !streamSvc.active) streamSvc.active = true;
       if (!streamSvc) {
         const sv = saveService(
           db,
