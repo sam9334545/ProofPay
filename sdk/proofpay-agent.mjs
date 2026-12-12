@@ -115,6 +115,25 @@ export class ProofPayAgentClient {
     });
   }
 
+  /** Share a field-scoped dataset (projected strictly to fieldsAllowed) with a counterparty vendor. */
+  shareDataset({ vendor, orderId, title, description = "", fieldsAllowed, content }) {
+    return this._req("/api/agent/datasets", {
+      method: "POST",
+      body: JSON.stringify({ vendor, orderId, title, description, fieldsAllowed, content }),
+    });
+  }
+
+  /** Inspect dataset shares belonging to this agent. */
+  datasets() {
+    return this._req("/api/agent/datasets");
+  }
+
+  /** Seller-agent API (requires pp_vnd_... key): list ACTIVE datasets authorized for this vendor. */
+  sellerDatasets(orderId) {
+    const qs = orderId ? `?orderId=${encodeURIComponent(orderId)}` : "";
+    return this._req(`/api/agent/seller/datasets${qs}`);
+  }
+
   /** Seller-agent API (requires pp_vnd_... key): list orders assigned to this seller agent. */
   sellerOrders(status) {
     const qs = status ? `?status=${encodeURIComponent(status)}` : "";

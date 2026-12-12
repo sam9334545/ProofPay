@@ -1,7 +1,7 @@
 # ProofPay: team handoff & completion status
 
 **Pitch line:** We don't sell services. We make it safe for AI agents to buy them.  
-**What it is:** A payment and authority layer. An owner registers an agent wallet identity and signs EIP-712 v2 limits (`MissionCapsule`) with their wallet. A deterministic Guardian checks every purchase (with optional AI scope-drift advisory that can only make decisions stricter, never weaken a `BLOCK`). Funds lock in escrow (`DemoUSD` simulated off-chain + `ProofPayEscrow` on-chain) until the owner releases on delivered evidence. Every step is hash-chained in the Black Box and anchored on-chain.
+**What it is:** A payment and authority layer. An owner registers an agent wallet identity and signs EIP-712 v2 limits (`MissionCapsule`) with their wallet. A deterministic Guardian checks every purchase (with optional AI scope-drift advisory that can only make decisions stricter, never weaken a `BLOCK`). Funds lock in escrow (`DemoINR` UI currency backed 1:1 by the testnet `DemoUSD` ERC-20 token + `ProofPayEscrow` on-chain) until the owner, autonomous agent deliverable checks, or Payment Promise clock releases on verified evidence. Every step is hash-chained and anchored on Base Sepolia.
 
 ---
 
@@ -73,7 +73,8 @@ Status legend:
 |---|---|---|---|
 | **EIP-712 v2 Mission Capsule** | **DONE AND TESTED** | `web/lib/capsule.ts`, `contracts/src/MissionRegistry.sol`, `web/tests/capsule.test.mts`, `contracts/test/proofpay.test.mjs` | Includes `agentWallet`, `perTxCapCents`, `reviewAboveCents`, `allowedVendors`, and `verifyingContract` domain binding. Backward-compatible with legacy v1 capsules (`isLegacyCapsule`) |
 | **Agent Identity & Signed Intents (`AgentRegistry`)** | **DONE AND TESTED** | `contracts/src/AgentRegistry.sol`, `web/lib/intents.ts`, `web/app/api/market/agents/[id]/register/route.ts`, `web/lib/market-ops.ts` | Dual-signed registration (`ownerSig` + `agentSig`), server-only `agentKeys` in `pp_meta`, agent-signed `PurchaseIntent` + Guardian EIP-712 `GuardianAttestation`, verified in `ProofPayEscrow.createEscrowWithIntent` |
-| **Smart Contract Integration (`DemoUSD`, `AgentRegistry`, `MissionRegistry`, `ProofPayEscrow`, `AnchorLog`)** | **IMPLEMENTED, NOT LIVE-VERIFIED** | `contracts/src/*.sol`, `contracts/scripts/local-rpc.mjs`, `contracts/scripts/verify-local-e2e.mjs`, `web/lib/contracts.ts`, `web/lib/contract-relay.ts`, `web/app/api/market/contracts/route.ts` | Fully verified against in-process EVM and live local EVM JSON-RPC (`verify-local-e2e.mjs`). Live Base Sepolia deployment & transactions require a funded `DEPLOYER_PRIVATE_KEY` / `ANCHOR_PRIVATE_KEY` |
+| **Smart Contract Integration (`DemoUSD`, `AgentRegistry`, `MissionRegistry`, `ProofPayEscrow`, `AnchorLog`, `ReputationRegistry`)** | **DEPLOYED & LIVE ON BASE SEPOLIA** | `contracts/deployments/base-sepolia.json`, `contracts/src/*.sol`, `web/lib/contracts.ts`, `web/lib/contract-relay.ts`, `web/app/api/market/contracts/route.ts` | All 6 contracts deployed & bytecode-verified on Base Sepolia (`84532`) + live on `https://proof-pay-psi.vercel.app/api/market/contracts` |
+| **Autonomous Agent Loop, REST API, SDK & MCP Server** | **DONE AND TESTED** | `web/lib/agent-auth.ts`, `web/lib/agent-runner.ts`, `web/app/api/agent/*`, `sdk/proofpay-agent.mjs`, `sdk/proofpay-mcp-server.mjs`, `sdk/seller-worker-agent.mjs` | Scoped hashed `pp_agt_`/`pp_vnd_` keys, LLM/heuristic discovery->negotiate->fund->settle loop, field-minimized datasets, 9-tool stdio MCP server, and working CSV/JSON cleaner seller worker |
 | **Blocked-Purchase Real On-Chain Revert** | **DONE AND TESTED** (Local EVM) / **BLOCKED BY CREDENTIALS** (Base Sepolia) | `contracts/test/proofpay.test.mjs`, `contracts/scripts/verify-local-e2e.mjs`, `web/app/api/market/contracts/route.ts` (`simulate_revert`), `web/components/dashboard/orders-panel.tsx` | Runs real `eth_call` against `ProofPayEscrow` and decodes `OverBudget`, `OverPerTxCap`, `VendorNotAllowed`, `CategoryNotAllowed`, `MissionRevoked_`, `OwnerPaused_`, `MissionExpired`. Never faked in UI |
 | **Controlled Delegation (Depth 3 + Attenuation)** | **DONE AND TESTED** | `web/lib/agents.ts`, `contracts/src/MissionRegistry.sol`, `web/tests/policy.test.mts`, `contracts/test/proofpay.test.mjs` | Child budget, expiry, category, `perTxCap`, `reviewAbove`, and `allowedVendors` can only narrow parent rules; max depth 3 |
 | **ProofPay Guardian (Deterministic Rules + REVIEW/BLOCK/APPROVE)** | **DONE AND TESTED** | `web/lib/market.ts` (`guardianCheck`), `web/app/api/market/orders/[id]/route.ts` | 11+ deterministic checks (`KILL_SWITCH_CLEAR`, `AGENT_ACTIVE`, `CAPSULE_SIGNED`, `CAPSULE_UNCHANGED`, `NOT_EXPIRED`, `CATEGORY_ALLOWED`, `LISTING_ACTIVE`, `NOT_SELF_DEAL`, `AMOUNT_VALID`, `PRICE_MET`, `BUDGET_AVAILABLE`, `VENDOR_ALLOWED`, `PER_TX_CAP`) + `reviewAbove` / `ask_owner` |
@@ -103,7 +104,7 @@ npm install
 npm test
 node --import ../web/tests/register.mjs scripts/verify-local-e2e.mjs
 
-# 2. Web TypeScript, ESLint, 150 unit/security tests, production build, and all 5 Python E2E suites
+# 2. Web TypeScript, ESLint, 188 unit/security tests, production build, and all 6 Python E2E suites
 cd ../web
 npm install
 npx tsc --noEmit && npm run lint && npm test && npm run build
@@ -114,8 +115,8 @@ AUTH_SECRET=test-secret-key-at-least-32-characters-long python tests/run_e2e.py
 
 ## 5. Known Limitations & Security Notes
 
-1. **Testnet-only / Simulated DemoUSD:** Off-chain escrow amounts and `DemoUSD` ERC-20 tokens have zero real monetary value.
-2. **Base Sepolia live deployment:** `contracts/scripts/deploy.mjs` and `web/lib/contract-relay.ts` are ready for Base Sepolia, but require a funded Base Sepolia `DEPLOYER_PRIVATE_KEY` and `ANCHOR_PRIVATE_KEY` to broadcast live transactions to `sepolia.base.org`.
+1. **Testnet-only / Simulated DemoINR & DemoUSD:** Off-chain escrow amounts (`DemoINR`) and testnet `DemoUSD` ERC-20 tokens (mapped 1:1) have zero real monetary value.
+2. **Base Sepolia live deployment:** All 6 contracts are deployed on Base Sepolia (`contracts/deployments/base-sepolia.json`); keep `ANCHOR_PRIVATE_KEY` funded with free Base Sepolia faucet ETH for ongoing relays.
 3. **Agent key custody in prototype:** Each agent's signing key is encrypted at rest with **AES-256-GCM** using `AGENT_KEY_SECRET` (never returned to browsers, logs, or exports). Long-term production architecture should move key generation/signing into agent-owned wallets or cloud KMS/HSM.
 4. **Database-backed nonces, rate limits & CSP:** Single-use login challenge nonces (`pp_used_nonces`) and API rate limits (`pp_rate_limits`) persist in PostgreSQL/PGlite across restarts, alongside strict `Content-Security-Policy` headers in `web/next.config.ts`.
 5. **MetaMask browser QA:** Automated tests exercise real `viem` wallet signing (identical EIP-191 / EIP-712 payloads), while physical MetaMask extension click-through requires a browser session.
