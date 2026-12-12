@@ -5,7 +5,7 @@ import { money } from "@/lib/agents";
 import { api } from "@/lib/market-client";
 import type { Service } from "@/lib/market";
 
-type Row = { service: Service; badge: { paid: number }; mine?: boolean };
+type Row = { service: Service; badge: { paid: number }; mine?: boolean; verified?: boolean };
 
 const SORTS = [
   ["top", "Best rated"],
@@ -64,7 +64,7 @@ export function SellerShop({ onPick, picked }: { onPick?: (vendorName: string) =
       {state === "ready" && list.length === 0 && <p className="border-2 border-dashed border-line-strong p-6 text-center text-sm text-ink-soft">No seller matches that.</p>}
 
       <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {list.slice(0, shown).map(({ service: s, badge }) => {
+        {list.slice(0, shown).map(({ service: s, badge, verified }) => {
           const { shop, city: where } = split(s.vendorName);
           const on = picked === s.vendorName;
           return (
@@ -72,7 +72,7 @@ export function SellerShop({ onPick, picked }: { onPick?: (vendorName: string) =
               <div className="flex items-start gap-2.5">
                 <span aria-hidden="true" className="grid h-10 w-10 shrink-0 place-items-center rounded-full border-2 border-ink bg-paper font-display font-semibold text-ink">{shop.charAt(0)}</span>
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-ink">{shop}</p>
+                  <p className="truncate text-sm font-semibold text-ink">{shop} {verified && <span title={s.demo ? "Sample badge on a demo seller" : "Business details checked for correct format"} className="text-verified">✓<span className="sr-only">Verified</span></span>}</p>
                   <p className="text-xs text-ink-soft">{where || "Registered seller"}</p>
                 </div>
                 {s.demo && <span className="ml-auto border border-line-strong px-1 text-[0.6rem] text-ink-soft">DEMO</span>}

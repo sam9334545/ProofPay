@@ -14,7 +14,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
   const body = await readJson(req, 160_000);
   if (!body || typeof body.job !== "string") return bad("Tell the agent what the job is.");
   const file = body.file && typeof body.file === "object" ? (body.file as { name?: unknown; text?: unknown }) : undefined;
-  const out = await executeWholeJob(id.slice(0, 40), s.address, body.job, { file, vendor: body.vendor, noFile: body.noFile === true, single: body.single === true });
+  const out = await executeWholeJob(id.slice(0, 40), s.address, body.job, { file, vendor: body.vendor, noFile: body.noFile === true, single: body.single === true, review: body.review === true });
   if ("error" in out) return bad(out.error, out.status);
   return NextResponse.json(out, { headers: { "cache-control": "no-store" } });
 }

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { RoleSwitch } from "@/components/role-switch";
 import { api } from "@/lib/market-client";
 import type { Account } from "@/lib/market";
+import { setLoginKey } from "@/lib/wallet-client";
 
 type Role = "owner" | "vendor";
 
@@ -37,6 +38,7 @@ export function ProfileMenu({ role }: { role: Role }) {
   }, [open]);
 
   const signOut = async () => {
+    setLoginKey(null);
     await fetch("/api/auth/session", { method: "DELETE" }).catch(() => {});
     router.push(`/welcome?${role === "vendor" ? "role=vendor&" : ""}mode=login`);
   };

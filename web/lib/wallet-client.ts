@@ -81,6 +81,27 @@ export function demoAccount(create = false) {
   }
 }
 
+/** The wallet of the ID and password account signed in on this browser. Kept apart from the demo wallet. */
+const LOGIN_KEY = "pp_login_wallet_key_v1";
+
+export function setLoginKey(key: string | null) {
+  try {
+    if (key) localStorage.setItem(LOGIN_KEY, key);
+    else localStorage.removeItem(LOGIN_KEY);
+  } catch {
+    /* private window: the sign-in simply will not be remembered */
+  }
+}
+
+export function loginAccount() {
+  try {
+    const key = localStorage.getItem(LOGIN_KEY);
+    return key && /^0x[0-9a-fA-F]{64}$/.test(key) ? privateKeyToAccount(key as `0x${string}`) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function forgetDemoWallet() {
   try {
     localStorage.removeItem(DEMO_KEY);
@@ -98,8 +119,8 @@ export type Signer = {
 
 /** The wallet that controls `address` in this browser, or null if it is not here (for example a different device). */
 export async function signerFor(address: string): Promise<Signer | null> {
-  const demo = demoAccount();
-  if (demo && demo.address.toLowerCase() === address.toLowerCase()) {
+  const demo = [loginAccount(), demoAccount()].find((a) => a && a.address.toLowerCase() === address.toLowerCase());
+  if (demo) {
     return {
       kind: "demo",
       address,

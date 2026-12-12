@@ -16,6 +16,7 @@ export type MissionPart = {
   task: string;
   vendor?: string;
   price?: number;
+  orderId?: string;
   outcome: string;
   detail: string;
   released: boolean;

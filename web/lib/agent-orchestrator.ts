@@ -161,11 +161,12 @@ async function proofOf(owner: string, orderId: string | undefined, base: Mission
   });
 }
 
-async function finish(owner: string, helperId: string, run: AgentRunResult): Promise<{ delivered: boolean; released: boolean; status?: Order["status"] }> {
+async function finish(owner: string, helperId: string, run: AgentRunResult, review = false): Promise<{ delivered: boolean; released: boolean; status?: Order["status"] }> {
   const order = run.order;
   if (!order || run.outcome !== "FUNDED_ON_CHAIN_READY") return { delivered: false, released: false, status: order?.status };
   const delivered = await demoDeliver(owner, order.id);
   if (!delivered) return { delivered: false, released: false, status: order.status };
+  if (review) return { delivered: true, released: false, status: "SUBMITTED" };
   const settled = await agentVerifyAndSettleOrder(helperId, owner, order.id);
   return settled.ok ? { delivered: true, released: settled.action === "released", status: settled.order.status } : { delivered: true, released: false, status: order.status };
 }
@@ -178,6 +179,8 @@ export type JobOptions = {
   noFile?: boolean;
   /** Treat the whole text as one job: never split it into parts for several helpers. */
   single?: boolean;
+  /** Stop after delivery and let the owner read the work before the seller is paid. */
+  review?: boolean;
 };
 export type NeedsFile = { needsFile: true; agentName: string; ask: string };
 
@@ -248,7 +251,7 @@ export async function executeWholeJob(agentId: string, owner: string, jobText: s
     const found = await bargain(owner, agent.id, job, jobBudget, vendorAddr);
     const run = await executeAutonomousAgentRun(agent.id, owner, { goal: job, ...runOpts, deal: found?.deal });
     if (file?.ok && run.order) await attachInput(owner, run.order.id, file);
-    const fin = await finish(owner, agent.id, run);
+    const fin = await finish(owner, agent.id, run, opts.review);
     const mission = await proofOf(owner, run.order?.id, found?.mission);
     parts.push({ ...partOf(job, undefined, run, fin), ...(mission ? { mission } : {}) });
   } else {
@@ -264,7 +267,7 @@ export async function executeWholeJob(agentId: string, owner: string, jobText: s
       const found = await bargain(owner, helper.id, task, share, vendorAddr);
       const run = await executeAutonomousAgentRun(helper.id, owner, { goal: task, ...runOpts, maxPrice: share, deal: found?.deal });
       if (file?.ok && run.order) await attachInput(owner, run.order.id, file);
-      const fin = await finish(owner, helper.id, run);
+      const fin = await finish(owner, helper.id, run, opts.review);
       const mission = await proofOf(owner, run.order?.id, found?.mission);
       parts.push({ ...partOf(task, { id: helper.id, name: helper.name, budget: share }, run, fin), why: why(tasks.length), ...(mission ? { mission } : {}) });
     }

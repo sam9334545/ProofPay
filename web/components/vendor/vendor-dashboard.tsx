@@ -8,6 +8,7 @@ import { GuardianBot } from "@/components/guardian-bot";
 import { ActivityFeed } from "@/components/activity-feed";
 import { ProfileMenu } from "@/components/profile-menu";
 import { RoleSwitch } from "@/components/role-switch";
+import { VerifyBusiness } from "@/components/vendor/verify-business";
 import { InsightsPanel } from "@/components/vendor/insights-panel";
 import { MarketPanel } from "@/components/vendor/market-panel";
 import { OrderCard } from "@/components/vendor/order-card";
@@ -167,6 +168,7 @@ export function VendorDashboard() {
       )}
 
       <main className="mx-auto w-full max-w-[1640px] space-y-6 px-6 pb-20 sm:px-10">
+        <VerifyBusiness />
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="font-display text-3xl leading-tight font-semibold tracking-[-0.04em] text-ink">{account.org}</h1>

@@ -5,7 +5,7 @@ import type { Criteria, Order, Service } from "@/lib/market";
 import {
   actOnOrder,
   enrichOrderAsync,
-  ownerAgents,
+  listable, ownerAgents,
   processAnchorQueue,
   proposeOrder,
   publicService,
@@ -240,7 +240,7 @@ export async function executeAutonomousAgentRun(
     const left = remaining(mine, agent);
     const badges = vendorBadges(db);
     const rep = computeContextualReputation(db, ownerAddress);
-    const pool = db.services.filter((svc) => svc.active && svc.vendor !== ownerAddress && (!opts.vendor || svc.vendor === opts.vendor) && (!opts.deal || svc.id === opts.deal.serviceId));
+    const pool = listable(db, db.services).filter((svc) => svc.active && svc.vendor !== ownerAddress && (!opts.vendor || svc.vendor === opts.vendor) && (!opts.deal || svc.id === opts.deal.serviceId));
 
     let searchResults = searchServices(pool, badges, {
       q: goal,

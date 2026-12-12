@@ -20,6 +20,9 @@ export type Account = {
   category?: Category;
   createdAt: number;
   demo?: boolean;
+  /** Sellers who signed up with ID and password are listed only once verified. */
+  needsVerify?: boolean;
+  verification?: import("@/lib/verify-business").Verification;
 };
 
 export type Service = {

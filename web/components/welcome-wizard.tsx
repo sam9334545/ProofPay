@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { CATEGORIES, type Category } from "@/lib/agents";
-import { demoAccount, findMetaMask, switchToBaseSepolia } from "@/lib/wallet-client";
+import { demoAccount, loginAccount, setLoginKey, findMetaMask, switchToBaseSepolia } from "@/lib/wallet-client";
 
 type Step = 0 | 1 | 2;
 type Mode = "signup" | "login";
@@ -114,6 +114,7 @@ export function WelcomeWizard() {
   };
 
   const signOut = async () => {
+    setLoginKey(null);
     await fetch("/api/auth/session", { method: "DELETE" }).catch(() => {});
     setSignedIn(null);
   };
@@ -130,12 +131,32 @@ export function WelcomeWizard() {
     setStep(1);
   };
 
-  const useDemoWallet = async () => {
+  const [loginId, setLoginId] = useState("");
+  const [password, setPassword] = useState("");
+
+  const withPassword = async (e: FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setBusy(true);
+    const r = await fetch("/api/auth/password", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode, username: loginId, password }) });
+    const data = (await r.json().catch(() => ({}))) as { key?: string; error?: string };
+    setBusy(false);
+    if (!r.ok || !data.key) return setError(data.error ?? "Could not sign you in.");
+    setLoginKey(data.key);
+    setPassword("");
+    await walletSignIn(loginAccount());
+  };
+
+  const useDemoWallet = () => {
+    setLoginKey(null);
+    return walletSignIn(demoAccount(true));
+  };
+
+  const walletSignIn = async (acct: ReturnType<typeof demoAccount>) => {
     setError("");
     setBusy(true);
     try {
       // A test-only wallet kept in this browser. It signs in exactly like MetaMask does, so the server cannot tell the difference.
-      const acct = demoAccount(true);
       if (!acct) throw new Error("no key");
       const challenge = await fetch("/api/auth/challenge", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address: acct.address }) });
       if (!challenge.ok) throw new Error("challenge");
@@ -289,6 +310,21 @@ export function WelcomeWizard() {
                 </button>
               ))}
             </div>
+            <form onSubmit={withPassword} aria-label="ID and password" className="mb-6 space-y-3">
+              <label className="block text-sm font-medium text-ink">
+                Your ID
+                <input className="mt-1 w-full border-2 border-ink bg-paper-raised px-3 py-2.5 text-base text-ink" value={loginId} onChange={(e) => setLoginId(e.target.value)} autoComplete="username" maxLength={30} placeholder="sharma.traders" required />
+              </label>
+              <label className="block text-sm font-medium text-ink">
+                Password
+                <input type="password" className="mt-1 w-full border-2 border-ink bg-paper-raised px-3 py-2.5 text-base text-ink" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={8} maxLength={100} required />
+              </label>
+              <button type="submit" disabled={busy} className="w-full border-2 border-ink bg-ink px-5 py-3 text-sm font-semibold text-paper disabled:opacity-50">
+                {mode === "login" ? "Log in" : "Create my account"}
+              </button>
+              {error && <p role="alert" className="text-sm text-blocked">{error}</p>}
+              <p className="text-center text-xs text-ink-soft">or use a wallet below</p>
+            </form>
             <h1 className="font-display text-3xl leading-tight font-semibold tracking-[-0.035em] text-ink">
               {mode === "login" ? (role === "vendor" ? t("Vendor log in") : t("Welcome back")) : role === "vendor" ? t("Sell on ProofPay") : t("Welcome to ProofPay")}
             </h1>

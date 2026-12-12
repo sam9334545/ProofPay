@@ -9,6 +9,7 @@ import { RoleSwitch } from "@/components/role-switch";
 import { CATEGORIES, type Category } from "@/lib/agents";
 import { api } from "@/lib/market-client";
 import type { Account } from "@/lib/market";
+import { setLoginKey } from "@/lib/wallet-client";
 
 type Role = "owner" | "vendor";
 type Me = { account: Account | null; other: Account | null; role: Role; address: string };
@@ -111,6 +112,7 @@ export function ProfilePage() {
   };
 
   const signOut = async () => {
+    setLoginKey(null);
     await fetch("/api/auth/session", { method: "DELETE" }).catch(() => {});
     router.push(`/welcome?${role === "vendor" ? "role=vendor&" : ""}mode=login`);
   };

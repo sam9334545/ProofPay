@@ -343,7 +343,7 @@ export function Dashboard() {
         <main className="mx-auto w-full max-w-5xl space-y-6 px-6 pb-20">
           <h1 className="font-display text-3xl font-semibold tracking-[-0.04em] text-ink">Namaste, {account.org}</h1>
           {toast && <p className="sr-only">{toast}</p>}
-          <BuyerHome agents={agents} onSign={setSigning} onRefresh={() => void refresh()} />
+          <BuyerHome address={address} onRefresh={() => void refresh()} />
           {orders.length > 0 && (
             <section aria-label="My orders" className="space-y-3">
               <h2 className="font-display text-xl font-semibold text-ink">My orders</h2>

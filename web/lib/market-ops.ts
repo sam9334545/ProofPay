@@ -466,6 +466,7 @@ export function createAccount(db: Db, s: Session, input: { org?: string; contact
     contact,
     ...(gst ? { gst } : {}),
     ...(s.role === "vendor" && isCategory(input.category) ? { category: input.category } : {}),
+    ...(s.role === "vendor" && db.logins?.some((l) => l.address === s.address.toLowerCase()) ? { needsVerify: true } : {}),
     createdAt: now,
   };
   db.accounts.push(account);
@@ -1571,11 +1572,18 @@ export function parseSearch(input: SearchInput): Params {
   return { q, category: isCategory(input.category) ? input.category : undefined, min: num(input.min), max: num(input.max), maxHours: num(input.maxHours), sort: sort as Sort };
 }
 
+/** Sellers who still have to verify are not shown to buyers or bargained with. */
+export function listable(db: Db, services: Service[]): Service[] {
+  const hidden = new Set(db.accounts.filter((a) => a.role === "vendor" && a.needsVerify && !a.verification).map((a) => a.address));
+  return hidden.size ? services.filter((x) => !hidden.has(x.vendor)) : services;
+}
+
 export function searchMarket(db: Db, s: Session, input: SearchInput, now: number) {
   const p = parseSearch(input);
   // Owners never see their own listings; sellers see everyone's, with their own marked.
-  const pool = s.role === "owner" ? db.services.filter((x) => x.vendor !== s.address) : db.services;
-  const results = searchServices(pool, vendorBadges(db), p).slice(0, 60).map((r) => ({ ...r, service: publicService(r.service, s.address), mine: r.service.vendor === s.address }));
+  const pool = s.role === "owner" ? listable(db, db.services.filter((x) => x.vendor !== s.address)) : db.services;
+  const checked = new Set(db.accounts.filter((a) => a.role === "vendor" && (a.verification || a.demo)).map((a) => a.address));
+  const results = searchServices(pool, vendorBadges(db), p).slice(0, 60).map((r) => ({ ...r, service: publicService(r.service, s.address), mine: r.service.vendor === s.address, verified: checked.has(r.service.vendor) }));
   const norm = normaliseQuery(p.q);
   if (norm.length >= 2) record(db, { at: now, type: "search", category: p.category && isCategory(p.category) ? p.category : results[0]?.service.category, query: norm });
   const related = results.length === 0 ? CATEGORIES.filter((c) => c.id !== "GENERAL" && db.services.some((x) => x.category === c.id && x.active)).slice(0, 4).map((c) => c.id) : [];
@@ -1648,7 +1656,7 @@ function runEngine(db: Db, owner: string, agent: OwnedAgent | Agent, p: EnginePa
     maxRounds: p.maxRounds,
     now,
     createdAt: p.createdAt,
-    services: db.services,
+    services: listable(db, db.services),
     badges: vendorBadges(db),
     minTrust: p.minTrust,
     prefer: p.prefer,
