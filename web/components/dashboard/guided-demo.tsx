@@ -57,6 +57,22 @@ export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgen
     return { cleanSignature, streamSignature };
   };
 
+  const restoreDemoService = async (step: "attempt_blocked" | "propose_legit"): Promise<string | null> => {
+    const setupRes = await api<{ cleanService?: { id: string }; streamService?: { id: string } }>("/api/market/demo/scenario", {
+      body: { step: "setup", ...(await signSetup()) },
+    });
+    if (!setupRes.ok) {
+      setError(setupRes.error);
+      return null;
+    }
+    const restoredId = step === "propose_legit" ? setupRes.data.cleanService?.id : setupRes.data.streamService?.id;
+    if (!restoredId) {
+      setError("Could not restore the [DEMO] listing. Try Reset demo.");
+      return null;
+    }
+    return restoredId;
+  };
+
   const call = async <T,>(step: string, body: Record<string, unknown> = {}) => {
     setBusy(true);
     setError("");
@@ -65,19 +81,9 @@ export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgen
     if (step === "setup") {
       payload = { ...payload, ...(await signSetup()) };
     } else if ((step === "attempt_blocked" || step === "propose_legit") && !body.serviceId) {
-      // Self-heal if [DEMO] vendor listings were cleared or deactivated mid-walkthrough.
-      const setupRes = await api<{ cleanService?: { id: string }; streamService?: { id: string } }>("/api/market/demo/scenario", {
-        body: { step: "setup", ...(await signSetup()) },
-      });
-      if (!setupRes.ok) {
-        setBusy(false);
-        setError(setupRes.error);
-        return null;
-      }
-      const restoredId = step === "propose_legit" ? setupRes.data.cleanService?.id : setupRes.data.streamService?.id;
+      const restoredId = await restoreDemoService(step);
       if (!restoredId) {
         setBusy(false);
-        setError("Could not restore the [DEMO] listing. Try Reset demo.");
         return null;
       }
       payload = { ...payload, serviceId: restoredId };
@@ -87,7 +93,14 @@ export function GuidedDemo({ agents, orders, services, onSignAgent, onRevokeAgen
       });
       payload = { ...payload, vendorSignature };
     }
-    const r = await api<T>("/api/market/demo/scenario", { body: payload });
+    let r = await api<T>("/api/market/demo/scenario", { body: payload });
+    // If another non-DEMO request purged [DEMO] services from a shared DB while this page was open, restore and retry once.
+    if (!r.ok && r.status === 404 && (step === "attempt_blocked" || step === "propose_legit")) {
+      const restoredId = await restoreDemoService(step);
+      if (restoredId) {
+        r = await api<T>("/api/market/demo/scenario", { body: { ...payload, serviceId: restoredId } });
+      }
+    }
     setBusy(false);
     if (!r.ok) {
       setError(r.error);
