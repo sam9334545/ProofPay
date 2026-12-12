@@ -157,6 +157,8 @@ export type StartInput = {
   createdAt?: number;
   /** A vendor the owner named. It is always shortlisted and, if it agrees, chosen. */
   prefer?: string;
+  /** Buying several of something: every price and floor is for this many pieces. */
+  quantity?: number;
 };
 
 export const questionKey = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 100);
@@ -180,7 +182,9 @@ export function negotiate(inp: StartInput): Negotiation {
     ...(inp.answers && Object.keys(inp.answers).length ? { answers: inp.answers } : {}),
   };
 
-  const eligible = inp.services.filter(
+  const q = Math.max(1, Math.round(inp.quantity ?? 1));
+  const offered = q === 1 ? inp.services : inp.services.map((s) => ({ ...s, price: s.price * q, ...(s.floorPrice !== undefined ? { floorPrice: s.floorPrice * q } : {}) }));
+  const eligible = offered.filter(
     (s) =>
       s.active &&
       s.category === inp.category &&

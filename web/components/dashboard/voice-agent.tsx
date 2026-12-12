@@ -35,6 +35,7 @@ type Line = { who: "you" | "guardian"; text: string };
 type Status = "idle" | "listening" | "thinking" | "speaking";
 
 const EXAMPLES = [
+  "I need 100 laptops with 16 GB, budget 45 lakh",
   "I need data cleaning done, your budget is 5000",
   "Add a helper to Agent A with 1000",
   "Yes, go ahead",
@@ -50,9 +51,12 @@ const STATUS_TEXT: Record<Status, string> = {
 export function VoiceAgent({
   agents,
   onCreate,
+  onRequest,
 }: {
   agents: Agent[];
   onCreate: (draft: Draft, via: Agent["via"]) => Promise<Result>;
+  /** A chance to take the turn first (buying goods). Returns what to say, or null to carry on as usual. */
+  onRequest?: (text: string) => Promise<string | null>;
 }) {
   const [status, setStatus] = useState<Status>("idle");
   const [log, setLog] = useState<Line[]>([]);
@@ -137,6 +141,8 @@ export function VoiceAgent({
     add("you", text);
     setStatus("thinking");
     try {
+      const taken = onRequest ? await onRequest(text) : null;
+      if (taken !== null) return await speak(taken);
       const live = agentsRef.current.filter((a) => isLive(a));
       // Speak the reply as it is written. Only plain answers are spoken live; setting up an agent is
       // announced by the app itself, so those words are never spoken twice.

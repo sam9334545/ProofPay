@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityFeed } from "@/components/activity-feed";
 import { Requests } from "@/components/dashboard/requests";
+import { GuardianDesk, useProcure } from "@/components/dashboard/guardian-desk";
 import { BuyerHome } from "@/components/dashboard/buyer-home";
 import { HowItWorks } from "@/components/dashboard/how-it-works";
 import { AgentTree } from "@/components/dashboard/agent-tree";
@@ -112,6 +113,8 @@ export function Dashboard() {
       statuses.current = new Map(o.data.orders.map((x) => [x.id, x.status]));
     }
   }, []);
+
+  const procure = useProcure(address, () => void refresh(), () => setTab("orders"));
 
   useEffect(() => {
     let live = true;
@@ -358,8 +361,10 @@ export function Dashboard() {
 
       <main className="mx-auto flex w-full max-w-[1640px] flex-col gap-8 px-6 pb-20 sm:px-10">
         <div className="pr-1" hidden={tab !== "agents"}>
-          <VoiceAgent agents={agents} onCreate={create} />
+          <VoiceAgent agents={agents} onCreate={create} onRequest={procure.say} />
         </div>
+
+        {tab === "agents" && <GuardianDesk procure={procure} />}
 
         {tab === "agents" && (
           <button type="button" aria-expanded={details} onClick={() => setDetails((v) => !v)} className="self-center border-2 border-line-strong bg-paper-raised px-4 py-2 text-sm font-medium text-ink hover:border-ink">

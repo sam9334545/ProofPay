@@ -353,3 +353,27 @@ html.dive-mode::-webkit-scrollbar {
   .guide-arrive, .guide-speak, .guide-teleport, .guide-wave, .guide-jab, .guide-hover, .guide-shadow, .guide-flame, .guide-ring { animation: none; }
   .guide-burst { display: none; }
 }
+
+/* Things that are working right now gently breathe; the lines between steps flow forward. */
+@keyframes breathe {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--verified) 45%, transparent); transform: scale(1); }
+  50% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--verified) 0%, transparent); transform: scale(1.012); }
+}
+@keyframes flow {
+  to { background-position: 16px 0; }
+}
+.breathe { animation: breathe 2.2s ease-in-out infinite; }
+.flow {
+  width: 2px; height: 20px; flex-shrink: 0;
+  background: repeating-linear-gradient(180deg, var(--ink) 0 4px, transparent 4px 8px);
+}
+@media (min-width: 1024px) {
+  .flow {
+    width: 28px; height: 2px;
+    background: repeating-linear-gradient(90deg, var(--ink) 0 4px, transparent 4px 8px);
+    animation: flow 0.9s linear infinite;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .breathe, .flow { animation: none; }
+}

@@ -31,6 +31,7 @@ export const SAC_BY_CATEGORY: Record<Category, { code: string; label: string }> 
   ENGINEERING: { code: "9983", label: "Other professional, technical and business services" },
   LANGUAGE: { code: "9983", label: "Other professional, technical and business services" },
   ENTERTAINMENT: { code: "9996", label: "Recreational, cultural and sporting services" },
+  ELECTRONICS: { code: "8471", label: "Computers and laptops" },
   GENERAL: { code: "9983", label: "Other professional, technical and business services" },
 };
 

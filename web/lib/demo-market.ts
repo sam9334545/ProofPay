@@ -77,3 +77,41 @@ export function cleanCsv(raw: string): { text: string; before: number; after: nu
   }
   return { text: [headers.join(","), ...rows].join("\n") + "\n", before: lines.length - 1, after: rows.length };
 }
+
+/** 100 labelled [DEMO] laptop sellers. Prices are for one laptop; an order multiplies by the quantity. */
+export function seedLaptopMarket(db: Db, now: number): number {
+  let added = 0;
+  const specs = [
+    { ram: 8, base: 26000, disk: "256 GB" },
+    { ram: 16, base: 39000, disk: "512 GB" },
+    { ram: 32, base: 62000, disk: "1 TB" },
+  ];
+  for (let i = 0; i < 100; i++) {
+    const id = `sv_laptop_${i}`;
+    if (db.services.some((s) => s.id === id)) continue;
+    const address = `0x${sha256(`proofpay-demo-laptops-${i}`).replace(/^0x/, "").slice(0, 40)}` as Address;
+    const spec = specs[i % 4 === 0 ? 0 : i % 4 === 3 ? 2 : 1];
+    const city = CITIES[(i * 3 + Math.floor(i / 10)) % CITIES.length];
+    const vendorName = `[DEMO] ${NAMES[(i * 7) % NAMES.length]} ${["Computers", "Infotech", "Systems", "IT Mart", "Tech Traders"][Math.floor(i / 7) % 5]}, ${city}`.slice(0, 60);
+    const price = spec.base + ((i * 613) % 29) * 500;
+    db.accounts.push({ address, role: "vendor", org: vendorName, contact: "Demo seller", category: "ELECTRONICS", createdAt: now, demo: true });
+    db.services.push({
+      id,
+      vendor: address,
+      vendorName,
+      title: `Business laptop ${spec.ram} GB / ${spec.disk} [DEMO]`,
+      description: `DEMO seller in ${city}: business laptops with ${spec.ram} GB memory, sold per piece with a one year warranty.`,
+      category: "ELECTRONICS",
+      price,
+      floorPrice: Math.round((price * (86 + ((i * 7) % 10))) / 100 / 100) * 100,
+      autoNegotiate: true,
+      turnaroundHours: [48, 72, 96, 120, 168][(i * 3) % 5],
+      active: true,
+      demo: true,
+      sample: { rating: (36 + ((i * 11) % 14)) / 10, jobs: 5 + ((i * 41) % 300) },
+      createdAt: now,
+    });
+    added++;
+  }
+  return added;
+}
