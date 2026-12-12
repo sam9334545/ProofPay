@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { createPortal } from "react-dom";
+import { Mission, type MissionData } from "@/components/dashboard/mission";
 import { CURRENCY, money } from "@/lib/agents";
 import { api } from "@/lib/market-client";
 
@@ -17,6 +19,7 @@ type Part = {
   delivered: boolean;
   waitingForVendor?: boolean;
   why?: string;
+  mission?: MissionData;
 };
 export type JobView = {
   agentName: string;
@@ -71,6 +74,7 @@ export function AgentJob({ agentId, agentName, budgetLeft, onDone }: { agentId: 
   const [vendor, setVendor] = useState("");
   const [ask, setAsk] = useState("");
   const [noFile, setNoFile] = useState(false);
+  const [watching, setWatching] = useState(false);
 
   const pick = async (f: File | undefined) => {
     setErr("");
@@ -87,6 +91,8 @@ export function AgentJob({ agentId, agentName, budgetLeft, onDone }: { agentId: 
     setErr("");
     setRes(null);
     setAsk("");
+    // Demo mode only: fills the marketplace with 100 labelled [DEMO] sellers. Elsewhere it is refused and ignored.
+    await api("/api/market/demo/scenario", { body: { step: "market" } });
     const r = await api<JobView | { needsFile: true; ask: string }>(`/api/market/agents/${agentId}/job`, {
       body: { job, ...(file ? { file } : {}), ...(vendor.trim() ? { vendor: vendor.trim() } : {}), ...(noFile ? { noFile: true } : {}) },
     });
@@ -94,6 +100,7 @@ export function AgentJob({ agentId, agentName, budgetLeft, onDone }: { agentId: 
     if (!r.ok) return setErr(r.error);
     if ("needsFile" in r.data) return setAsk(r.data.ask);
     setRes(r.data);
+    setWatching(r.data.parts.some((p) => p.mission?.threads.length));
     onDone?.();
   };
 
@@ -174,6 +181,12 @@ export function AgentJob({ agentId, agentName, budgetLeft, onDone }: { agentId: 
             {res.parts.some((p) => p.waitingForVendor) && <p className="mt-2 text-xs text-ink-soft">When the vendor delivers, open Orders to read the result and pay.</p>}
           </div>
 
+          {res.parts.some((p) => p.mission?.threads.length) && (
+            <button type="button" onClick={() => setWatching(true)} className="border-2 border-ink bg-paper px-3 py-1.5 text-xs font-semibold text-ink">
+              ▶ Watch what your agent did
+            </button>
+          )}
+
           <details className="border border-line-strong bg-paper p-3 text-sm">
             <summary className="cursor-pointer font-medium text-ink">How it was done: money and helpers</summary>
             <p className="mt-2 text-ink">{res.summary}</p>
@@ -205,6 +218,10 @@ export function AgentJob({ agentId, agentName, budgetLeft, onDone }: { agentId: 
           </details>
         </div>
       )}
+      {watching && res && (() => {
+        const part = res.parts.find((p) => p.mission?.threads.length);
+        return part?.mission ? createPortal(<Mission part={{ ...part, mission: part.mission }} fileName={res.file?.name} kept={res.budget.kept} onClose={() => setWatching(false)} />, document.body) : null;
+      })()}
     </section>
   );
 }

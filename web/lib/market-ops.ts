@@ -1632,7 +1632,7 @@ export function publicService<T extends Service>(svc: T, viewer?: string): T {
 }
 
 
-type EngineParams = { id: string; task: string; category: Category; ceiling: number; maxRounds?: number; minTrust?: number; createdAt?: number };
+type EngineParams = { id: string; task: string; category: Category; ceiling: number; maxRounds?: number; minTrust?: number; createdAt?: number; prefer?: string };
 
 /** Runs the negotiation engine for one agent and adds the owner-facing warnings. Shared by start and answer. */
 function runEngine(db: Db, owner: string, agent: OwnedAgent | Agent, p: EngineParams, answers: Record<string, string>, now: number): Negotiation {
@@ -1651,6 +1651,7 @@ function runEngine(db: Db, owner: string, agent: OwnedAgent | Agent, p: EnginePa
     services: db.services,
     badges: vendorBadges(db),
     minTrust: p.minTrust,
+    prefer: p.prefer,
     answers,
     // The Guardian pre-check, at the lowest price the vendor could ever accept.
     allowed: (svc, price) => guardianCheck({ agent, owner, left, service: svc, amount: price, now, floor: svc.floorPrice }).decision !== "BLOCK",
@@ -1745,7 +1746,7 @@ export function spendReview(db: Db, s: Session, now: number) {
   return { rows, totals: { spent: Math.round(spent * 100) / 100, saved: Math.round(rows.reduce((n, r) => n + r.saved, 0) * 100) / 100, flagged: rows.filter((r) => r.flags.length).length, count: rows.length }, asOf: now };
 }
 
-export function startNegotiation(db: Db, s: Session, input: { agentId?: string; task?: string; ceiling?: number; maxRounds?: number; minTrust?: number }, now: number): Res<Negotiation> {
+export function startNegotiation(db: Db, s: Session, input: { agentId?: string; task?: string; ceiling?: number; maxRounds?: number; minTrust?: number; prefer?: string }, now: number): Res<Negotiation> {
   const owner = getAccount(db, s);
   if (!owner || s.role !== "owner") return fail(403, "Create your owner account first.");
   const agent = ownerAgents(db, s.address).find((a) => a.id === input.agentId);
@@ -1763,7 +1764,7 @@ export function startNegotiation(db: Db, s: Session, input: { agentId?: string; 
   if (!(ceiling > 0)) return fail(409, "This agent has no budget left to spend.");
   const task = cleanText(input.task ?? "", 200) || cleanText(agent.task, 200);
 
-  const neg = runEngine(db, s.address, agent, { id: `ng_${randomUUID().slice(0, 10)}`, task, category: agent.category, ceiling, maxRounds: input.maxRounds, minTrust: Number.isFinite(Number(input.minTrust)) ? Number(input.minTrust) : undefined }, {}, now);
+  const neg = runEngine(db, s.address, agent, { id: `ng_${randomUUID().slice(0, 10)}`, task, category: agent.category, ceiling, maxRounds: input.maxRounds, minTrust: Number.isFinite(Number(input.minTrust)) ? Number(input.minTrust) : undefined, prefer: input.prefer }, {}, now);
   db.negotiations.push(neg);
   return ok(neg);
 }

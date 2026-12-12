@@ -257,8 +257,8 @@ export function WelcomeWizard() {
           <>
             <div role="radiogroup" aria-label="I am a" className="mb-4 grid grid-cols-2 gap-2 text-sm">
               {([
-                ["owner", "I buy with agents", "Owner"],
-                ["vendor", "I sell services", "Vendor"],
+                ["owner", "I need work done", "Buyer"],
+                ["vendor", "I do work and sell it", "Seller"],
               ] as const).map(([r, line, name]) => (
                 <button
                   key={r}

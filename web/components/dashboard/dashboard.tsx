@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityFeed } from "@/components/activity-feed";
+import { BuyerHome } from "@/components/dashboard/buyer-home";
+import { HowItWorks } from "@/components/dashboard/how-it-works";
 import { AgentTree } from "@/components/dashboard/agent-tree";
 import { DatasetsPanel } from "@/components/dashboard/datasets-panel";
 import { GuidedDemo } from "@/components/dashboard/guided-demo";
@@ -68,6 +70,8 @@ export function Dashboard() {
   const [killModal, setKillModal] = useState(false);
   const [killReason, setKillReason] = useState("");
   const [demoOpen, setDemoOpen] = useState(false);
+  // Simple by default; everything technical opens from one button.
+  const [tech, setTech] = useState(false);
   const [contracts, setContracts] = useState<ContractInfo | null>(null);
   const statuses = useRef<Map<string, string> | null>(null);
   const [demoEnabled, setDemoEnabled] = useState<boolean | null>(null);
@@ -329,7 +333,34 @@ export function Dashboard() {
         </div>
       )}
 
-      <main className="mx-auto grid w-full max-w-[1640px] gap-8 px-6 pb-20 sm:px-10 lg:grid-cols-[minmax(0,430px)_minmax(0,1fr)]">
+      <div className="mx-auto w-full max-w-5xl px-6 pb-3">
+        <button type="button" aria-expanded={tech} onClick={() => setTech((v) => !v)} className="border-2 border-ink bg-paper-raised px-4 py-2 text-sm font-medium text-ink hover:bg-ink hover:text-paper">
+          {tech ? "← Back to simple view" : "⚙ Technical details ▾"}
+        </button>
+      </div>
+
+      {!tech && (
+        <main className="mx-auto w-full max-w-5xl space-y-6 px-6 pb-20">
+          <h1 className="font-display text-3xl font-semibold tracking-[-0.04em] text-ink">Namaste, {account.org}</h1>
+          {toast && <p className="sr-only">{toast}</p>}
+          <BuyerHome agents={agents} onSign={setSigning} onRefresh={() => void refresh()} />
+          {orders.length > 0 && (
+            <section aria-label="My orders" className="space-y-3">
+              <h2 className="font-display text-xl font-semibold text-ink">My orders</h2>
+              <OrdersPanel orders={orders.slice(0, 5)} now={now} openId={openOrder} onOpen={setOpenOrder} onChange={upsertOrder} />
+            </section>
+          )}
+          <p className="text-xs text-ink-soft">Demo money only. Nothing real is paid.</p>
+        </main>
+      )}
+
+      {tech && (
+        <div className="mx-auto w-full max-w-5xl px-6 pb-6">
+          <HowItWorks agents={agents} now={now} />
+        </div>
+      )}
+
+      <main hidden={!tech} className="mx-auto grid w-full max-w-[1640px] gap-8 px-6 pb-20 sm:px-10 lg:grid-cols-[minmax(0,430px)_minmax(0,1fr)]">
         <div data-lenis-prevent className="lg:sticky lg:top-4 lg:self-start lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-2 lg:pb-2">
           <VoiceAgent agents={agents} onCreate={create} />
         </div>
@@ -533,7 +564,7 @@ export function Dashboard() {
           {tab === "datasets" && <DatasetsPanel agents={agents} orders={orders} services={services} />}
         </section>
       </main>
-      {demoEnabled !== null && now > 0 && (
+      {tech && demoEnabled !== null && now > 0 && (
         <GuardianGuide scene={dashboardScene(demoProgress(agents, orders, services), { demoEnabled, demoOpen, signing: !!signing, voiceDone, shopDone, explored }, agents, orders)} onContinue={finishExplore} />
       )}
     </>

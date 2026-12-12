@@ -45,6 +45,8 @@ export type Service = {
   agentBacked?: boolean;
   /** Seeded demo vendors answer on their own so an owner can test alone. */
   demo?: boolean;
+  /** Made-up rating and job count for [DEMO] sellers only. Always shown with the word "sample". */
+  sample?: { rating: number; jobs: number };
   createdAt: number;
 };
 

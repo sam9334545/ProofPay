@@ -66,7 +66,7 @@ export function RoleSwitch({ role }: { role: Role }) {
         disabled={busy}
         className="border-2 border-ink bg-paper-raised px-3 py-1.5 font-sans text-xs font-medium text-ink transition-colors hover:bg-ink hover:text-paper disabled:opacity-50"
       >
-        {busy && !setup ? "Switching…" : `Switch to ${target === "vendor" ? "Vendor" : "Owner"} ⇄`}
+        {busy && !setup ? "Switching…" : target === "vendor" ? "I also sell ⇄" : "I also buy ⇄"}
       </button>
       {error && !setup && (
         <span role="alert" className="text-xs text-blocked">

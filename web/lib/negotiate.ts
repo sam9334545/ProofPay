@@ -148,6 +148,8 @@ export type StartInput = {
   /** Answers the owner already gave, by question key. */
   answers?: Record<string, string>;
   createdAt?: number;
+  /** A vendor the owner named. It is always shortlisted and, if it agrees, chosen. */
+  prefer?: string;
 };
 
 export const questionKey = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 100);
@@ -180,7 +182,9 @@ export function negotiate(inp: StartInput): Negotiation {
       (inp.minTrust === undefined || trustScore(inp.badges.get(s.vendor) ?? { paid: 0, acceptancePct: null, replyMs: null, isNew: true }) >= inp.minTrust) &&
       inp.allowed(s, floorOf(s))
   );
-  const top = topK(eligible, SHORTLIST_SIZE, (s) => utility(s, inp.badges.get(s.vendor), neg.ceiling));
+  const rank = (s: Service) => utility(s, inp.badges.get(s.vendor), neg.ceiling);
+  const wanted = inp.prefer ? topK(eligible.filter((s) => s.vendor === inp.prefer), 1, rank) : [];
+  const top = [...wanted, ...topK(eligible.filter((s) => !wanted.includes(s)), SHORTLIST_SIZE - wanted.length, rank)];
 
   // Ask only what is needed: questions from the vendors that made the shortlist, each asked once, only if not answered yet.
   const asked = new Map<string, Question>();
@@ -232,7 +236,8 @@ export function negotiate(inp: StartInput): Negotiation {
           thread.state = "AGREED";
           thread.price = offer;
           thread.reason = "Agreed within the vendor's rules.";
-          if (!best || offer < best.price) best = { thread, price: offer };
+          const preferred = !!best && best.thread.vendor === inp.prefer;
+          if (!best || (!preferred && offer < best.price)) best = { thread, price: offer };
         }
         break;
       }
@@ -251,7 +256,7 @@ export function negotiate(inp: StartInput): Negotiation {
     neg.status = "AGREED";
     neg.chosen = { serviceId: t.serviceId, vendor: t.vendor, price: best.price, floor: best.price, transcriptHash: t.rounds[t.rounds.length - 1].hash };
     const others = neg.threads.filter((x) => x !== t).length;
-    neg.why = `${t.vendorName} gave the lowest agreed price (${best.price}) among ${others + 1} shortlisted, with ${svc.turnaroundHours}h turnaround.`;
+    neg.why = t.vendor === inp.prefer ? `You asked for ${t.vendorName}; it agreed to ${best.price}.` : `${t.vendorName} gave the lowest agreed price (${best.price}) among ${others + 1} shortlisted, with ${svc.turnaroundHours}h turnaround.`;
   } else if (neg.threads.some((t) => t.state === "ESCALATED")) {
     neg.status = "ESCALATED";
     neg.why = "Waiting for a vendor to approve the offer.";

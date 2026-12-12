@@ -63,6 +63,8 @@ export type AgentRunOptions = {
   vendor?: string;
   autoFund?: boolean;
   negotiateFirst?: boolean;
+  /** A deal already bargained for: buy this listing at this price (with the stored negotiation, if it has one). */
+  deal?: { serviceId: string; price: number; negotiationId?: string; reason: string };
   criteria?: Partial<Criteria>;
   dryRun?: boolean;
 };
@@ -238,7 +240,7 @@ export async function executeAutonomousAgentRun(
     const left = remaining(mine, agent);
     const badges = vendorBadges(db);
     const rep = computeContextualReputation(db, ownerAddress);
-    const pool = db.services.filter((svc) => svc.active && svc.vendor !== ownerAddress && (!opts.vendor || svc.vendor === opts.vendor));
+    const pool = db.services.filter((svc) => svc.active && svc.vendor !== ownerAddress && (!opts.vendor || svc.vendor === opts.vendor) && (!opts.deal || svc.id === opts.deal.serviceId));
 
     let searchResults = searchServices(pool, badges, {
       q: goal,
@@ -318,7 +320,9 @@ export async function executeAutonomousAgentRun(
     detail: `${verifiedCount}/${candidates.length} discovered candidate(s) pass policy limits (${agent.category}, cap, allowlist); verified contextual Black Box track records.`,
   });
 
-  const pick = await pickCandidateWithLlmOrHeuristic(agent, left, goal, candidates);
+  const pick: LlmPick = opts.deal
+    ? { selectedServiceId: opts.deal.serviceId, reason: opts.deal.reason, source: "heuristic" }
+    : await pickCandidateWithLlmOrHeuristic(agent, left, goal, candidates);
   const chosenCandidate = candidates.find((c) => c.service.id === pick.selectedServiceId) ?? null;
   const rejectedCandidates = candidates
     .filter((c) => c.service.id !== chosenCandidate?.service.id)
@@ -370,12 +374,17 @@ export async function executeAutonomousAgentRun(
   // Run negotiation + proposal inside short DB TX, then async enrichment + autonomous funding + anchor outside locks.
   let negotiationId: string | undefined;
   let proposedAmount = chosenCandidate.service.price;
+  if (opts.deal) {
+    negotiationId = opts.deal.negotiationId;
+    proposedAmount = opts.deal.price;
+  }
 
   const created = await runWithDbAndAnchor(true, (db) => {
     const svc = db.services.find((x) => x.id === chosenCandidate.service.id);
     if (!svc) return { ok: false as const, error: "Selected service is no longer available." };
 
     if (
+      !opts.deal &&
       opts.negotiateFirst !== false &&
       chosenCandidate.eligible &&
       svc.floorPrice !== undefined &&

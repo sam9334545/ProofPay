@@ -76,7 +76,7 @@ export function dashboardScene(p: ReturnType<typeof demoProgress>, ui: Ui, agent
   const shopping = (): Scene => ({
     id: "2:agent-job",
     targets: ["agent-job", "agent-shop"],
-    text: "Now hand your agent a job. Type what you need and what to spend, add your file if it asks, then press Assign. It hires its own helpers and does the rest.",
+    text: "Now hand your agent a job: say what you need and what to spend, then press Assign. Then just watch: it finds sellers, bargains with three, locks the money and shows you every step.",
     mood: "cheer",
     step: 2,
     total,
