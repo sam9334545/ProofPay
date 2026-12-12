@@ -35,6 +35,7 @@ export async function POST(req: NextRequest) {
       const inBudget = right.filter((x) => floorOf(x) * quantity <= n.ceiling);
       const badges = vendorBadges(db);
       return {
+        talk: n,
         negotiationId: n.status === "AGREED" ? n.id : null,
         why: n.why ?? "",
         market: { sellers: all.length, rightModel: right.length, inBudget: inBudget.length, budget: n.ceiling },

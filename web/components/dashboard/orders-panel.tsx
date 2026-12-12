@@ -1,5 +1,6 @@
 "use client";
 
+import { SavedBargain } from "@/components/dashboard/live-bargain";
 import { OrderInputFile } from "@/components/order-input-file";
 import { useState } from "react";
 import { AnchorButton } from "@/components/anchor-button";
@@ -118,6 +119,7 @@ function Card({ order, now, open, onToggle, onChange }: { order: Order; now: num
 
       {open && (
         <div className="space-y-5 border-t-2 border-ink p-4 sm:p-5">
+          {order.negotiation && <SavedBargain id={order.negotiation.id} />}
           <p className="border-l-4 border-verified bg-[#e3f4ec] px-3 py-2 text-sm text-ink">{ownerNext(order, now, t)}</p>
           <p className="font-mono text-[0.72rem] text-ink-soft">
             {categoryLabel(order.category)} · asked for {order.criteria.format === "any" ? "any format" : order.criteria.format.toUpperCase()}

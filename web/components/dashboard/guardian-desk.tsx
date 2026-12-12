@@ -1,14 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { LiveBargain } from "@/components/dashboard/live-bargain";
 import type { Agent, Draft } from "@/lib/agents";
 import { approveAgent } from "@/lib/approve-agent";
 import { money } from "@/lib/agents";
 import { api } from "@/lib/market-client";
+import type { Negotiation } from "@/lib/negotiate";
 import { parseWanted, type Wanted } from "@/lib/procure";
 
 type Thread = { vendorName: string; ask: number; price?: number; agreed: boolean; chosen: boolean; reason: string; rounds: { from: "buyer" | "vendor"; price: number }[]; rating?: number; hours?: number; score: number };
-type Plan = { negotiationId: string | null; why: string; market: { sellers: number; rightModel: number; inBudget: number; budget: number }; threads: Thread[] };
+type Plan = { talk: Negotiation; negotiationId: string | null; why: string; market: { sellers: number; rightModel: number; inBudget: number; budget: number }; threads: Thread[] };
+type Mode = "auto" | "ask";
 type Phase = "idle" | "asking" | "ready" | "working" | "planned" | "placing";
 
 const shop = (n: string) => n.replace("[DEMO] ", "");
@@ -31,15 +34,24 @@ export function useProcure(address: string | null, onRefresh: () => void, onOrde
   const [agent, setAgent] = useState<Agent | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [error, setError] = useState("");
+  const [mode, setMode] = useState<Mode>("ask");
+  /** True once every message of the negotiation has been shown. */
+  const [talked, setTalked] = useState(false);
+  // Cancel moves this on, so anything still running for the old request stops.
+  const run = useRef(0);
+  const ordering = useRef(false);
   // The voice box calls `say` from an older render, so it reads the latest values from here.
   const now = useRef({ want, phase, agent, plan });
   useEffect(() => {
     now.current = { want, phase, agent, plan };
   }, [want, phase, agent, plan]);
 
-  const start = async (): Promise<string> => {
+  const start = async (chosen: Mode): Promise<string> => {
     const w = now.current.want;
     if (!address || !w.quantity || !w.ram || !w.budget) return "Tell me the quantity, memory and budget first.";
+    const mine = ++run.current;
+    setMode(chosen);
+    setTalked(false);
     setError("");
     setPhase("working");
     setStep(0);
@@ -58,24 +70,41 @@ export function useProcure(address: string | null, onRefresh: () => void, onOrde
     onRefresh();
     const r = await api<Plan>("/api/market/procure", { body: { step: "plan", agentId: made.data.id, quantity: w.quantity, ram: w.ram } });
     if (!r.ok) return fail(r.error);
-    setPlan(r.data);
-    // Reveal the real results one box at a time, slowly enough to follow.
+    // Friendlier wording for the messages. The prices stay exactly as agreed.
+    const worded = await api<Negotiation>(`/api/market/negotiations/${r.data.talk.id}`, { body: { action: "narrate" } });
+    if (mine !== run.current) return "Cancelled.";
+    setPlan({ ...r.data, talk: worded.ok ? worded.data : r.data.talk });
+    // Reveal the real results one box at a time, then let the negotiation play.
     void (async () => {
-      for (let i = 1; i <= NODES.length; i++) {
-        await wait(1800);
+      for (let i = 1; i <= 3; i++) {
+        await wait(1500);
+        if (mine !== run.current) return;
         setStep(i);
       }
-      setPhase("planned");
     })();
     return `${made.data.name} is ready with your budget of ${money(w.budget)} rupees. I am looking into the market now.`;
+  };
+
+  /** Every message has been read. In autonomous mode the order goes out now. */
+  const afterTalk = async () => {
+    const mine = run.current;
+    setTalked(true);
+    setStep(NODES.length);
+    setPhase("planned");
+    if (mode !== "auto" || !now.current.plan?.negotiationId) return;
+    await wait(4000);
+    if (mine === run.current) await place();
   };
 
   const place = async (): Promise<string> => {
     const { agent: a, plan: p } = now.current;
     if (!a || !p?.negotiationId) return "There is no agreed offer to order yet.";
+    if (ordering.current) return "I am already placing it.";
+    ordering.current = true;
     setError("");
     setPhase("placing");
     const r = await api<{ orderId: string }>("/api/market/procure", { body: { step: "place", agentId: a.id, negotiationId: p.negotiationId } });
+    ordering.current = false;
     if (!r.ok) {
       setError(r.error);
       setPhase("planned");
@@ -88,6 +117,8 @@ export function useProcure(address: string | null, onRefresh: () => void, onOrde
   };
 
   const reset = () => {
+    run.current++;
+    setTalked(false);
     setWant({});
     setPhase("idle");
     setStep(0);
@@ -100,7 +131,8 @@ export function useProcure(address: string | null, onRefresh: () => void, onOrde
   const say = async (text: string): Promise<string | null> => {
     const { want: w, phase: at } = now.current;
     const yes = /^\s*(yes|ok(ay)?|go|go ahead|start|place( the)? order|confirm|haan|हाँ|हां)\b/i.test(text);
-    if (at === "ready" && yes) return start();
+    const auto = /autonomous|automatic|do (it|everything) (all )?(yourself|for me)|अपने आप/i.test(text);
+    if (at === "ready" && (yes || auto || /ask me|show me first/i.test(text))) return start(auto ? "auto" : "ask");
     if (at === "planned" && yes) return place();
     if (at !== "idle" && /^\s*(no|cancel|stop|नहीं)\b/i.test(text)) {
       reset();
@@ -120,10 +152,10 @@ export function useProcure(address: string | null, onRefresh: () => void, onOrde
     }
     setPlan(null);
     setPhase("ready");
-    return `Yes, I can check that: ${merged.quantity} laptops with ${merged.ram} GB, within ${money(merged.budget!)} rupees. Shall I assign the budget to an agent and start?`;
+    return `Yes, I can check that: ${merged.quantity} laptops with ${merged.ram} GB, within ${money(merged.budget!)} rupees. Should I do it all myself, autonomous, or ask you before ordering?`;
   };
 
-  return { want, phase, step, agent, plan, error, say, start, place, reset };
+  return { want, phase, step, agent, plan, error, mode, talked, say, start, place, reset, afterTalk };
 }
 
 /** A box in the live graph, and what it found. */
@@ -137,7 +169,7 @@ function Node({ title, state, children }: { title: string; state: "done" | "now"
 }
 
 export function GuardianDesk({ procure }: { procure: ReturnType<typeof useProcure> }) {
-  const { want, phase, step, agent, plan, error } = procure;
+  const { want, phase, step, agent, plan, error, mode, talked } = procure;
   if (phase === "idle") return null;
   const chosen = plan?.threads.find((t) => t.chosen);
   const at = (i: number) => (step > i ? "done" : step === i ? "now" : "later");
@@ -167,9 +199,19 @@ export function GuardianDesk({ procure }: { procure: ReturnType<typeof useProcur
         </dl>
         {phase === "asking" && <p className="mt-3 text-sm text-ink">{QUESTION[missing(want)!]} Say it or type it above.</p>}
         {phase === "ready" && (
-          <button type="button" onClick={() => void procure.start()} className="breathe mt-4 w-full border-2 border-ink bg-verified px-4 py-3 text-base font-semibold text-paper">
-            Assign ₹{money(want.budget!)} to an agent and start
-          </button>
+          <div className="mt-4">
+            <p className="text-sm font-semibold text-ink">Assign ₹{money(want.budget!)} to an agent. How should it work?</p>
+            <div className="mt-2 grid gap-3 sm:grid-cols-2">
+              <button type="button" onClick={() => void procure.start("auto")} className="breathe border-2 border-ink bg-verified p-3 text-left text-paper">
+                <span className="block text-base font-semibold">Autonomous</span>
+                <span className="block text-xs">It negotiates and places the order by itself, inside your budget.</span>
+              </button>
+              <button type="button" onClick={() => void procure.start("ask")} className="border-2 border-ink bg-paper p-3 text-left text-ink hover:bg-paper-raised">
+                <span className="block text-base font-semibold">Ask me first</span>
+                <span className="block text-xs">It negotiates, then you press Place the order.</span>
+              </button>
+            </div>
+          </div>
         )}
         {error && <p role="alert" className="mt-3 text-sm text-blocked">{error}</p>}
       </div>
@@ -200,7 +242,13 @@ export function GuardianDesk({ procure }: { procure: ReturnType<typeof useProcur
         </div>
       )}
 
-      {phase !== "working" && chosen && (phase === "planned" || phase === "placing") && (
+      {plan && step >= 3 && plan.talk.threads.length > 0 && (
+        <div className="border-2 border-ink bg-paper-raised p-4">
+          <LiveBargain key={plan.talk.id} neg={plan.talk} live onDone={() => void procure.afterTalk()} />
+        </div>
+      )}
+
+      {talked && chosen && (phase === "planned" || phase === "placing") && (
         <div className="border-2 border-verified bg-[#e3f4ec] p-4">
           <p className="text-base font-semibold text-ink">
             {shop(chosen.vendorName)}: {want.quantity} laptops for ₹{money(chosen.price ?? chosen.ask)}
@@ -208,6 +256,7 @@ export function GuardianDesk({ procure }: { procure: ReturnType<typeof useProcur
           <p className="mt-1 text-sm text-ink">
             You save ₹{money(Math.max(0, chosen.ask - (chosen.price ?? chosen.ask)))} against the asking price. Your money is only held until the laptops arrive. Demo money only.
           </p>
+          {mode === "auto" && phase === "planned" && !error && <p className="mt-2 text-sm font-semibold text-ink">Autonomous mode: placing this order in a few seconds. Press Cancel above to stop it.</p>}
           <button type="button" disabled={phase === "placing"} onClick={() => void procure.place()} className="breathe mt-3 w-full border-2 border-ink bg-ink px-4 py-3 text-base font-semibold text-paper disabled:opacity-60">
             {phase === "placing" ? "Placing your order…" : "Place the order"}
           </button>

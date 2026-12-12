@@ -176,7 +176,7 @@ export function Requests({ orders, version }: { orders: Order[]; version: number
 
   if (error) return <p role="alert" className="text-sm text-blocked">{error}</p>;
   if (!jobs) return <p className="text-sm text-ink-soft">Opening your requests…</p>;
-  if (!jobs.length) return <p className="border-2 border-dashed border-line-strong p-8 text-center text-sm text-ink-soft">No requests yet. Ask for some work first.</p>;
+  if (!jobs.length) return <p className="border-2 border-dashed border-line-strong p-8 text-center text-sm text-ink-soft">No work requests yet. Ask under New work.</p>;
   return (
     <ul className="space-y-3">
       {jobs.map((j, i) => (

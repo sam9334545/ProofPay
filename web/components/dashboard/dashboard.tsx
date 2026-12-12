@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityFeed } from "@/components/activity-feed";
 import { Requests } from "@/components/dashboard/requests";
 import { GuardianDesk, useProcure } from "@/components/dashboard/guardian-desk";
+import { Negotiations } from "@/components/dashboard/live-bargain";
 import { BuyerHome } from "@/components/dashboard/buyer-home";
 import { HowItWorks } from "@/components/dashboard/how-it-works";
 import { AgentTree } from "@/components/dashboard/agent-tree";
@@ -364,7 +365,9 @@ export function Dashboard() {
           <VoiceAgent agents={agents} onCreate={create} onRequest={procure.say} />
         </div>
 
-        {tab === "agents" && <GuardianDesk procure={procure} />}
+        <div hidden={tab !== "agents"}>
+          <GuardianDesk procure={procure} />
+        </div>
 
         {tab === "agents" && (
           <button type="button" aria-expanded={details} onClick={() => setDetails((v) => !v)} className="self-center border-2 border-line-strong bg-paper-raised px-4 py-2 text-sm font-medium text-ink hover:border-ink">
@@ -440,7 +443,12 @@ export function Dashboard() {
           <div hidden={tab !== "ask"}>
             <BuyerHome address={address} onRefresh={() => void refresh()} onDone={() => { setAsked((v) => v + 1); setTab("processing"); }} />
           </div>
-          {tab === "processing" && <Requests orders={orders} version={asked} />}
+          {tab === "processing" && (
+            <>
+              <Negotiations version={asked} />
+              <Requests orders={orders} version={asked} />
+            </>
+          )}
           {tab === "how" && <HowItWorks agents={agents} now={now} />}
 
           {tab === "agents" && (
