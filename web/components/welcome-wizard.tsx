@@ -365,6 +365,7 @@ export function WelcomeWizard() {
             <label className="mt-6 block text-sm font-medium text-ink">
               {role === "vendor" ? "Business name" : "Organisation name"}
               <input
+                data-guide="wizard-org"
                 className={field}
                 value={org}
                 onChange={(e) => setOrg(e.target.value)}
@@ -377,6 +378,7 @@ export function WelcomeWizard() {
             <label className="mt-5 block text-sm font-medium text-ink">
               Your name
               <input
+                data-guide="wizard-name"
                 className={field}
                 value={name}
                 onChange={(e) => setName(e.target.value)}

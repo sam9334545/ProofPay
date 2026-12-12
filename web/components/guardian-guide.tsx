@@ -15,6 +15,7 @@ const SEEN = "pp_guide_seen";
 const VOICE = "pp_guide_voice_done";
 const SHOP = "pp_guide_shop_done";
 const EXPLORED = "pp_guide_explored_";
+const TOLD = "pp_guide_told";
 const PAGES = ["landing", "welcome", "dashboard"] as const;
 const listeners = new Set<() => void>();
 const subscribe = (cb: () => void) => {
@@ -39,6 +40,7 @@ const setMode = (mode: Mode) => {
       sessionStorage.removeItem(VOICE);
       sessionStorage.removeItem(SHOP);
       PAGES.forEach((p) => sessionStorage.removeItem(EXPLORED + p));
+      sessionStorage.removeItem(TOLD);
     }
   }, undefined);
   listeners.forEach((f) => f());
@@ -56,6 +58,12 @@ export function useExplored(page: (typeof PAGES)[number]) {
   }, [page]);
   return [done, finish] as const;
 }
+/** Chapters the Guardian has already introduced, kept for the visit so coming back never replays the welcome. */
+const readTold = (): string[] => safely(() => JSON.parse(sessionStorage.getItem(TOLD) ?? "[]") as string[], []);
+const markTold = (chapter: string) => {
+  safely(() => sessionStorage.setItem(TOLD, JSON.stringify([...new Set([...readTold(), chapter])])), undefined);
+  listeners.forEach((f) => f());
+};
 export const finishShop = () => {
   safely(() => sessionStorage.setItem(SHOP, "1"), undefined);
   listeners.forEach((f) => f());
@@ -395,7 +403,7 @@ export function GuardianGuide({ scene, onContinue }: { scene: Scene; onContinue?
     return (
       <button
         type="button"
-        onClick={() => setMode("ask")}
+        onClick={() => setMode("on")}
         className="fixed bottom-4 left-4 z-[96] flex items-center gap-2 border-2 border-ink bg-paper-raised py-1 pr-3 pl-2 text-sm font-medium text-ink shadow-[4px_4px_0_0_var(--verified)]"
       >
         <Robot mood="wave" aim={null} className="h-10 w-8" />
@@ -410,10 +418,14 @@ export function GuardianGuide({ scene, onContinue }: { scene: Scene; onContinue?
 function Journey({ scene, onContinue }: { scene: Scene; onContinue?: () => void }) {
   // One big introduction per step; the smaller moves inside a step jump straight to the button.
   const chapter = String(scene.step ?? "hello");
-  const [told, setTold] = useState<string | null>(null);
-  const done = useCallback(() => setTold(chapter), [chapter]);
+  const told = useSyncExternalStore(
+    subscribe,
+    () => readTold().includes(chapter),
+    () => false
+  );
+  const done = useCallback(() => markTold(chapter), [chapter]);
 
-  if (told !== chapter) return <Intro key={chapter} scene={scene} onDone={done} />;
+  if (!told) return <Intro key={chapter} scene={scene} onDone={done} />;
   return <Pointing scene={scene} onContinue={onContinue} />;
 }
 

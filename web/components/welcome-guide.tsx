@@ -8,7 +8,9 @@ const SCENES: Record<string, Scene> = {
   demo: { id: "demo", targets: ["demo-wallet"], text: "Quickest way in: click this one. No wallet or setup needed.", mood: "wave" },
   metamask: { id: "metamask", targets: ["metamask"], text: "Got a MetaMask account? You can use this button instead.", mood: "point" },
   owner: { id: "owner", targets: ["role-owner"], text: "To try the whole flow, choose Owner here.", mood: "point" },
-  details: { id: "details", targets: ["wizard-continue"], text: "Type any organisation and your name, then continue.", mood: "point" },
+  org: { id: "org", targets: ["wizard-org"], text: "First, type your organisation name here. Any name works.", mood: "point" },
+  name: { id: "name", targets: ["wizard-name"], text: "Now your name.", mood: "point" },
+  details: { id: "details", targets: ["wizard-continue"], text: "Good. Now press Continue.", mood: "point" },
   open: { id: "open", targets: ["wizard-open"], text: "You're in! Open your dashboard and I'll walk you through it.", mood: "cheer" },
   back: { id: "back", targets: ["go-dashboard"], text: "Welcome back! Go to your dashboard.", mood: "cheer" },
 };
@@ -21,10 +23,20 @@ export function WelcomeGuide() {
 
   useEffect(() => {
     const has = (name: string) => !!document.querySelector(`[data-guide="${name}"]`);
+    // One field at a time. While the visitor is typing in a box the Guardian keeps quiet; it moves on once they leave it.
+    const details = (): string | null => {
+      const org = document.querySelector<HTMLInputElement>('[data-guide="wizard-org"]');
+      const nm = document.querySelector<HTMLInputElement>('[data-guide="wizard-name"]');
+      const typing = (el: HTMLInputElement | null) => !!el && el.value.trim() !== "" && document.activeElement === el;
+      if (typing(org) || typing(nm)) return null;
+      if (org && !org.value.trim()) return "org";
+      if (nm && !nm.value.trim()) return "name";
+      return "details";
+    };
     const look = () => {
       const owner = document.querySelector('[data-guide="role-owner"]')?.getAttribute("aria-checked");
       setScreen(
-        has("wizard-open") ? "open" : has("wizard-continue") ? "details" : has("go-dashboard") ? "back" : has("demo-wallet") ? (owner === "false" ? "owner" : "door") : null
+        has("wizard-open") ? "open" : has("wizard-continue") ? details() : has("go-dashboard") ? "back" : has("demo-wallet") ? (owner === "false" ? "owner" : "door") : null
       );
     };
     const first = window.setTimeout(look, 900); // after the entrance wipe
