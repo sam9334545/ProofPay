@@ -19,7 +19,24 @@ export type Scene = {
   stay?: boolean;
   /** The visitor can move on from this one by hand. */
   skippable?: "voice";
+  /** A pause: the visitor looks around by themselves and presses Continue when ready. Nothing is pointed at. */
+  explore?: boolean;
 };
+
+/** "Look around first" scenes. Nothing is dimmed or blocked; the Guardian waits in the corner. */
+export const exploreScene = (page: "landing" | "welcome" | "dashboard"): Scene => ({
+  id: `explore:${page}`,
+  targets: [],
+  text:
+    page === "landing"
+      ? "Take your time. Scroll through the page and look around. Press Continue when you are ready and I will show you where to go next."
+      : page === "welcome"
+        ? "This is the sign-in page. Have a look around first. Press Continue when you are ready."
+        : "This is your dashboard. Look around as much as you like. Press Continue when you are ready and I will walk you through it.",
+  mood: "wave",
+  stay: true,
+  explore: true,
+});
 
 export type Mode = "ask" | "on" | "off";
 
@@ -48,7 +65,7 @@ export function demoProgress(agents: Agent[], orders: Order[], services: Service
   return { agentA, helperB, cleanSvc, streamSvc, blockedOrder, legitOrder, done };
 }
 
-type Ui = { demoEnabled: boolean; demoOpen: boolean; signing: boolean; voiceDone: boolean; shopDone: boolean };
+type Ui = { demoEnabled: boolean; demoOpen: boolean; signing: boolean; voiceDone: boolean; shopDone: boolean; explored: boolean };
 
 export function dashboardScene(p: ReturnType<typeof demoProgress>, ui: Ui, agents: Agent[], orders: Order[]): Scene {
   // Step 1 is talking to the app; the steps below are numbered after it.
@@ -70,6 +87,8 @@ export function dashboardScene(p: ReturnType<typeof demoProgress>, ui: Ui, agent
     const n = !voiceDone ? -sh : ui.demoEnabled && p.done[0] ? 2 : 1;
     return say(n, ["sign-confirm"], "Check the limits, then sign here. Signing is free and moves no money.");
   }
+
+  if (!ui.explored) return exploreScene("dashboard");
 
   if (!voiceDone) {
     return {

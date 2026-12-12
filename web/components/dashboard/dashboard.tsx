@@ -7,7 +7,7 @@ import { ActivityFeed } from "@/components/activity-feed";
 import { AgentTree } from "@/components/dashboard/agent-tree";
 import { DatasetsPanel } from "@/components/dashboard/datasets-panel";
 import { GuidedDemo } from "@/components/dashboard/guided-demo";
-import { GuardianGuide, finishShop, useShopDone, useVoiceDone } from "@/components/guardian-guide";
+import { GuardianGuide, finishShop, useExplored, useShopDone, useVoiceDone } from "@/components/guardian-guide";
 import { dashboardScene, demoProgress } from "@/lib/guide";
 import { ImmunePanel } from "@/components/dashboard/immune-panel";
 import { ManualForm } from "@/components/dashboard/manual-form";
@@ -73,6 +73,7 @@ export function Dashboard() {
   const [demoEnabled, setDemoEnabled] = useState<boolean | null>(null);
   const voiceDone = useVoiceDone();
   const shopDone = useShopDone();
+  const [explored, finishExplore] = useExplored("dashboard");
 
   useEffect(() => {
     if (!account) return;
@@ -533,7 +534,7 @@ export function Dashboard() {
         </section>
       </main>
       {demoEnabled !== null && now > 0 && (
-        <GuardianGuide scene={dashboardScene(demoProgress(agents, orders, services), { demoEnabled, demoOpen, signing: !!signing, voiceDone, shopDone }, agents, orders)} />
+        <GuardianGuide scene={dashboardScene(demoProgress(agents, orders, services), { demoEnabled, demoOpen, signing: !!signing, voiceDone, shopDone, explored }, agents, orders)} onContinue={finishExplore} />
       )}
     </>
   );

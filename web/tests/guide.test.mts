@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { demoProgress, dashboardScene, guideMode, landing } from "../lib/guide.ts";
+import { demoProgress, dashboardScene, exploreScene, guideMode, landing } from "../lib/guide.ts";
 
 const svc = [
   { id: "c", demo: true, title: "Q3 Customer Dataset Cleaning [DEMO]" },
@@ -10,8 +10,8 @@ const a = (extra = {}) => ({ id: "A", name: "Agent A (Acme)", status: "active", 
 const b = (extra = {}) => ({ id: "B", name: "Helper B", status: "active", ...extra });
 const legit = (extra = {}) => ({ id: "o1", agentId: "A", serviceId: "c", status: "PROPOSED", ...extra });
 const blocked = { id: "o0", agentId: "B", serviceId: "s", status: "BLOCKED" };
-const scene = (agents: unknown[], orders: unknown[], extra: { demoOpen?: boolean; signing?: boolean; demoEnabled?: boolean; voiceDone?: boolean; shopDone?: boolean } = {}) =>
-  dashboardScene(demoProgress(agents as never, orders as never, svc), { demoEnabled: true, demoOpen: true, signing: false, voiceDone: true, shopDone: true, ...extra }, agents as never, orders as never);
+const scene = (agents: unknown[], orders: unknown[], extra: { demoOpen?: boolean; signing?: boolean; demoEnabled?: boolean; voiceDone?: boolean; shopDone?: boolean; explored?: boolean } = {}) =>
+  dashboardScene(demoProgress(agents as never, orders as never, svc), { demoEnabled: true, demoOpen: true, signing: false, voiceDone: true, shopDone: true, explored: true, ...extra }, agents as never, orders as never);
 
 const signed = { capsule: { hash: "0x1" } };
 const revoked = b({ ...signed, status: "revoked" });
@@ -113,4 +113,14 @@ test("after the voice step the agent shops by itself, then the demo is offered",
   assert.equal(s.step, 2);
   assert.deepEqual(scene([signed], [], { demoOpen: false }).targets, ["demo-toggle"]);
   assert.deepEqual(scene([signed], [], { demoEnabled: false, shopDone: false }).targets, ["agent-job", "agent-shop"]);
+});
+
+test("the Guardian first lets the visitor look around the dashboard, then carries on", () => {
+  const waiting = scene([], [], { explored: false });
+  assert.equal(waiting.explore, true);
+  assert.deepEqual(waiting.targets, [], "it points at nothing while they look around");
+  assert.equal(waiting.stay, true, "and it does not dim or block the page");
+  assert.equal(scene([], [], { explored: false, signing: true }).explore, undefined, "an open signing window still comes first");
+  assert.equal(scene([], [], { explored: true }).explore, undefined, "after Continue it moves on");
+  for (const page of ["landing", "welcome", "dashboard"] as const) assert.equal(exploreScene(page).explore, true);
 });

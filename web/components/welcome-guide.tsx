@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { GuardianGuide } from "@/components/guardian-guide";
-import type { Scene } from "@/lib/guide";
+import { GuardianGuide, useExplored } from "@/components/guardian-guide";
+import { exploreScene, type Scene } from "@/lib/guide";
 
 const SCENES: Record<string, Scene> = {
-  metamask: { id: "metamask", targets: ["metamask"], text: "Got a MetaMask account? Use this button.", mood: "wave" },
-  demo: { id: "demo", targets: ["demo-wallet"], text: "Judging us? Click this one instead. No wallet or setup needed.", mood: "point" },
+  demo: { id: "demo", targets: ["demo-wallet"], text: "Quickest way in: click this one. No wallet or setup needed.", mood: "wave" },
+  metamask: { id: "metamask", targets: ["metamask"], text: "Got a MetaMask account? You can use this button instead.", mood: "point" },
   owner: { id: "owner", targets: ["role-owner"], text: "To try the whole flow, choose Owner here.", mood: "point" },
   details: { id: "details", targets: ["wizard-continue"], text: "Type any organisation and your name, then continue.", mood: "point" },
   open: { id: "open", targets: ["wizard-open"], text: "You're in! Open your dashboard and I'll walk you through it.", mood: "cheer" },
@@ -16,7 +16,8 @@ const SCENES: Record<string, Scene> = {
 /** Reads which sign-in screen is showing from the page itself, so the wizard needs only data-guide marks. */
 export function WelcomeGuide() {
   const [screen, setScreen] = useState<string | null>(null);
-  const [askedMetaMask, setAskedMetaMask] = useState(false);
+  const [askedDemo, setAskedDemo] = useState(false);
+  const [explored, finishExplore] = useExplored("welcome");
 
   useEffect(() => {
     const has = (name: string) => !!document.querySelector(`[data-guide="${name}"]`);
@@ -34,18 +35,20 @@ export function WelcomeGuide() {
     };
   }, []);
 
-  // First the MetaMask button, then the one a judge actually wants.
+  // First the demo wallet (the quick way in), then the MetaMask button for people who have one.
   useEffect(() => {
-    if (screen !== "door" || askedMetaMask) return;
-    // Count from when the hand is actually on the MetaMask button, not while the Guardian is still talking.
+    if (screen !== "door" || askedDemo || !explored) return;
+    // Count from when the hand is actually on the demo button, not while the Guardian is still talking.
     let shown = 0;
     const timer = window.setInterval(() => {
       if (!document.querySelector(".guide-ring")?.getClientRects().length) return;
-      if (++shown >= 12) setAskedMetaMask(true);
+      if (++shown >= 12) setAskedDemo(true);
     }, 250);
     return () => window.clearInterval(timer);
-  }, [screen, askedMetaMask]);
+  }, [screen, askedDemo, explored]);
 
   if (!screen) return null;
-  return <GuardianGuide scene={SCENES[screen === "door" ? (askedMetaMask ? "demo" : "metamask") : screen]} />;
+  // On the very first screen the visitor may want to look around before being pointed anywhere.
+  if (screen === "door" && !explored) return <GuardianGuide scene={exploreScene("welcome")} onContinue={finishExplore} />;
+  return <GuardianGuide scene={SCENES[screen === "door" ? (askedDemo ? "metamask" : "demo") : screen]} />;
 }
