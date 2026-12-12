@@ -54,6 +54,8 @@ function Node({
   onSign,
   onSuspend,
   onResume,
+  onShop,
+  onKey,
 }: {
   agent: Agent;
   agents: Agent[];
@@ -63,7 +65,10 @@ function Node({
   onSign: (id: string) => void;
   onSuspend?: (id: string) => void;
   onResume?: (id: string) => void;
+  onShop?: (id: string) => Promise<void>;
+  onKey?: (id: string) => void;
 }) {
+  const [busy, setBusy] = useState(false);
   const [sure, setSure] = useState(false);
   const live = agent.status === "active" && !isExpired(agent, now);
   const paused = agent.status === "suspended" && !isExpired(agent, now);
@@ -138,6 +143,25 @@ function Node({
                   Export W3C VC
                 </button>
               )}
+              {live && agent.capsule && onShop && (
+                <button
+                  type="button"
+                  data-guide="agent-shop"
+                  disabled={busy}
+                  onClick={() => {
+                    setBusy(true);
+                    void onShop(agent.id).finally(() => setBusy(false));
+                  }}
+                  className="border-2 border-ink bg-verified px-3 py-1.5 text-xs font-semibold text-paper shadow-[2px_2px_0_0_var(--ink)] hover:brightness-95 disabled:opacity-60"
+                >
+                  {busy ? "Looking around…" : "Let it shop"}
+                </button>
+              )}
+              {live && onKey && (
+                <button type="button" onClick={() => onKey(agent.id)} className="border border-line-strong bg-paper px-2.5 py-1.5 font-mono text-[0.68rem] text-ink-soft hover:border-ink hover:text-ink" title="Let your own agent program act as this agent through the API">
+                  Agent API key
+                </button>
+              )}
               {live && (!agent.capsule || legacy) && (
                 <button type="button" onClick={() => onSign(agent.id)} className="border-2 border-ink bg-verified px-3 py-1.5 text-xs font-medium text-paper hover:brightness-95">
                   {legacy ? "Re-sign v2" : "Sign limits"}
@@ -200,7 +224,7 @@ function Node({
       {kids.length > 0 && (
         <ul className="mt-4 ml-5 space-y-4 border-l-[3px] border-ink pl-5 sm:ml-7 sm:pl-6">
           {kids.map((k) => (
-            <Node key={k.id} agent={k} agents={agents} now={now} onHelper={onHelper} onRevoke={onRevoke} onSign={onSign} onSuspend={onSuspend} onResume={onResume} />
+            <Node key={k.id} agent={k} agents={agents} now={now} onHelper={onHelper} onRevoke={onRevoke} onSign={onSign} onSuspend={onSuspend} onResume={onResume} onShop={onShop} onKey={onKey} />
           ))}
         </ul>
       )}
@@ -216,6 +240,8 @@ export function AgentTree({
   onSign,
   onSuspend,
   onResume,
+  onShop,
+  onKey,
 }: {
   agents: Agent[];
   now: number;
@@ -224,12 +250,14 @@ export function AgentTree({
   onSign: (id: string) => void;
   onSuspend?: (id: string) => void;
   onResume?: (id: string) => void;
+  onShop?: (id: string) => Promise<void>;
+  onKey?: (id: string) => void;
 }) {
   const roots = agents.filter((a) => !a.parentId);
   return (
     <ul className="space-y-5">
       {roots.map((a) => (
-        <Node key={a.id} agent={a} agents={agents} now={now} onHelper={onHelper} onRevoke={onRevoke} onSign={onSign} onSuspend={onSuspend} onResume={onResume} />
+        <Node key={a.id} agent={a} agents={agents} now={now} onHelper={onHelper} onRevoke={onRevoke} onSign={onSign} onSuspend={onSuspend} onResume={onResume} onShop={onShop} onKey={onKey} />
       ))}
     </ul>
   );

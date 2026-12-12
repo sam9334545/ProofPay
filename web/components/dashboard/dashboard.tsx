@@ -7,7 +7,7 @@ import { ActivityFeed } from "@/components/activity-feed";
 import { AgentTree } from "@/components/dashboard/agent-tree";
 import { DatasetsPanel } from "@/components/dashboard/datasets-panel";
 import { GuidedDemo } from "@/components/dashboard/guided-demo";
-import { GuardianGuide, useVoiceDone } from "@/components/guardian-guide";
+import { GuardianGuide, finishShop, useShopDone, useVoiceDone } from "@/components/guardian-guide";
 import { dashboardScene, demoProgress } from "@/lib/guide";
 import { ImmunePanel } from "@/components/dashboard/immune-panel";
 import { ManualForm } from "@/components/dashboard/manual-form";
@@ -18,6 +18,8 @@ import { OrdersPanel } from "@/components/dashboard/orders-panel";
 import { SpendReview } from "@/components/dashboard/spend-review";
 import { TimeMachinePanel } from "@/components/dashboard/time-machine";
 import { ReputationPanel } from "@/components/dashboard/reputation-panel";
+import { AgentDecision, type ShopResult } from "@/components/dashboard/agent-decision";
+import { AgentKeyDialog } from "@/components/dashboard/agent-key-dialog";
 import { VoiceAgent } from "@/components/dashboard/voice-agent";
 import { GuardianBot } from "@/components/guardian-bot";
 import { ProfileMenu } from "@/components/profile-menu";
@@ -57,6 +59,8 @@ export function Dashboard() {
   const [now, setNow] = useState(0); // set after mount: the clock must not be read while prerendering
   const [toast, setToast] = useState("");
   const [notice, setNotice] = useState("");
+  const [shopped, setShopped] = useState<ShopResult | null>(null);
+  const [keyInfo, setKeyInfo] = useState<{ agent: Agent; key: string } | null>(null);
   const [tick, setTick] = useState(0);
   const [signing, setSigning] = useState<Agent | null>(null);
   const [form, setForm] = useState<{ open: boolean; parentId: string | null }>({ open: false, parentId: null });
@@ -68,6 +72,7 @@ export function Dashboard() {
   const statuses = useRef<Map<string, string> | null>(null);
   const [demoEnabled, setDemoEnabled] = useState<boolean | null>(null);
   const voiceDone = useVoiceDone();
+  const shopDone = useShopDone();
 
   useEffect(() => {
     if (!account) return;
@@ -150,6 +155,27 @@ export function Dashboard() {
     const r = await api<{ agents: Agent[] }>("/api/market/agents", { method: "PATCH", body: { id } });
     if (r.ok) setAgents(r.data.agents);
     else setNotice(r.error);
+  };
+
+  const shop = async (id: string) => {
+    setShopped(null);
+    const r = await api<{ order: Order | null; decision?: ShopResult["decision"]; message?: string }>(`/api/market/agents/${id}/shop`, { method: "POST", body: {} });
+    if (!r.ok) {
+      setNotice(r.error);
+      return;
+    }
+    setNotice("");
+    setShopped({ agent: agents.find((a) => a.id === id)?.name ?? "Your agent", order: r.data.order, decision: r.data.decision, message: r.data.message });
+    finishShop();
+    if (r.data.order) upsertOrder(r.data.order);
+    void refresh();
+  };
+
+  const mintKey = async (id: string) => {
+    const r = await api<{ key: string }>(`/api/market/agents/${id}/key`, { method: "POST", body: {} });
+    const agent = agents.find((a) => a.id === id);
+    if (r.ok && agent) setKeyInfo({ agent, key: r.data.key });
+    else if (!r.ok) setNotice(r.error);
   };
 
   const suspend = async (id: string) => {
@@ -445,9 +471,13 @@ export function Dashboard() {
                   onRevoke={(id) => void revoke(id)}
                   onSuspend={(id) => void suspend(id)}
                   onResume={(id) => void resumeAgent(id)}
+                  onShop={shop}
+                  onKey={(id) => void mintKey(id)}
                   onSign={(id) => setSigning(agents.find((a) => a.id === id) ?? null)}
                 />
               )}
+              {shopped && <AgentDecision result={shopped} onClose={() => setShopped(null)} onOrders={() => setTab("orders")} />}
+              {keyInfo && <AgentKeyDialog agent={keyInfo.agent} apiKey={keyInfo.key} onClose={() => setKeyInfo(null)} />}
               {orders.length > 0 && (
                 <section aria-label="Recent activity" className="sketch-card sketch-card-sm bg-paper-raised p-5">
                   <div className="mb-4 flex items-center justify-between gap-3">
@@ -501,7 +531,7 @@ export function Dashboard() {
         </section>
       </main>
       {demoEnabled !== null && now > 0 && (
-        <GuardianGuide scene={dashboardScene(demoProgress(agents, orders, services), { demoEnabled, demoOpen, signing: !!signing, voiceDone }, agents, orders)} />
+        <GuardianGuide scene={dashboardScene(demoProgress(agents, orders, services), { demoEnabled, demoOpen, signing: !!signing, voiceDone, shopDone }, agents, orders)} />
       )}
     </>
   );

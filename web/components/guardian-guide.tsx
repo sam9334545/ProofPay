@@ -13,6 +13,7 @@ const line = { stroke: INK, strokeWidth: 4, strokeLinecap: "round", strokeLinejo
 const MODE = "pp_guide";
 const SEEN = "pp_guide_seen";
 const VOICE = "pp_guide_voice_done";
+const SHOP = "pp_guide_shop_done";
 const listeners = new Set<() => void>();
 const subscribe = (cb: () => void) => {
   listeners.add(cb);
@@ -32,8 +33,15 @@ const setMode = (mode: Mode) => {
   safely(() => {
     sessionStorage.setItem(MODE, mode);
     localStorage.setItem(SEEN, "1");
-    if (mode === "ask") sessionStorage.removeItem(VOICE);
+    if (mode === "ask") {
+      sessionStorage.removeItem(VOICE);
+      sessionStorage.removeItem(SHOP);
+    }
   }, undefined);
+  listeners.forEach((f) => f());
+};
+export const finishShop = () => {
+  safely(() => sessionStorage.setItem(SHOP, "1"), undefined);
   listeners.forEach((f) => f());
 };
 const finishVoice = () => {
@@ -41,6 +49,12 @@ const finishVoice = () => {
   listeners.forEach((f) => f());
 };
 const useMode = () => useSyncExternalStore(subscribe, readMode, (): Mode => "off");
+export const useShopDone = () =>
+  useSyncExternalStore(
+    subscribe,
+    () => safely(() => !!sessionStorage.getItem(SHOP), false),
+    () => false
+  );
 export const useVoiceDone = () =>
   useSyncExternalStore(
     subscribe,

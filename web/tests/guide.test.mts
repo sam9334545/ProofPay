@@ -10,8 +10,8 @@ const a = (extra = {}) => ({ id: "A", name: "Agent A (Acme)", status: "active", 
 const b = (extra = {}) => ({ id: "B", name: "Helper B", status: "active", ...extra });
 const legit = (extra = {}) => ({ id: "o1", agentId: "A", serviceId: "c", status: "PROPOSED", ...extra });
 const blocked = { id: "o0", agentId: "B", serviceId: "s", status: "BLOCKED" };
-const scene = (agents: unknown[], orders: unknown[], extra: { demoOpen?: boolean; signing?: boolean; demoEnabled?: boolean; voiceDone?: boolean } = {}) =>
-  dashboardScene(demoProgress(agents as never, orders as never, svc), { demoEnabled: true, demoOpen: true, signing: false, voiceDone: true, ...extra }, agents as never, orders as never);
+const scene = (agents: unknown[], orders: unknown[], extra: { demoOpen?: boolean; signing?: boolean; demoEnabled?: boolean; voiceDone?: boolean; shopDone?: boolean } = {}) =>
+  dashboardScene(demoProgress(agents as never, orders as never, svc), { demoEnabled: true, demoOpen: true, signing: false, voiceDone: true, shopDone: true, ...extra }, agents as never, orders as never);
 
 const signed = { capsule: { hash: "0x1" } };
 const revoked = b({ ...signed, status: "revoked" });
@@ -37,8 +37,8 @@ test("walks the seven demo steps in order", () => {
   ];
   for (const [agents, orders, n, target] of cases) {
     const s = scene(agents, orders);
-    assert.equal(s.step, n + 1, target); // step 1 is the voice step
-    assert.equal(s.total, 8);
+    assert.equal(s.step, n + 2, target); // step 1 is the voice step, step 2 the agent shopping by itself
+    assert.equal(s.total, 9);
     assert.equal(s.targets[0], target);
   }
 });
@@ -58,7 +58,7 @@ test("celebrates when the proof is anchored and shared", () => {
 
 test("without demo mode it guides the three basic steps instead", () => {
   assert.deepEqual(scene([], [], { demoEnabled: false }).targets, ["new-agent"]);
-  assert.deepEqual(scene([a(signed)], [], { demoEnabled: false }).targets, ["tab-market"]);
+  assert.deepEqual(scene([a(signed)], [], { demoEnabled: false }).targets, ["agent-shop"]);
   assert.deepEqual(scene([a(signed)], [legit()], { demoEnabled: false }).targets, ["order-release", "order-fund", "tab-orders"]);
 });
 
@@ -104,4 +104,13 @@ test("the guide asks only on a first visit", () => {
   assert.equal(guideMode(null, true), "off");
   assert.equal(guideMode("on", true), "on");
   assert.equal(guideMode("ask", true), "ask", "recalled by the visitor");
+});
+
+test("after the voice step the agent shops by itself, then the demo is offered", () => {
+  const signed = { id: "A", name: "Cleaner", status: "active", via: "voice", capsule: { hash: "0x1" } };
+  const s = scene([signed], [], { demoOpen: false, shopDone: false });
+  assert.deepEqual(s.targets, ["agent-shop"]);
+  assert.equal(s.step, 2);
+  assert.deepEqual(scene([signed], [], { demoOpen: false }).targets, ["demo-toggle"]);
+  assert.deepEqual(scene([signed], [], { demoEnabled: false, shopDone: false }).targets, ["agent-shop"]);
 });

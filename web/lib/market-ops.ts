@@ -4,6 +4,7 @@ import { ANCHOR_CHAIN_ID, type Anchor } from "@/lib/anchor";
 import { sendAnchor } from "@/lib/anchor-relay";
 import { capsuleHash, capsuleJson, defaultVerifyingContract, isLegacyCapsule, newNonce, plainSummary, recoverSigner, toViem, typedDataFor, typedDataWithHash, verifyCapsule, type StoredCapsule, type WireTypedData } from "@/lib/capsule";
 import { guardianKeyStatus, resolveContracts, signGuardianAttestation } from "@/lib/contract-relay";
+import type { Candidate, Decision } from "@/lib/agent-brain";
 import { decryptAgentKey, encryptAgentKey } from "@/lib/key-vault";
 import { decisionCodeOf, purchaseIntentTypedData, registerAgentTypedData } from "@/lib/intents";
 import { applyScopeDriftAdvisory, evaluateScopeDrift } from "@/lib/scope-drift-ai";
@@ -139,8 +140,9 @@ export function verifyAll(db: Db) {
 
 const ownerAgents = (db: Db, owner: string): Agent[] => db.agents.filter((a) => a.owner === owner);
 const strip = (a: OwnedAgent): Agent => {
-  const { owner: _owner, ...rest } = a;
+  const { owner: _owner, apiKeyHash: _key, ...rest } = a;
   void _owner;
+  void _key;
   return rest;
 };
 
@@ -699,6 +701,47 @@ export function proposeOrder(db: Db, s: Session, input: { agentId?: string; serv
     return ok(order);
   }
   return ok(newOrder(db, owner, agent, svc, Number(input.amount), task, parseCriteria(input.criteria), now));
+}
+
+/* ---- Agents that decide for themselves ---- */
+
+/** What an agent may choose from: listings in its own category that fit what it can still spend. */
+export function shopContext(db: Db, s: Session, agentId: string, now: number): Res<{ agent: Agent; free: number; results: Candidate[] }> {
+  const all = ownerAgents(db, s.address);
+  const agent = all.find((a) => a.id === agentId);
+  if (!agent) return fail(404, "Pick one of your agents.");
+  if (!isLive(agent, now)) return fail(409, "This agent is stopped or has expired.");
+  if (!agent.capsule) return fail(409, "Sign this agent's limits first, then it can shop.");
+  const free = remaining(all, agent);
+  const pool = db.services.filter((x) => x.vendor !== s.address && x.active);
+  const results = searchServices(pool, vendorBadges(db), parseSearch({ q: agent.task, category: agent.category, max: free }));
+  return ok({ agent, free, results });
+}
+
+/** The agent's own decision, turned into a purchase proposal. The Guardian checks it exactly like any other. */
+export function placeAgentOrder(db: Db, s: Session, agentId: string, d: Pick<Decision, "serviceId" | "amount" | "task" | "reason"> & { source: string; via: "dashboard" | "api" }, now: number): Res<Order> {
+  const r = proposeOrder(db, s, { agentId, serviceId: d.serviceId, amount: d.amount, task: d.task }, now);
+  if (r.ok) event(db, r.data, "AGENT_DECIDED", "system", { agent: agentId, reason: cleanText(d.reason, 240), source: d.source, via: d.via }, now);
+  return r;
+}
+
+/** Makes (or replaces) the key an outside agent program uses to act as this agent. Shown once. */
+export function mintAgentKey(db: Db, s: Session, agentId: string, now: number): Res<{ key: string }> {
+  const agent = ownerAgents(db, s.address).find((a) => a.id === agentId);
+  if (!agent) return fail(404, "Pick one of your agents.");
+  if (!isLive(agent, now)) return fail(409, "This agent is stopped or has expired.");
+  const key = `pp_agent_${randomBytes(24).toString("base64url")}`;
+  agent.apiKeyHash = sha256(key);
+  agent.apiKeyAt = now;
+  return ok({ key });
+}
+
+/** Finds the live agent a key belongs to. Revoked, paused and expired agents lose access at once. */
+export function agentForKey(db: Db, key: string, now: number): OwnedAgent | null {
+  if (!key.startsWith("pp_agent_") || key.length > 120) return null;
+  const hash = sha256(key);
+  const a = db.agents.find((x) => x.apiKeyHash === hash);
+  return a && isLive(a, now) ? a : null;
 }
 
 const mine = (o: Order, s: Session) => (s.role === "owner" ? o.owner === s.address : o.vendor === s.address);
