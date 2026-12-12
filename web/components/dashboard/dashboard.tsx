@@ -33,6 +33,7 @@ import { useT, LangToggle } from "@/lib/i18n";
 import { isFinal, STATUS_LABEL, type Account, type Order, type Service } from "@/lib/market";
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+const MAIN_TABS = ["agents", "ask", "processing", "orders", "market"];
 type Tab = "agents" | "market" | "orders" | "review" | "activity" | "reputation" | "timemachine" | "immune" | "datasets" | "ask" | "processing" | "how";
 type KillState = { paused: boolean; at: number | null; reason: string | null; activeAgentsCount: number; revokedAgentsCount: number };
 type ContractInfo = { network: string; deployed: boolean; rpcReachable: boolean; addresses: Record<string, string | null> };
@@ -337,8 +338,24 @@ export function Dashboard() {
         </div>
       )}
 
+      <nav aria-label="Main tabs" className="sticky top-0 z-40 mb-6 border-y-2 border-ink bg-paper-raised">
+        <div role="tablist" aria-label="Workspace" className="mx-auto flex w-full max-w-[1640px] gap-2 overflow-x-auto px-6 py-3 sm:px-10">
+          {MAIN_TABS.map((id) => TABS.find((x) => x.id === id)!).map((tb) => (
+            <button key={tb.id} type="button" role="tab" data-guide={`tab-${tb.id}`} aria-selected={tab === tb.id} onClick={() => setTab(tb.id)} className={`shrink-0 border-2 border-ink px-6 py-3.5 font-display text-lg font-semibold whitespace-nowrap ${tab === tb.id ? "bg-ink text-paper shadow-[3px_3px_0_0_var(--verified)]" : "bg-paper text-ink hover:bg-ink hover:text-paper"}`}>
+              {t(tb.label)} {["agents", "market", "orders"].includes(tb.id) && <span className="ml-1 font-mono text-sm opacity-70">{tb.n}</span>}
+            </button>
+          ))}
+          <span aria-hidden="true" className="mx-1 w-0.5 shrink-0 self-stretch bg-line-strong" />
+          {TABS.filter((tb) => !MAIN_TABS.includes(tb.id)).map((tb) => (
+            <button key={tb.id} type="button" role="tab" data-guide={`tab-${tb.id}`} aria-selected={tab === tb.id} onClick={() => setTab(tb.id)} className={`shrink-0 self-center border-2 px-3 py-2 text-sm font-medium whitespace-nowrap ${tab === tb.id ? "border-ink bg-ink text-paper" : "border-line-strong bg-paper text-ink hover:border-ink"}`}>
+              {t(tb.label)}
+            </button>
+          ))}
+        </div>
+      </nav>
+
       <main className="mx-auto flex w-full max-w-[1640px] flex-col gap-8 px-6 pb-20 sm:px-10">
-        <div className="pr-1">
+        <div className="pr-1" hidden={tab !== "agents"}>
           <VoiceAgent agents={agents} onCreate={create} />
         </div>
 
@@ -387,12 +404,12 @@ export function Dashboard() {
             />
           )}
 
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {tab === "agents" && <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat label="Total budget" value={money(total)} />
             <Stat label="Given to helpers" value={money(given)} />
             <Stat label="Spent on orders" value={money(spent)} />
             <Stat label="Still free" value={money(free)} tone="text-verified" />
-          </div>
+          </div>}
 
           {unsigned.length > 0 && (
             <button type="button" onClick={() => { setTab("agents"); setSigning(unsigned[0]); }} className="w-full border-2 border-review bg-paper-raised px-4 py-3 text-left text-sm text-ink">
@@ -405,14 +422,6 @@ export function Dashboard() {
             </button>
           )}
           {notice && <p role="alert" className="border-2 border-blocked px-3 py-2 text-sm text-blocked">{notice}</p>}
-
-          <div role="tablist" aria-label="Workspace" className="flex flex-wrap gap-2 border-b-2 border-ink pb-3">
-            {TABS.map((tb) => (
-              <button key={tb.id} type="button" role="tab" data-guide={`tab-${tb.id}`} aria-selected={tab === tb.id} onClick={() => setTab(tb.id)} className={`border-2 border-ink px-4 py-2 text-sm font-medium ${tab === tb.id ? "bg-ink text-paper" : "bg-paper-raised text-ink hover:bg-paper"}`}>
-                {t(tb.label)} {["agents", "market", "orders"].includes(tb.id) && <span className="ml-1 font-mono text-xs opacity-70">{tb.n}</span>}
-              </button>
-            ))}
-          </div>
 
           {/* Kept mounted so a half-typed request is not lost when looking at another tab. */}
           <div hidden={tab !== "ask"}>
