@@ -243,6 +243,7 @@ ProofPay separates **agent reasoning** from **spending authority**:
 ## Key Features Summary
 
 - **Wallet-Based Authentication (`/welcome`, `/api/auth/*`):** Passwordless SIWE-style challenge/nonce verification supporting injected EIP-1193 wallets (e.g., MetaMask) and an explicit browser-local **Demo Wallet** (`SIMULATED`) with separate **Owner** and **Vendor** role workspaces on the same wallet address.
+- **Autonomous Agent Runtime, TypeScript SDK & Stdio MCP Server (`/api/agent/*`, `sdk/`):** Owners mint SHA-256-hashed agent API keys (`pp_agt_...`) and vendors mint seller-agent keys (`pp_vnd_...`) for `Agent-backed` listings. External AI agents or the dashboard's **Run autonomously** loop execute `Mandate -> Discover -> Verify Trust -> Negotiate -> Propose + PurchaseIntent -> Guardian -> Auto-Fund & Anchor` (plus autonomous deliverable verification/settlement), accessible via REST, [proofpay-agent.mjs](sdk/proofpay-agent.mjs), and the JSON-RPC stdio MCP server ([proofpay-mcp-server.mjs](sdk/proofpay-mcp-server.mjs)).
 - **EIP-712 v2 Mission Capsules & Dual-Signed Agent Identities:** Capsules bind owner limits directly to `verifyingContract` (`MissionRegistry`), `chainId`, nonce, expiry, private task hash (`capsuleHash`), per-tx cap, review threshold, vendor allowlist, and delegation flags. Helper agents (`AgentRegistry`) pair a deterministic agent key with dual signatures (`ownerSig` + `agentSig`), and signed capsules export as **W3C VC 2.0 (`did:pkh`)** credentials (`Export W3C VC`). Backward compatibility with legacy v1 capsules is preserved cleanly and flagged in UI.
 - **Deterministic Guardian + Strict AI Advisory Escalation:** Checks signature integrity, expiry, kill-switch status, revocation, temporary suspension, category allowlist, remaining budget, per-tx cap, vendor allowlist, and owner-approval thresholds (`REVIEW` requires explicit `confirm: true`).
 - **Attenuated Multi-Agent Delegation (Max Depth 3):** Parent agents can spawn sub-agents whose budget, expiry, category, per-tx cap, and approval thresholds can only stay equal or become stricter (`validateDelegationRules`). Revoking a parent cascades instantaneously to all descendants.
@@ -404,12 +405,17 @@ ProofPay/
 │   │   ├── anchor.ts & anchor-relay.ts # 72-byte PPA1 encoding & RPC anchor submission
 │   │   ├── contracts.ts & contract-relay.ts # Viem contract readers, wallet balance checks & relayer helpers
 │   │   ├── scope-drift-ai.ts        # Escalate-only AI + deterministic heuristic checker
+│   │   ├── agent-auth.ts & agent-runner.ts # Hashed pp_agt/pp_vnd API keys & autonomous LLM/heuristic buy loop
 │   │   ├── advanced-features.ts     # Time Machine & Simulated Digital Immune System
 │   │   └── voice*.ts                # Gnani + OpenAI voice pipeline & deterministic fallback
-│   ├── tests/                       # 172 unit/integration tests + 5 Python E2E suites + verify_chain.py
+│   ├── tests/                       # 187 unit/integration tests + 6 Python E2E suites + verify_chain.py
 │   ├── vercel.json                  # Vercel Next.js build & install configuration
 │   ├── .env.example                 # Template environment configuration
 │   └── next.config.ts               # Cache Components + CSP & security headers config
+├── sdk/
+│   ├── proofpay-agent.mjs & .d.ts   # Zero-dependency TypeScript/ESM external agent SDK client
+│   ├── proofpay-mcp-server.mjs      # Stdio Model Context Protocol (MCP JSON-RPC 2.0) server (8 tools)
+│   └── demo-autonomous-agents.mjs   # Standalone external buyer + seller agent E2E script
 └── docs/
     ├── AUDIT.md
     ├── HANDOFF.md
@@ -520,6 +526,13 @@ All routes under `/api/market/*` require a valid authenticated `pp_session` cook
 | | `GET \| POST \| PATCH \| PUT \| DELETE /api/market/agents` | Creates/resets/pauses (`suspend`)/resumes/revokes agents, enforces depth/attenuation rules. |
 | | `GET \| POST /api/market/agents/[id]/sign` | Generates EIP-712 v2 typed data and verifies/stores signed Mission Capsule. |
 | | `GET \| POST /api/market/agents/[id]/register` | Prepares/records `AgentRegistration` dual signatures and on-chain `MissionRegistry` sync. |
+| | `GET \| POST \| DELETE /api/market/agents/[id]/token` | Mints, inspects, or revokes a SHA-256-hashed buyer agent API key (`pp_agt_...`). |
+| | `POST /api/market/agents/[id]/run` | Executes the autonomous discovery → verify → negotiate → Guardian → fund decision loop with step trace. |
+| | `GET \| POST \| DELETE /api/market/vendor/token` | Mints, inspects, or revokes a seller agent API key (`pp_vnd_...`). |
+| **External Agent & A2A API** | `GET /api/agent/me` · `/discover` · `/reputation` | Bearer-authenticated agent mandate inspection, service discovery, and counterparty reputation checks. |
+| | `POST /api/agent/negotiate` · `/buy` · `/run` | External agent negotiation, Guardian-checked purchase + auto-fund, and full autonomous buying loop. |
+| | `GET /api/agent/orders` · `POST .../orders/[id]/settle` | Agent-scoped order tracking and autonomous deliverable check + release/dispute settlement. |
+| | `GET /api/agent/seller/orders` · `POST .../orders/[id]` · `/services` | Seller-agent API for publishing `agentBacked` listings and accepting/delivering orders autonomously. |
 | **Marketplace & Orders** | `GET \| POST /api/market/services` | Lists all active services (`?mine=1` for vendor), creates/updates vendor listings. |
 | | `GET /api/market/search` | Searches listings by keyword, category, price band, delivery SLA, and rating sort. |
 | | `GET \| POST /api/market/orders` | Lists role-scoped orders; proposes orders through Guardian + AI drift + `PurchaseIntent`. |
@@ -555,16 +568,16 @@ All routes under `/api/market/*` require a valid authenticated `pp_session` cook
 
 ## Testing & Verification Results
 
-All automated checks were executed after the final changes on branch `saima`:
+All automated checks were executed after the latest changes on branch `saima-update`:
 
 | Suite / Check | Command | Observed Result | Scope & Environment |
 | :--- | :--- | :--- | :--- |
 | **Solidity Compilation & Contract Tests** | `cd contracts && npm test` | **15 / 15 passed** (0 failed, 0 skipped) | Compiled 6 Solidity `0.8.28` contracts + ran EthereumJS VM suites (`proofpay.test.mjs`), including fair dispute windows/mutual/rule settlement & contract-written `ReputationRegistry`. |
 | **Local EVM JSON-RPC E2E** | `node --import ../web/tests/register.mjs contracts/scripts/verify-local-e2e.mjs` | **PASSED** (`LOCAL EVM JSON-RPC END-TO-END VERIFICATION PASSED`) | Spawns `local-rpc.mjs` on `:18545`, signs v2 capsules + intents + dedicated Guardian attestations and executes transactions + reverts on-chain. |
-| **Web Unit & Security Regression Tests** | `cd web && npm test` | **172 / 172 passed** (0 failed, 0 skipped) | Covers capsule v2/intents, policy/delegation, court/negotiation, auth token audience separation (`auth-tokens.test.mts`), Payment Promise (`payment-promise.test.mts`), GSTIN/GST math (`gst.test.mts`), wallet balance reads, and 9 security/audit suites (`security-fixes.test.mts`). |
+| **Web Unit & Security Regression Tests** | `cd web && npm test` | **187 / 187 passed** (0 failed, 0 skipped) | Covers capsule v2/intents, policy/delegation, court/negotiation, auth token audience separation (`auth-tokens.test.mts`), Payment Promise, GSTIN/GST math, wallet balances, Guardian guide, 9 security suites, and autonomous agent tokens/loop/SDK/MCP (`autonomous-agent.test.mts`). |
 | **TypeScript & ESLint** | `cd web && npx tsc --noEmit && npm run lint` | **0 errors, 0 warnings** | Full TypeScript & Next.js ESLint check across `web/`. |
-| **Production Build** | `cd web && npm run build` | **Passed** (39 routes compiled) | Next.js `16.4.6` Turbopack production build. |
-| **Full-Stack E2E Suites** | `cd web && python tests/run_e2e.py` | **5 / 5 suites passed** | Live HTTP workflows against `next start`: `e2e_market.py` (`DEMO_MODE=0`, nonce replay, fake `verify_tx`/kill-switch rejection), `e2e_profile.py`, `e2e_verify.py`, `e2e_insights.py`, and `e2e_demo_and_features.py` (`DEMO_MODE=1`, signed demo delivery, fair Negotiation Court, anchor retry rate limit). |
+| **Production Build** | `cd web && npm run build` | **Passed** (49 routes compiled) | Next.js `16.4.6` Turbopack production build. |
+| **Full-Stack E2E Suites** | `cd web && python tests/run_e2e.py` | **6 / 6 suites passed** | Live HTTP workflows against `next start`: `e2e_market.py`, `e2e_profile.py`, `e2e_verify.py`, `e2e_insights.py`, `e2e_demo_and_features.py`, and `e2e_autonomous.py` (Bearer buyer/seller A2A + live stdio MCP subprocess). |
 
 > [!NOTE]
 > On Windows, invoke `python tests/run_e2e.py` instead of `python3 tests/run_e2e.py` (since `npm run test:e2e` defaults to `python3`).

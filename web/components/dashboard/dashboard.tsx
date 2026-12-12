@@ -446,6 +446,8 @@ export function Dashboard() {
                   onSuspend={(id) => void suspend(id)}
                   onResume={(id) => void resumeAgent(id)}
                   onSign={(id) => setSigning(agents.find((a) => a.id === id) ?? null)}
+                  onOpenOrder={(id) => { setOpenOrder(id); setTab("orders"); }}
+                  onRefresh={() => void refresh()}
                 />
               )}
               {orders.length > 0 && (
