@@ -3,7 +3,7 @@
 import { NegotiationInbox } from "@/components/vendor/negotiation-inbox";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { GuardianBot } from "@/components/guardian-bot";
 import { ActivityFeed } from "@/components/activity-feed";
 import { ProfileMenu } from "@/components/profile-menu";
@@ -14,6 +14,7 @@ import { MarketPanel } from "@/components/vendor/market-panel";
 import { OrderCard } from "@/components/vendor/order-card";
 import { ServicesPanel } from "@/components/vendor/services-panel";
 import { CATEGORIES, categoryLabel, type Category } from "@/lib/agents";
+import { OrderNotice } from "@/components/order-notice";
 import { useT, LangToggle } from "@/lib/i18n";
 import { api, amountText, timeLeft } from "@/lib/market-client";
 import type { Account, Order, Service } from "@/lib/market";
@@ -65,12 +66,11 @@ export function VendorDashboard() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [tab, setTab] = useState<TabId>("requests");
   const [open, setOpen] = useState<string | null>(null);
+  const [ordersLoaded, setOrdersLoaded] = useState(false);
   const [now, setNow] = useState(0); // set after mount: the clock must not be read while prerendering
-  const [toast, setToast] = useState("");
   const [tick, setTick] = useState(0);
   const [marketQuery, setMarketQuery] = useState("");
   const [datasets, setDatasets] = useState<DatasetShare[]>([]);
-  const seen = useRef<Set<string> | null>(null);
 
   const refresh = useCallback(async () => {
     const [o, s, st, ds] = await Promise.all([
@@ -83,12 +83,7 @@ export function VendorDashboard() {
     setTick((t) => t + 1);
     if (o.ok) {
       setOrders(o.data.orders);
-      const pending = o.data.orders.filter((x) => x.status === "PENDING");
-      if (seen.current) {
-        const fresh = pending.filter((x) => !seen.current!.has(x.id));
-        if (fresh.length) setToast(`New request from ${fresh[0].ownerOrg}: ${fresh[0].serviceTitle}`);
-      }
-      seen.current = new Set(pending.map((x) => x.id));
+      setOrdersLoaded(true);
     }
     if (s.ok) setServices(s.data.services);
     if (st.ok) setStats(st.data);
@@ -117,11 +112,6 @@ export function VendorDashboard() {
     return () => window.clearInterval(t);
   }, [account, refresh]);
 
-  useEffect(() => {
-    if (!toast) return;
-    const t = window.setTimeout(() => setToast(""), 6000);
-    return () => window.clearTimeout(t);
-  }, [toast]);
 
   const onChange = (o: Order) => {
     setOrders((list) => list.map((x) => (x.id === o.id ? o : x)));
@@ -158,14 +148,7 @@ export function VendorDashboard() {
         </div>
       </header>
 
-      {toast && (
-        <div role="status" className="fixed top-4 left-1/2 z-50 -translate-x-1/2 border-[3px] border-ink bg-verified px-5 py-3 text-sm font-medium text-paper shadow-[5px_5px_0_0_var(--ink)]">
-          {toast}{" "}
-          <button type="button" onClick={() => { setTab("requests"); setToast(""); }} className="ml-2 underline">
-            View
-          </button>
-        </div>
-      )}
+      <OrderNotice orders={orders} ready={ordersLoaded} side="seller" onView={(id) => { setTab("all"); setOpen(id); }} />
 
       <main className="mx-auto w-full max-w-[1640px] space-y-6 px-6 pb-20 sm:px-10">
         <VerifyBusiness />

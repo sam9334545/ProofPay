@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import { money } from "@/lib/agents";
+import { NORMAL_RULES, sellerStance, type SellerRules } from "@/lib/seller-agent";
 import { CATEGORIES, categoryLabel, type Category } from "@/lib/agents";
 import { api, amountText } from "@/lib/market-client";
 import type { Service } from "@/lib/market";
@@ -18,6 +20,7 @@ function Form({ initial, defaultCategory, onSaved, onClose }: { initial?: Servic
   const [agentBacked, setAgentBacked] = useState(initial?.agentBacked === true);
   const [floor, setFloor] = useState(initial?.floorPrice !== undefined ? String(initial.floorPrice) : "");
   const [auto, setAuto] = useState(initial?.autoNegotiate !== false);
+  const [rules, setRules] = useState<SellerRules>(initial?.agent ?? NORMAL_RULES);
   const [questions, setQuestions] = useState((initial?.questions ?? []).join("\n"));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -39,7 +42,7 @@ function Form({ initial, defaultCategory, onSaved, onClose }: { initial?: Servic
     e.preventDefault();
     setBusy(true);
     setError("");
-    const r = await api<Service>("/api/market/services", { body: { id: initial?.id, title, description, category, price: Number(price), turnaroundHours, active: initial?.active ?? true, agentBacked, floorPrice: floor === "" ? null : Number(floor), autoNegotiate: auto, questions: questions.split("\n").map((q) => q.trim()).filter(Boolean).slice(0, 2) } });
+    const r = await api<Service>("/api/market/services", { body: { id: initial?.id, title, description, category, price: Number(price), turnaroundHours, active: initial?.active ?? true, agentBacked, floorPrice: floor === "" ? null : Number(floor), autoNegotiate: auto, agent: rules, questions: questions.split("\n").map((q) => q.trim()).filter(Boolean).slice(0, 2) } });
     setBusy(false);
     if (r.ok) {
       onSaved(r.data);
@@ -83,6 +86,39 @@ function Form({ initial, defaultCategory, onSaved, onClose }: { initial?: Servic
             <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} className="mt-1" />
             <span>Let my agent accept deals at or above my lowest price. Untick to approve each one yourself.</span>
           </label>
+        )}
+        {floor !== "" && (
+          <fieldset className="border-2 border-verified bg-[#e3f4ec] p-3 sm:col-span-2">
+            <legend className="bg-paper-raised px-2 text-sm font-semibold text-ink">My selling agent: how is business today?</legend>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="block text-sm text-ink">
+                Stock
+                <select className={field} value={rules.stock} onChange={(e) => setRules({ ...rules, stock: e.target.value as SellerRules["stock"] })}>
+                  <option value="high">Plenty, I want to sell</option>
+                  <option value="normal">Normal</option>
+                  <option value="low">Very little left</option>
+                </select>
+              </label>
+              <label className="block text-sm text-ink">
+                Work load
+                <select className={field} value={rules.busy} onChange={(e) => setRules({ ...rules, busy: e.target.value as SellerRules["busy"] })}>
+                  <option value="free">Free, send me work</option>
+                  <option value="normal">Normal</option>
+                  <option value="busy">Very busy</option>
+                </select>
+              </label>
+              <label className="block text-sm text-ink">
+                Extra off from this many pieces
+                <input className={field} type="number" min={0} max={1000} value={rules.bulkFrom} onChange={(e) => setRules({ ...rules, bulkFrom: Number(e.target.value) })} />
+              </label>
+            </div>
+            {Number(price) > 0 && Number(floor) > 0 && Number(floor) <= Number(price) && (
+              <p className="mt-2 text-sm text-ink">
+                Today your agent will go down to <strong>₹{money(sellerStance(Number(price), Number(floor), rules, 1).floor)}</strong> for one piece
+                {rules.bulkFrom > 0 && <> and ₹{money(sellerStance(Number(price), Number(floor), rules, rules.bulkFrom).floor)} each for {rules.bulkFrom} or more</>}. Never below your lowest price.
+              </p>
+            )}
+          </fieldset>
         )}
         <label className="block text-sm font-medium text-ink sm:col-span-2">
           What do you need to know before you quote? <span className="font-normal text-ink-soft">(optional, up to 2, one per line)</span>

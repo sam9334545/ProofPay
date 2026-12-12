@@ -88,7 +88,12 @@ export function seedLaptopMarket(db: Db, now: number): number {
   ];
   for (let i = 0; i < 100; i++) {
     const id = `sv_laptop_${i}`;
-    if (db.services.some((s) => s.id === id)) continue;
+    const rules = { stock: (["high", "normal", "low"] as const)[(i * 5) % 3], busy: (["free", "normal", "busy"] as const)[(i * 7) % 3], bulkFrom: i % 3 === 0 ? 0 : 50 };
+    const old = db.services.find((s) => s.id === id);
+    if (old) {
+      old.agent ??= rules;
+      continue;
+    }
     const address = `0x${sha256(`proofpay-demo-laptops-${i}`).replace(/^0x/, "").slice(0, 40)}` as Address;
     const spec = specs[i % 4 === 0 ? 0 : i % 4 === 3 ? 2 : 1];
     const city = CITIES[(i * 3 + Math.floor(i / 10)) % CITIES.length];
@@ -105,6 +110,7 @@ export function seedLaptopMarket(db: Db, now: number): number {
       price,
       floorPrice: Math.round((price * (86 + ((i * 7) % 10))) / 100 / 100) * 100,
       autoNegotiate: true,
+      agent: rules,
       turnaroundHours: [48, 72, 96, 120, 168][(i * 3) % 5],
       active: true,
       demo: true,

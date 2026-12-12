@@ -1,3 +1,4 @@
+import { cleanRules, type Judgment } from "@/lib/seller-agent";
 import { randomBytes, randomUUID } from "node:crypto";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { ANCHOR_CHAIN_ID, type Anchor } from "@/lib/anchor";
@@ -593,7 +594,7 @@ export const listServices = (db: Db, filter: { category?: string; vendor?: strin
 export function saveService(
   db: Db,
   vendor: Account,
-  input: { id?: string; title?: string; description?: string; category?: string; price?: number; turnaroundHours?: number; active?: boolean; agentBacked?: boolean; floorPrice?: number | null; autoNegotiate?: boolean; questions?: unknown },
+  input: { id?: string; title?: string; description?: string; category?: string; price?: number; turnaroundHours?: number; active?: boolean; agentBacked?: boolean; floorPrice?: number | null; autoNegotiate?: boolean; questions?: unknown; agent?: unknown },
   now: number
 ): Res<Service> {
   const title = cleanText(input.title ?? "", 60);
@@ -614,14 +615,16 @@ export function saveService(
   const autoNegotiate = input.autoNegotiate !== false;
   const questions = (Array.isArray(input.questions) ? input.questions : []).map((q) => cleanText(String(q ?? ""), 100)).filter((q) => q.length >= 5).slice(0, 2);
 
+  const rules = input.agent === undefined ? undefined : cleanRules(input.agent);
+
   if (input.id) {
     const existing = db.services.find((s) => s.id === input.id && s.vendor === vendor.address);
     if (!existing) return fail(404, "Service not found.");
-    Object.assign(existing, { title, description, category: normCat, price: Math.round(price * 100) / 100, turnaroundHours, active, ...(input.agentBacked !== undefined ? { agentBacked } : {}), floorPrice, autoNegotiate, questions });
+    Object.assign(existing, { title, description, category: normCat, price: Math.round(price * 100) / 100, turnaroundHours, active, ...(input.agentBacked !== undefined ? { agentBacked } : {}), floorPrice, autoNegotiate, questions, ...(rules ? { agent: rules } : {}) });
     return ok(existing);
   }
   if (db.services.filter((s) => s.vendor === vendor.address).length >= MAX_SERVICES_PER_VENDOR) return fail(409, "That is the most services this demo holds.");
-  const svc: Service = { id: `sv_${randomUUID().slice(0, 8)}`, vendor: vendor.address, vendorName: vendor.org, title, description, category: normCat, price: Math.round(price * 100) / 100, turnaroundHours, active, ...(agentBacked ? { agentBacked: true } : {}), createdAt: now, ...(floorPrice !== undefined ? { floorPrice, autoNegotiate } : {}), ...(questions.length ? { questions } : {}) };
+  const svc: Service = { id: `sv_${randomUUID().slice(0, 8)}`, vendor: vendor.address, vendorName: vendor.org, title, description, category: normCat, price: Math.round(price * 100) / 100, turnaroundHours, active, ...(agentBacked ? { agentBacked: true } : {}), createdAt: now, ...(floorPrice !== undefined ? { floorPrice, autoNegotiate, ...(rules ? { agent: rules } : {}) } : {}), ...(questions.length ? { questions } : {}) };
   db.services.push(svc);
   return ok(svc);
 }
@@ -1634,13 +1637,14 @@ const median = (xs: number[]) => {
 /** Hides what only the owner of a listing may see. Buyers never learn the vendor's floor. */
 export function publicService<T extends Service>(svc: T, viewer?: string): T {
   if (viewer && svc.vendor === viewer) return svc;
-  const { floorPrice, autoNegotiate, ...rest } = svc;
+  const { floorPrice, autoNegotiate, agent, ...rest } = svc;
   void autoNegotiate;
+  void agent;
   return { ...rest, negotiable: floorPrice !== undefined } as unknown as T;
 }
 
 
-type EngineParams = { id: string; task: string; category: Category; ceiling: number; maxRounds?: number; minTrust?: number; createdAt?: number; prefer?: string; quantity?: number; only?: (s: Service) => boolean };
+type EngineParams = { id: string; task: string; category: Category; ceiling: number; maxRounds?: number; minTrust?: number; createdAt?: number; prefer?: string; quantity?: number; only?: (s: Service) => boolean; judgments?: Map<string, Judgment>; seatLive?: boolean };
 
 /** Runs the negotiation engine for one agent and adds the owner-facing warnings. Shared by start and answer. */
 function runEngine(db: Db, owner: string, agent: OwnedAgent | Agent, p: EngineParams, answers: Record<string, string>, now: number): Negotiation {
@@ -1658,6 +1662,8 @@ function runEngine(db: Db, owner: string, agent: OwnedAgent | Agent, p: EnginePa
     createdAt: p.createdAt,
     services: p.only ? listable(db, db.services).filter(p.only) : listable(db, db.services),
     quantity: p.quantity,
+    judgments: p.judgments,
+    seatLive: p.seatLive,
     badges: vendorBadges(db),
     minTrust: p.minTrust,
     prefer: p.prefer,
@@ -1703,13 +1709,15 @@ export function answerNegotiation(db: Db, s: Session, id: string, raw: unknown, 
 }
 
 /** Stores friendlier wording for the rounds of one negotiation. The numbers and the hash-covered notes never change. */
-export function saveNarration(db: Db, s: Session, id: string, lines: string[][]): Res<Negotiation> {
+export function saveNarration(db: Db, s: Session, id: string, lines: string[][], now?: number): Res<Negotiation> {
   const n = db.negotiations.find((x) => x.id === id && x.owner === s.address);
   if (!n) return fail(404, "Negotiation not found.");
   n.threads.forEach((t, ti) => t.rounds.forEach((r, ri) => {
     const line = cleanText(lines[ti]?.[ri] ?? "", 160);
     if (line) r.say = line;
   }));
+  // Both screens start a few seconds from now, so the buyer and the seller see each message together.
+  if (now !== undefined) n.liveAt = now + 5000;
   return ok(n);
 }
 
@@ -1755,7 +1763,7 @@ export function spendReview(db: Db, s: Session, now: number) {
   return { rows, totals: { spent: Math.round(spent * 100) / 100, saved: Math.round(rows.reduce((n, r) => n + r.saved, 0) * 100) / 100, flagged: rows.filter((r) => r.flags.length).length, count: rows.length }, asOf: now };
 }
 
-export function startNegotiation(db: Db, s: Session, input: { agentId?: string; task?: string; ceiling?: number; maxRounds?: number; minTrust?: number; prefer?: string; quantity?: number; only?: (s: Service) => boolean }, now: number): Res<Negotiation> {
+export function startNegotiation(db: Db, s: Session, input: { agentId?: string; task?: string; ceiling?: number; maxRounds?: number; minTrust?: number; prefer?: string; quantity?: number; only?: (s: Service) => boolean; judgments?: Map<string, Judgment>; seatLive?: boolean }, now: number): Res<Negotiation> {
   const owner = getAccount(db, s);
   if (!owner || s.role !== "owner") return fail(403, "Create your owner account first.");
   const agent = ownerAgents(db, s.address).find((a) => a.id === input.agentId);
@@ -1773,7 +1781,7 @@ export function startNegotiation(db: Db, s: Session, input: { agentId?: string; 
   if (!(ceiling > 0)) return fail(409, "This agent has no budget left to spend.");
   const task = cleanText(input.task ?? "", 200) || cleanText(agent.task, 200);
 
-  const neg = runEngine(db, s.address, agent, { id: `ng_${randomUUID().slice(0, 10)}`, task, category: agent.category, ceiling, maxRounds: input.maxRounds, minTrust: Number.isFinite(Number(input.minTrust)) ? Number(input.minTrust) : undefined, prefer: input.prefer, quantity: input.quantity, only: input.only }, {}, now);
+  const neg = runEngine(db, s.address, agent, { id: `ng_${randomUUID().slice(0, 10)}`, task, category: agent.category, ceiling, maxRounds: input.maxRounds, minTrust: Number.isFinite(Number(input.minTrust)) ? Number(input.minTrust) : undefined, prefer: input.prefer, quantity: input.quantity, only: input.only, judgments: input.judgments, seatLive: input.seatLive }, {}, now);
   db.negotiations.push(neg);
   return ok(neg);
 }
@@ -1784,7 +1792,7 @@ export function listNegotiations(db: Db, s: Session): unknown[] {
   return db.negotiations
     .filter((n) => n.threads.some((t) => t.vendor === s.address))
     .sort((a, b) => b.createdAt - a.createdAt)
-    .map((n) => ({ id: n.id, status: n.status, createdAt: n.createdAt, expiresAt: n.expiresAt, task: n.task, thread: n.threads.find((t) => t.vendor === s.address) }));
+    .map((n) => ({ id: n.id, status: n.status, createdAt: n.createdAt, expiresAt: n.expiresAt, task: n.task, liveAt: n.liveAt, thread: n.threads.find((t) => t.vendor === s.address) }));
 }
 
 export function cancelNegotiation(db: Db, s: Session, id: string): Res<Negotiation> {

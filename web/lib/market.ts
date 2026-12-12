@@ -1,3 +1,4 @@
+import type { SellerRules } from "@/lib/seller-agent";
 import { makeChainEvent, sha256, verifyEventsSync } from "@/lib/hashchain-sync";
 import { canonical } from "@/lib/hashchain";
 import { capsuleIntact, defaultVerifyingContract, isLegacyCapsule, type CapsuleFields } from "@/lib/capsule";
@@ -38,6 +39,8 @@ export type Service = {
   floorPrice?: number;
   /** false: the vendor's agent never accepts alone; a good offer waits for the vendor to approve it. */
   autoNegotiate?: boolean;
+  /** The rules the seller's own agent bargains by. Private, like the lowest price. */
+  agent?: SellerRules;
   /** Up to two things the vendor needs to know before quoting. The buyer's agent asks its owner only when these are needed. */
   questions?: string[];
   /** Added when a listing is sent to buyers: true if the vendor is open to negotiation. The floor itself is never sent. */

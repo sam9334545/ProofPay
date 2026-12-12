@@ -19,6 +19,7 @@ import { ManualForm } from "@/components/dashboard/manual-form";
 import { SignCapsule } from "@/components/dashboard/sign-capsule";
 import { Marketplace } from "@/components/dashboard/marketplace";
 import { LineageMap } from "@/components/dashboard/lineage-map";
+import { OrderNotice } from "@/components/order-notice";
 import { OrdersPanel } from "@/components/dashboard/orders-panel";
 import { SpendReview } from "@/components/dashboard/spend-review";
 import { TimeMachinePanel } from "@/components/dashboard/time-machine";
@@ -76,6 +77,7 @@ export function Dashboard() {
   const [demoOpen, setDemoOpen] = useState(false);
   // Counts finished requests, so "Processing" reloads and opens the newest one step by step.
   const [asked, setAsked] = useState(0);
+  const [ordersLoaded, setOrdersLoaded] = useState(false);
   // The home tab shows only the Guardian; totals, agents and activity open on request.
   const [details, setDetails] = useState(false);
   const [contracts, setContracts] = useState<ContractInfo | null>(null);
@@ -106,6 +108,7 @@ export function Dashboard() {
     if (c.ok) setContracts(c.data);
     if (o.ok) {
       setOrders(o.data.orders);
+      setOrdersLoaded(true);
       const prev = statuses.current;
       if (prev) {
         const changed = o.data.orders.find((x) => prev.has(x.id) && prev.get(x.id) !== x.status && ["ACCEPTED", "SUBMITTED", "DECLINED", "EXPIRED"].includes(x.status));
@@ -343,6 +346,8 @@ export function Dashboard() {
           </button>
         </div>
       )}
+
+      <OrderNotice orders={orders} ready={ordersLoaded} side="buyer" onView={(id) => { setTab("orders"); setOpenOrder(id); }} />
 
       <nav aria-label="Main tabs" className="sticky top-0 z-40 mb-6 border-y-2 border-ink bg-paper-raised">
         <div role="tablist" aria-label="Workspace" className="mx-auto flex w-full max-w-[1640px] gap-2 overflow-x-auto px-6 py-3 sm:px-10">
