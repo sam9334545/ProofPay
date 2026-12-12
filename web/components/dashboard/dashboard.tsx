@@ -534,7 +534,7 @@ export function Dashboard() {
         </section>
       </main>
       {demoEnabled !== null && now > 0 && (
-        <GuardianGuide scene={dashboardScene(demoProgress(agents, orders, services), { demoEnabled, demoOpen, signing: !!signing, voiceDone, shopDone, explored }, agents, orders)} onContinue={finishExplore} />
+        <GuardianGuide scene={dashboardScene(demoProgress(agents, orders, services), { demoEnabled, demoOpen, signing: !!signing, voiceDone, shopDone, explored }, agents, orders)} onContinue={finishExplore} autoAsk />
       )}
     </>
   );
