@@ -11,7 +11,7 @@ ProofPay lets buyers and MSMEs delegate procurement to AI agents within exact cr
 | Item | Link / Status |
 | :--- | :--- |
 | **Live Web App** | **[https://proof-pay-psi.vercel.app](https://proof-pay-psi.vercel.app)** *(Vercel + Neon PostgreSQL)* |
-| **Demo Video** | **[https://youtu.be/If2nH4sivUw](https://youtu.be/If2nH4sivUw)** |
+| **Demo Video** | **[https://youtu.be/sDsPMhF8myg?si=pmU3T5tF4orF558L](https://youtu.be/sDsPMhF8myg?si=pmU3T5tF4orF558L)** |
 | **Base Sepolia Escrow Contract** | **[`0xf498...2202` on BaseScan](https://sepolia.basescan.org/address/0xf498eb93dad4ff8a376b050ca7c0b912a7022202)** *(Chain ID `84532`)* |
 | **System Architecture** | **[Architecture Diagram (`docs/architecture.svg`)](docs/architecture.svg)** *(also shown below)* |
 | **External Agent Support** | REST API (`/api/agent/*`), zero-dependency TypeScript/ESM SDK (`sdk/proofpay-agent.mjs`), and stdio MCP server (`sdk/proofpay-mcp-server.mjs`) |
